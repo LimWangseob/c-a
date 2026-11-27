@@ -100,7 +100,12 @@ o, w = summ(OLD), summ(NEW)
 K = ["관리 판매금액", "관리 쿠팡 정산금액", "관리 지급액", "입금 완료", "입금 예정", "보류"]
 print("합계 전→후", {k: (sum(n(x[k]) for x in o.values()), sum(n(x[k]) for x in w.values())) for k in K})
 print("사업자 | G 전→후(차이) | 입금 완료 전→후 | 입금 예정 전→후")
-for a, x in sorted(w.items(), key=lambda t: -abs(n(t[1]["관리 지급액"]) - n(o[t[0]]["관리 지급액"]))):
+for a in sorted(set(o) - set(w)):                                           # 지난 배치에만 있는 계정(T-192)
+    print("빠진 계정", o[a]["사업자"], a, f"G {o[a]['관리 지급액']:,}")
+for a in sorted(set(w) - set(o)):                                           # 이번에 처음 생긴 계정(T-192 · 11-27 kimandco)
+    print("새 계정", w[a]["사업자"], a, f"G {w[a]['관리 지급액']:,}")
+both = {a: x for a, x in w.items() if a in o}
+for a, x in sorted(both.items(), key=lambda t: -abs(n(t[1]["관리 지급액"]) - n(o[t[0]]["관리 지급액"]))):
     y = o[a]
     if all(x[k] == y[k] for k in K):
         continue

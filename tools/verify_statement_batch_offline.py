@@ -461,6 +461,37 @@ def w2_crash_then_resume():
     ok("완료 직후 죽어도 재시작이 띄움 · 같은 회차 기록 있으면 안 띄움 · 깨진 기록 = 띄워 보고")
 
 
+def b8_diff_tool_new_and_gone_accounts():
+    print("[B8] T-192 차이 비교 도구(실제 tools/check_settlement_statements.py) — 지난 배치에 없던 계정·빠진 계정이 있어도"
+          " 멈추지 않고 '새 계정'·'빠진 계정' 줄로 알림(output48 11-27 KeyError 'kimandco' → 배치 '중단')")
+    import openpyxl
+    head = ["번호", "사업자", "계정", "관리 판매금액", "관리 쿠팡 정산금액", "관리 지급액", "입금 완료", "입금 예정", "보류",
+            "정산 100% 일치(계정)"]
+
+    def book(d: Path, rows):
+        d.mkdir(parents=True)
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        for _ in range(3):
+            ws.append(["머리"])
+        ws.append(head)
+        for r in rows:
+            ws.append(r)
+        wb.save(d / "전체_위탁정산서_시험.xlsx")
+    with tempfile.TemporaryDirectory() as td:
+        old, new = Path(td) / "old", Path(td) / "new"
+        book(old, [[1, "가", "acc1", 100, 90, 80, 80, 0, 0, "일치"], [2, "나", "gone1", 50, 40, 30, 30, 0, 0, "일치"]])
+        book(new, [[1, "가", "acc1", 110, 90, 85, 85, 0, 0, "일치"], [2, "다", "new1", 70, 60, 50, 50, 0, 0, "일치"]])
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "check_settlement_statements.py"), str(new), str(old)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        assert r.returncode == 0, r.stderr[-800:]
+        out = r.stdout
+        assert "새 계정 다 new1" in out and "빠진 계정 나 gone1" in out, out
+        assert "가 acc1 80→85(+5)" in out and "계정 수 2 2" in out, out
+    ok("지난 배치에 없던 계정·빠진 계정 = 줄로 알림 · 같은 계정 차이 그대로 · 멈추지 않음")
+
+
 def main():
     b1_full_run_and_failed_accounts()
     b2_same_cycle_once_and_diff()
@@ -469,6 +500,7 @@ def main():
     b5_lock()
     b6_real_child_process()
     b7_check_tab_edges()
+    b8_diff_tool_new_and_gone_accounts()
     w1_watch_spawn()
     w2_crash_then_resume()
     print("정산서 배치 실행기 오프라인 검증 통과")
