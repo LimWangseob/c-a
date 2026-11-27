@@ -4929,6 +4929,31 @@ def p78_stats_skip_shared_verify_file():
     ok("공용 파일(지연 분포)이 있어도 정산 집계 끝까지 · 계정 파일만 검증 자료로 읽음")
 
 
+def p79_evidence_order_least_recent_first():
+    print("[P79] T-195 자동 증빙 순서 = 증빙을 한 번도 시도 안 한 계정 먼저(회차 순서 그대로) → 마지막 시도가 오래된 계정 순"
+          " — 매 회차 같은 실패 계정부터 다시 돌아 뒤 13계정이 사흘째 차례가 안 오던 결함(output48 11-25~27)")
+    import json
+    from datetime import date as D, datetime as DT
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import settlement_download as TD
+    from coupang_analytics import settlement_evidence as EV
+    with tempfile.TemporaryDirectory() as tmp:
+        ev = Path(tmp)
+
+        def tried(label, at):
+            f = EV.account_folder(ev, label)
+            f.mkdir(parents=True)
+            (f / EV.RESULT).write_text(json.dumps({"시각": at, "단계": {}, "완료": False}), encoding="utf-8")
+        tried("갑-오늘실패-a1", "2026-11-27 15:00")
+        tried("을-그제실패-a2", "2026-11-25 10:00")
+        tried("병-어제실패-a3", "2026-11-26 14:00")
+        accts = ["갑-오늘실패-a1", "을-그제실패-a2", "정-처음-a4", "병-어제실패-a3", "무-처음-a5"]
+        got = _patched([(TD, "EVIDENCE_DIR", ev), (TD, "PASS_ACCOUNTS", accts), (TD, "name_of", lambda a: a)],
+                       lambda: TD._evidence_targets_auto(DT(2026, 11, 28, 9, 0), D(2026, 1, 1)))
+        assert got == ["정-처음-a4", "무-처음-a5", "을-그제실패-a2", "병-어제실패-a3", "갑-오늘실패-a1"], got
+    ok("처음 계정 먼저(회차 순서) → 마지막 시도 오래된 순 · 오늘 실패한 계정은 다음 회차 맨 뒤")
+
+
 def main():
     import settlement_download as TD
     TD._start_statements = lambda cycle, args: None   # 시험이 실제 정산서 배치(구글시트 쓰기 포함)를 띄우지 않게(D-399 · 띄우기 시험 = verify_statement_batch_offline)
@@ -5002,6 +5027,7 @@ def main():
     p76_bracket_account_files()
     p77_vat_budget_not_pending()
     p78_stats_skip_shared_verify_file()
+    p79_evidence_order_least_recent_first()
     print("정산 런타임 오프라인 검증 통과")
 
 

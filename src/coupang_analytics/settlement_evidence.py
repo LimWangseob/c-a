@@ -153,6 +153,11 @@ def _stamp(p: Path) -> datetime | None:
     return datetime.strptime(json.loads(p.read_text(encoding="utf-8"))["시각"], "%Y-%m-%d %H:%M")
 
 
+
+def last_tried(folder: Path) -> datetime | None:
+    """그 계정 증빙을 마지막으로 시도한 시각(`_수집결과.json` · 없으면 None = 한 번도 안 함 · 자동 증빙 순서 T-195)."""
+    return _stamp(folder / RESULT)
+
 def renewal(folder: Path, now: datetime, start: date) -> tuple[bool, date, bool]:
     """자동 증빙 대상인가 → (대상, 받을 시작일, 지난 단계 결과 무시). 완료 표시 없음 = 대상(이어받기) · 완료가 이번 달이면
     대상 아님 · 지난달 이전 완료 = 매달 1일 지나면 다시 대상(D-365 ④): 시작일 = 완료한 달 1일(그 뒤 확정분만 — 정산 원본은

@@ -1597,16 +1597,19 @@ def _memory_floor_exit(exc: BaseException) -> int:
 
 def _evidence_targets_auto(now: datetime, start: date) -> list:
     """자동 증빙 대상 = 이번 회차 정산 계정 중 증빙이 남았거나 새 달이 된 계정(로그인 전에 고름 — 끝난 계정은 로그인 안 함).
-    결과 기록이 깨진 계정은 그 계정만 오류로 남기고 뺌(무음 아님)."""
+    결과 기록이 깨진 계정은 그 계정만 오류로 남기고 뺌(무음 아님).
+    순서 = 증빙을 한 번도 시도 안 한 계정 먼저(회차 순서 그대로) → 마지막 시도(`_수집결과.json` 시각)가 오래된 계정 순 —
+    매 회차 같은 실패 계정부터 다시 돌아 뒤 계정이 며칠씩 차례가 안 오던 결함(T-195 · output48 11-25~27)."""
     from coupang_analytics import settlement_evidence as EV
     out = []
     for a in PASS_ACCOUNTS:
         try:
-            if EV.renewal(EV.account_folder(EVIDENCE_DIR, name_of(a)), now, start)[0]:
-                out.append(a)
+            folder = EV.account_folder(EVIDENCE_DIR, name_of(a))
+            if EV.renewal(folder, now, start)[0]:
+                out.append((EV.last_tried(folder) or datetime.min, a))
         except (OSError, ValueError, KeyError) as exc:
             LOG.error(name_of(a), "증빙 대상 확인", exc)
-    return out
+    return [a for _t, a in sorted(out, key=lambda t: t[0])]            # 같은 시각(처음 계정) = 회차 순서 그대로(안정 정렬)
 
 
 def _evidence_sweep(args, action: str) -> None:
