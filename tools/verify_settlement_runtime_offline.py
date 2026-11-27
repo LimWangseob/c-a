@@ -4893,6 +4893,42 @@ def p77_vat_budget_not_pending():
     ok("사본 11-25 흐름 = 요청한 4건 받은 남은 일 바퀴로 '완료' 기록 · 정산서 배치 띄움 · 24:00 까지 안 열어 둠")
 
 
+def p78_stats_skip_shared_verify_file():
+    print("[P78] T-192 정산 집계 = 검증자료의 계정 파일만 읽음 — 정산서 배치가 같은 폴더에 쓰는 공용 파일"
+          "(결제확정_지연분포.json · 수집일 없음)이 집계를 KeyError '수집일' 로 멈추지 않음(output48 11-27 13:29 실측)")
+    import json
+    import os
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import settlement_download as TD
+    from coupang_analytics import settlement_store as STORE
+    from coupang_analytics import settlement_statement_pending as PEND
+    cwd, env_old = os.getcwd(), {k: os.environ.get(k) for k in ("COUPANG_DATA_ROOT", "LOCALAPPDATA")}
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        for sub in ("파일/비용", "쿠팡지급내역", "검증자료"):
+            (t / "output" / "정산" / sub).mkdir(parents=True)
+        ver = t / "output" / "정산" / "검증자료"
+        (ver / PEND.PMF_FILE).write_text(json.dumps({"기준 달": "202610", "분포": {"0": 1.0}}), encoding="utf-8")
+        os.environ["COUPANG_DATA_ROOT"], os.environ["LOCALAPPDATA"] = str(t), str(t)
+        os.chdir(t)
+        try:
+            log = TD.RL.RunLog(TD.BASE)
+            _patched([(TD, "LOG", log)], TD._stats_in_child)
+            outs = [f for a, f, n in log.files if n == "정산 집계"]
+            assert len(outs) == 1 and Path(outs[0]).exists(), log.files
+        finally:
+            os.chdir(cwd)
+            for k, v in env_old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        assert PEND.PMF_FILE in STORE.VERIFY_SHARED, "정산서 배치가 쓰는 공용 파일 = 계정 파일 목록에서 뺌"
+        (ver / "가-나-a.json").write_text("{}", encoding="utf-8")
+        assert [p.name for p in STORE.verify_account_files(ver)] == ["가-나-a.json"]
+    ok("공용 파일(지연 분포)이 있어도 정산 집계 끝까지 · 계정 파일만 검증 자료로 읽음")
+
+
 def main():
     import settlement_download as TD
     TD._start_statements = lambda cycle, args: None   # 시험이 실제 정산서 배치(구글시트 쓰기 포함)를 띄우지 않게(D-399 · 띄우기 시험 = verify_statement_batch_offline)
@@ -4965,6 +5001,7 @@ def main():
     p75_stale_fail_evidence_cleared()
     p76_bracket_account_files()
     p77_vat_budget_not_pending()
+    p78_stats_skip_shared_verify_file()
     print("정산 런타임 오프라인 검증 통과")
 
 

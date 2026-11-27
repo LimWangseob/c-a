@@ -1150,7 +1150,7 @@ def cmd_stats() -> Path:
             costs.append((m["account"], m["settle_date"], m["period_start"], m["period_end"], m["report"], sheet, v))
         lines += SF.rg_cost_lines(sheets, m["account"], m["period_end"])
     from coupang_analytics import settlement_verify as SV
-    vdatas = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in sorted(VERIFY.glob("*.json"))}
+    vdatas = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in STORE.verify_account_files(VERIFY)}
     res = ST.aggregate(files, lines)
     verify = SV.build_all(files, amounts, vdatas, ST._order_rows, holidays=load_holidays(amounts))
     acc = FC.accuracy(FC.load(STORE.FORECAST), amounts, date.today())

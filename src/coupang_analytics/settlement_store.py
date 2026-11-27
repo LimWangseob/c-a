@@ -25,6 +25,7 @@ COSTS = FILES / "비용"                                   # 로켓그로스 비
 AMOUNTS = BASE / "쿠팡지급내역"                           # 정산현황 금액(계정별 JSON) — 집계 대조용
 FORECAST = BASE / "정산예정기록.jsonl"                     # 앞으로의 정산 줄(수집일별·D-078) — 지급 내역과 분리
 VERIFY = BASE / "검증자료"                                # 월렛·매출내역·부가세·보류·추가지급(계정별 JSON·하루 1회)
+VERIFY_SHARED = ("결제확정_지연분포.json",)             # 검증자료 안 계정 파일 아닌 공용 파일(settlement_statement_pending.PMF_FILE · T-192)
 RG_RAW_DIRNAME = "정산현황_원문"                           # BASE/정산현황_원문/{계정}/{날짜}.json.gz (D-164 원인 확인용)
 RENAMED_KEEP = ("보관", "계정명바뀜")                       # BASE/보관/계정명바뀜/{옛 이름}/ — 이름 맞춤 때 겹친 옛 파일(삭제 없음 · T-46 ⑥)
 
@@ -211,6 +212,12 @@ def migrate_names(accts, log) -> None:
     if m or mt:
         log(f"  [계정명 맞춤] 요청 기록 {len(m)}개·파일 계정명 {len(mt)}개를 지금 계정 파일 이름으로 바꿈")
 
+
+
+def verify_account_files(d: Path | None = None) -> list[Path]:
+    """검증자료의 계정별 JSON 만(공용 파일 VERIFY_SHARED 제외 · 정산 집계가 공용 파일을 계정 자료로 읽어
+    KeyError '수집일' 로 멈추던 결함 T-192 · output48 2026-11-27)."""
+    return [p for p in sorted((d or VERIFY).glob("*.json")) if p.name not in VERIFY_SHARED]
 
 STATS_KEEP = 3                                           # output/정산 에 남기는 정산집계 수(최신 · D-243 ②)
 _STATS_NAME = re.compile(r"정산집계_(\d{2})(\d{2})\d{2}_\d{6}\.xlsx")
