@@ -255,6 +255,69 @@ def b2_same_cycle_once_and_diff():
     ok("같은 회차 = 안 돎 · 다음 회차 = 차이 비교(새·지난 폴더 · 출력 파일 · 요약 줄) · 옛 집계 = stats 1번 · 도구 없음 = 중단")
 
 
+def _late(rel: str, stats: Path, sec: int) -> None:
+    """정산 자료 하나를 집계보다 sec 초 뒤(음수 = 앞)에 받은 것으로."""
+    p = TD.BASE / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b"x")
+    os.utime(p, (stats.stat().st_mtime + sec,) * 2)
+
+
+def _broken_stats(stage, opts_p, res_p, run_id):
+    """가짜 자식 — stats 만 실패(11-27 실측 KeyError '수집일')."""
+    CALLS.setdefault("stage", []).append(stage)
+    if stage == SB.STATS:
+        res_p.write_text(json.dumps({"오류": "KeyError: '수집일'"}), encoding="utf-8")
+        return 1
+    return SB.stage_main(stage, opts_p, res_p)
+
+
+def b8_stale_stats():
+    print("[B8] 정산집계 뒤에 받은 정산 파일·비용 리포트·지급 내역 = stats 1번(T-193) · 새로 못 만들면 위탁 = '정산집계 없음' 중단")
+    key = "2026-11-27T08:16:43"
+    for rel in ("파일/x_20261126_윙_주정산_주문상세_20261101-20261107.xlsx", "파일/비용/x.xlsx", "쿠팡지급내역/x_윙.json"):
+        CALLS.clear()
+        with _workdir():
+            _inputs()
+            old = _stats_file("정산집계_261126_101537.xlsx")
+            _late(rel, old, 60)
+            _done(key)
+            _batch(key)
+            rec = json.loads(SB.RECORD.read_text(encoding="utf-8"))
+            assert CALLS["stage"][0] == SB.STATS and "뒤에 바뀐 정산 자료 1개" in rec["stages"][SB.STATS]["note"], (rel, CALLS["stage"], rec["stages"][SB.STATS])
+            assert CALLS["consignor"][0]["stats"] != str(old.resolve()), "위탁 = 새 집계"
+    CALLS.clear()
+    with _workdir():                                                                # 집계보다 먼저 받은 자료 = 그대로 씀
+        _inputs()
+        old = _stats_file("정산집계_261126_101537.xlsx")
+        _late("파일/y.xlsx", old, -60)
+        _done(key)
+        _batch(key)
+        assert CALLS["stage"][0] == SB.LEDGER[0] and CALLS["consignor"][0]["stats"] == str(old.resolve()), CALLS["stage"]
+    CALLS.clear()
+    with _workdir():                                                                # 새로 만들기 실패 = 위탁 중단(옛 집계로 만들지 않음)
+        _inputs()
+        old = _stats_file("정산집계_261126_101537.xlsx")
+        _late("쿠팡지급내역/x_윙.json", old, 60)
+        _done(key)
+        jobs = {CONS: _fake_job("consignor"), SELDOC: _fake_job("seldoc")}
+        keep = {k: sys.modules.get(k) for k in jobs}
+        sys.modules.update(jobs)
+        try:
+            _patched([(SB, "RUNNER", _broken_stats), (SB, "SHEET_CLIENT", FakeSheet)],
+                     lambda: SB.run_batch(key, TD.DONE_FILE, TD.DONE_FAILS_FILE, echo=lambda m: None))
+        finally:
+            for k, v in keep.items():
+                if v is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = v
+        st = json.loads(SB.RECORD.read_text(encoding="utf-8"))["stages"]
+        assert st[SB.STATS]["state"] == SB.STOP and "정산집계 만들기 실패" in st[SB.STATS]["abort"], st[SB.STATS]
+        assert st["consignor"]["abort"] == "정산집계 없음" and not CALLS.get("consignor"), st["consignor"]
+    ok("집계 뒤 바뀐 정산 자료 = 새로 만듦 · 먼저 받은 자료 = 그대로 · 새로 못 만듦 = 위탁 중단(옛 집계로 안 만듦)")
+
+
 def b3_missing_module_and_bad_jobs():
     print("[B3] 일 함수 모듈 없음 = '중단 — 모듈 없음'(다음 단계는 돎) · 일 함수 예외·약속과 다른 꼴 = 그 단계만 중단")
     CALLS.clear()
@@ -496,6 +559,7 @@ def main():
     b1_full_run_and_failed_accounts()
     b2_same_cycle_once_and_diff()
     b3_missing_module_and_bad_jobs()
+    b8_stale_stats()
     b4_not_done_failed_names_inputs()
     b5_lock()
     b6_real_child_process()

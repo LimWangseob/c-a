@@ -288,10 +288,27 @@ def stats_problem(path: Path) -> str:
         wb.close()
 
 
+def newer_sources(stats: Path) -> list[Path]:
+    """정산집계보다 나중에 바뀐 정산 자료(정산 파일·비용 리포트·지급 내역) — 있으면 그 집계는 정산서가 읽는 원본과 어긋남
+    (T-193 실측 11-27: 11-26 10:15 집계 + 그 뒤 받은 정산 파일 → 위탁정산서 17계정 SumMismatch)."""
+    t = stats.stat().st_mtime
+    return [p for d, pat in ((STORE.FILES, "*.xlsx"), (STORE.COSTS, "*.xlsx"), (STORE.AMOUNTS, "*.json"))
+            for p in d.glob(pat) if p.stat().st_mtime > t]
+
+
+def _stats_why(files: list[Path]) -> str:
+    if not files:
+        return "정산집계 파일 없음"
+    why = stats_problem(files[-1])
+    newer = [] if why else newer_sources(files[-1])
+    return why or (f"{files[-1].name} 뒤에 바뀐 정산 자료 {len(newer)}개(예: {newer[0].name})" if newer else "")
+
+
 def pick_stats(run_dir: Path, blog: BatchLog) -> tuple[Path | None, dict]:
-    """최신 정산집계(이름 = 만든 시각순) · 없거나 옛 형식 = stats 자식 1번 → (경로|None, 단계 결과)."""
+    """최신 정산집계(이름 = 만든 시각순) · 없거나 옛 형식이거나 그 뒤 정산 자료가 바뀜 = stats 자식 1번 → (경로|None, 단계 결과).
+    새로 못 만들면 None(위탁정산서 = '정산집계 없음'으로 중단 — 원본과 어긋난 집계로 만들지 않음)."""
     files = sorted(STORE.BASE.glob(STATS_GLOB))
-    why = stats_problem(files[-1]) if files else "정산집계 파일 없음"
+    why = _stats_why(files)
     if not why:
         blog.line(f"[집계] 최신 정산집계 = {files[-1]}")
         return files[-1], {**_result(files=[str(files[-1])]), "state": OK}
