@@ -182,6 +182,55 @@ def test_d329_sale_2025_excluded() -> None:
     print("test_d329_sale_2025_excluded OK")
 
 
+def test_t196_subject_line_not_hold() -> None:
+    """T-196: 지급일 당일 수집한 윙 줄은 쿠팡 지급상태 'SUBJECT'(지급 대상 · 처리 전) — 보류(PENDING)가 아니라 예정으로 셈.
+    실측 output48(11-27 수집) 9줄 = 정산일 2026-11-27 · output49(11-29) 같은 줄 = DONE·같은 금액 · 보류목록에 없음.
+    고치기 전 = '보류'로 세어 E3 보류 줄 179,337 vs 보류목록 0(91white 모양)."""
+    sub = {**wg("2026-11-27", "2026-11-02", "2026-11-08", 70, 179_448, 111), "지급상태": "SUBJECT"}
+    held = {**wg("2026-06-01", "2026-05-04", "2026-05-10", 70, 769_699, 0), "지급상태": "PENDING"}     # rladygks0221 모양
+    holds = [{"revenueRecognitionDateFrom": "2026-05-04", "revenueRecognitionDateTo": "2026-05-10", "paymentDate": "2026-06-01",
+              "paymentStatus": "P", "finalPaymentAmount": 769_699, "pendingReason": "AML"}]
+    per = {("가-x1", "202605"): {"w_settle": 769_699 / 0.7}, ("가-x1", "202611"): {"w_settle": 179_448 / 0.7}}
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        (base / "쿠팡지급내역").mkdir()
+        snaps = {"x1": {"윙": [sub, held], "로켓그로스": [], "pending": {"pendingReports": holds}}}
+        L = SL.Ledger(base, None, snaps, date(2026, 11, 27)).account("가-x1", per, [], {}, {})
+    st = {r[2]: r[6] for r in L["rows"]}
+    assert st == {"2026-11-27": "예정", "2026-06-01": "보류"}, st
+    assert L["e3"] == (769_699, 769_699), L["e3"]
+    b = L["buckets"]
+    assert round(b["최종 예정"]) == 179_337 and round(b["최종 보류"]) == 769_699, b
+    print("test_t196_subject_line_not_hold OK")
+
+
+def test_t196_month_start_gap_day_sales() -> None:
+    """T-196: 정산 파일 끝(10-31) ~ 예정 줄 시작(11-02) 사이 빈 하루 11-01(쿠팡이 달 끝에서 주를 자름) — 판매분석 주별 W:10-26 은
+    10-26~11-01 전체라 10-31 까지의 판매가 섞임 → 그 주 합으로 '판매 있음' 오탐(output48 nicoable·mrc098·swmall255·rladygks0221).
+    11-01 판매 = 그 달 누계 M(11-01~26) − 뒤 주 W(11-02~26) 합(옵션마다) · 0 이면 표시 안 함 · 있으면(gyi0101 582,860) 확인 필요."""
+    from coupang_analytics import settlement_statement_source as SRC
+
+    def w(rng, amt, qty):
+        return {"조회기간": rng, "옵션": {"9": {"구분": "로켓그로스", "판매금액": amt, "판매수량": qty},
+                                         "8": {"구분": "판매자배송", "판매금액": 777, "판매수량": 1}}}
+    weeks = {"W:2026-10-26": w(["2026-10-26", "2026-11-01"], 965_760, 30), "W:2026-11-02": w(["2026-11-02", "2026-11-08"], 1_000, 1),
+             "W:2026-11-09": w(["2026-11-09", "2026-11-15"], 2_000, 2), "W:2026-11-16": w(["2026-11-16", "2026-11-22"], 3_000, 3),
+             "W:2026-11-23": w(["2026-11-23", "2026-11-26"], 4_000, 4)}
+    cases: tuple = (("11-01 판매 0", 10_000, 10, []), ("11-01 판매 있음", 592_860, 45, ["판매분석에 판매 있음"]),
+             ("달 누계 없음", None, None, ["판매분석에 판매 있음"]))      # 달 누계 없으면 지금처럼 주 합(보수적)
+    for name, m_amt, m_qty, want in cases:
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d) / "정산"
+            (Path(d) / "판매분석_기간").mkdir(parents=True)
+            data = dict(weeks)
+            if m_amt is not None:
+                data["M:2026-11"] = w(["2026-11-01", "2026-11-26"], m_amt, m_qty)
+            (Path(d) / "판매분석_기간" / "x1.json").write_text(json.dumps(data), encoding="utf-8")
+            got = SRC._rg_gap(base, None, "x1", ["2026-10-31"], "2026-11-02")
+        assert [w_ for g in got for w_ in want if w_ in g[5]] == want and len(got) == len(want), (name, got)
+    print("test_t196_month_start_gap_day_sales OK")
+
+
 def test_d328_product_rows_2025_excluded() -> None:
     """D-328(판매 시점 2025 = 정산일이 2026 이어도 위탁정산서 금액에 넣지 않음 · 판매 시점 = 윙 구매확정일 · RG 매출인식일 달):
     장부 줄(T-117)만이 아니라 정산집계 '상품별 월별'·윙 미정산 달·정산 파일 판매 줄·배송비 줄의 2025 판매 달도 계정 합계·관리 몫에서 뺀다.
@@ -1545,6 +1594,8 @@ def main() -> int:
     test_managed_alloc()
     test_settlement_ledger()
     test_d329_sale_2025_excluded()
+    test_t196_subject_line_not_hold()
+    test_t196_month_start_gap_day_sales()
     test_d328_product_rows_2025_excluded()
     test_d391_unknown_ship_same_month_wing_ratio()
     test_additional_pay()

@@ -295,6 +295,30 @@ def _rg_week(ls: list) -> tuple:
     return "쿠팡 계산(70% 몫만 — 30% 줄 아직 없음)", sum(pay.values()), None
 
 
+def _rg_month_start_sales(d: dict, gs: date, ge: date) -> int | None:
+    """달 첫날부터의 빈 기간(쿠팡이 달 끝에서 주를 자른 조각 · 예 11-01 하루) = 그 달 누계 M − 빈 기간 뒤 주 W 합(옵션마다 판매액·수량 절댓값 합).
+    주별 W 는 월~일이라 앞 달 판매가 섞임(T-196 output48 4계정 오탐) · M 시작이 그 달 첫날이고 뒤 주들이 M 끝까지 빈틈없이 이어질 때만 · 아니면 None."""
+    m = d.get(f"M:{gs:%Y-%m}")
+    if gs.day != 1 or gs.weekday() == 0 or not m or len(m.get("조회기간") or []) != 2 or m["조회기간"][0] != str(gs):
+        return None
+    end, day, rest = date.fromisoformat(m["조회기간"][1]), ge + timedelta(days=1), []
+    while day <= end:
+        w = d.get(f"W:{day}")
+        if w is None or (w.get("조회기간") or [""])[0] != str(day):
+            return None
+        rest.append(w)
+        day = date.fromisoformat(w["조회기간"][1]) + timedelta(days=1)
+    if day != end + timedelta(days=1):
+        return None
+    per: dict = defaultdict(lambda: [0, 0])
+    for sign, x in ((1, m), *((-1, w) for w in rest)):
+        for v, o in (x.get("옵션") or {}).items():
+            if o.get("구분") == "로켓그로스":
+                per[v][0] += sign * (o.get("판매금액") or 0)
+                per[v][1] += sign * (o.get("판매수량") or 0)
+    return sum(abs(a) + abs(q) for a, q in per.values())
+
+
 def _rg_week_sales(base: Path, supp: Path | None, aid: str, gs: date, ge: date) -> int | None:
     """쿠팡 판매분석 주별(월~일) 로켓그로스 판매액·수량 절댓값 합 — 빈 기간이 걸친 주 전부. 그 주 자료가 하나라도 없으면 None."""
     p = base.parent / "판매분석_기간" / f"{aid}.json"
@@ -304,6 +328,9 @@ def _rg_week_sales(base: Path, supp: Path | None, aid: str, gs: date, ge: date) 
         d = {**d, **json.loads(sp.read_text(encoding="utf-8"))}
     if not d:
         return None
+    day = _rg_month_start_sales(d, gs, ge)
+    if day is not None:
+        return day
     total, mon = 0, gs - timedelta(days=gs.weekday())
     while mon <= ge:
         w = d.get(f"W:{mon}")

@@ -36,6 +36,7 @@ def _key(r: dict) -> tuple:
     return str(r["정산일"])[:10], str(r["기간 시작"])[:10], str(r["기간 끝"])[:10], int(_num(r["지급비율"]))
 
 
+SUBJECT = "SUBJECT"         # 윙 지급상태 '지급 대상'(쿠팡 지급 처리 전) — 보류(PENDING) 아님(T-196)
 SALE_FROM = "2026-01-01"    # D-328·D-329: 판매 기간(윙 구매확정일 · 로켓그로스 매출인식일) 끝이 이 날 전인 줄 = 정산 제외(판매·공제·최종 통째)
 
 
@@ -220,7 +221,8 @@ class Ledger:
             pay, rel, ded, calc = self._line_calc(r, rewards)
             if round(calc) != round(fin):
                 e2_bad.append((ch, *_key(r), round(calc), round(fin)))
-            status = ("예정" if r["구분"] == "예정" else
+            # 윙 SUBJECT = 지급일 당일 수집한 '지급 대상'(처리 전 · 보류목록에 없음 · 뒤에 DONE 같은 금액) = 예정(T-196 · output48·49 실측)
+            status = ("예정" if r["구분"] == "예정" or (ch == "윙" and r.get("지급상태") == SUBJECT) else
                       "보류" if ch == "윙" and r.get("지급상태") not in (None, "DONE") else "지급 완료")
             if not (ch == "윙" and extra_round(r)):
                 b[f"지급대상 {status}"] += pay
