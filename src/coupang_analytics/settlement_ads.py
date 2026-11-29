@@ -160,6 +160,24 @@ def _gql(call, query: str, variables: dict) -> dict:
     return r["data"]
 
 
+def _try_months(what: str, fn, todo: list, max_months: int, fatal: tuple, fails: list) -> int:
+    """최근 달부터 fn — 실패한 달은 사유를 fails 에 남기고 더 옛 달(받은 달·실패 각각 max_months 까지 · D-434 — 옛 = 첫 실패에서
+    멈춤 → 같은 달이 매일 실패하면 옛 달 영영 안 받음 · hellojin 202610) · fatal(차단)은 올림. 반환 = 받은 달 수."""
+    got = bad = 0
+    for ym, f, t in todo:
+        if got >= max_months or bad >= max_months:
+            break
+        try:
+            fn(ym, f, t)
+            got += 1
+        except fatal:
+            raise
+        except Exception as exc:  # noqa: BLE001 — 그 달만 실패 · 사유 그대로 남김(실패 예산 다 쓰면 그쪽 이번 실행 멈춤)
+            fails.append(f"{what} {ym}: {exc.__class__.__name__}: {str(exc)[:120]}")
+            bad += 1
+    return got
+
+
 def collect(call, get_bytes, folder: Path, acct: str, start: date, today: date, *, gap=lambda: None,
             max_months: int = MAX_MONTHS, get_report=None, fatal: tuple = ()) -> dict:
     """call(method, path, body) = 광고센터 화면 안 호출(처음 부를 때 광고센터를 열도록 호출부가 늦게 연결) ·
@@ -240,19 +258,7 @@ def collect(call, get_bytes, folder: Path, acct: str, start: date, today: date, 
     ok_n: dict = {}
     for what, fn, todo in (("밀크런", milk_month, [m for m in months if not milk_p(m[0]).exists()]),
                            ("광고센터", ad_month, [m for m in months if not ad_done(m[0]) or m[0] in redo])):
-        got = bad = 0
-        for ym, f, t in todo:                             # 실패한 달은 건너뛰고 더 옛 달(받은 달·실패 각각 max_months 까지 · D-434 —
-            if got >= max_months or bad >= max_months:    # 옛 = 첫 실패에서 멈춤 → 같은 달이 매일 실패하면 옛 달 영영 안 받음 · hellojin 202610)
-                break
-            try:
-                fn(ym, f, t)
-                got += 1
-            except fatal:
-                raise
-            except Exception as exc:  # noqa: BLE001 — 그 달만 실패 · 사유 그대로 남김(실패 예산 다 쓰면 그쪽 이번 실행 멈춤)
-                out["실패"].append(f"{what} {ym}: {exc.__class__.__name__}: {str(exc)[:120]}")
-                bad += 1
-        ok_n[what] = got
+        ok_n[what] = _try_months(what, fn, todo, max_months, fatal, out["실패"])
     ad_failed = any(x.startswith("광고센터 ") for x in out["실패"]) and not ok_n["광고센터"]
     for ym, f, t in ([] if ad_failed else progress_months(start, today)):   # 끝나지 않은 달 = 매일 덮어씀(T-78 S2) ·
         try:                                                                # 이번 실행 광고센터가 한 달도 못 받았으면 안 부름(D-245 · D-434)
