@@ -5177,6 +5177,69 @@ def p82_ads_failed_month_not_blocking_older():
     ok("한 달 계속 실패해도 옛 달 받음(3일 4달) · 한 달이라도 받으면 진행 달 · 전체 안 되면 2달 실패에서 멈춤")
 
 
+def p83_evidence_cause_records():
+    print("[P83] T-198 ④⑥ 증빙 원인 기록(동작은 그대로) — ④ 광고센터 '광고보고서' 글자 없음(13계정) = 주소·보이는 메뉴 글자·화면 캡처를"
+          " 정산/로그/증빙_원인기록 에 남기고 오류에 경로 · ⑥ 우대수수료 환급 20분 뒤 안 끝난 줄 = 상태·요청 시각·조건을 로그·결과에")
+    import json
+    from playwright.sync_api import TimeoutError as PwTimeout
+    from coupang_analytics import settlement_evidence_web as EW
+    with tempfile.TemporaryDirectory() as tmp:
+        class Q:
+            url = "https://advertising.coupang.com/marketing/dashboard/sales"
+
+            def get_by_text(self, t, exact=False):
+                class L:
+                    first = None
+
+                    def click(self, timeout=None):
+                        raise PwTimeout(f"waiting for get_by_text({t!r})")
+                L.first = L()
+                return L()
+
+            def evaluate(self, js, arg=None):
+                assert js == EW._MENU_TEXTS
+                return ["광고 관리", "리포트", "광고 관리"]
+
+            def screenshot(self, path):
+                Path(path).write_bytes(b"png")
+        logs: list = []
+        T = type("T", (), {"BASE": Path(tmp), "log": staticmethod(logs.append)})
+        olds = (EW.open_adcenter, EW.time.sleep)
+        EW.open_adcenter, EW.time.sleep = (lambda T_, b, label: Q()), (lambda s: None)
+        try:
+            try:
+                EW._open_adcenter(T, None, "가-유통-woolins")
+                raise AssertionError("오류가 나야 함")
+            except RuntimeError as exc:
+                msg = str(exc)
+        finally:
+            EW.open_adcenter, EW.time.sleep = olds
+        rec = sorted((Path(tmp) / "로그" / "증빙_원인기록").glob("광고센터_광고보고서없음_woolins_*.json"))
+        assert "'광고보고서' 글자 없음" in msg and len(rec) == 1 and str(rec[0]) in msg, (msg, rec)
+        assert json.loads(rec[0].read_text(encoding="utf-8")) == {"주소": Q.url, "보이는 글자": ["광고 관리", "리포트"]}
+        assert rec[0].with_suffix(".png").exists()
+    ok("광고센터 '광고보고서' 없음 = 주소·메뉴 글자·캡처 기록 · 오류에 경로(옛 = Timeout 만)")
+
+    mine = [{"status": "FINISHED", "excelType": EW.REFUND_EXCEL, "startedAt": "2026-11-28T13:27:00", "jsonItems": "{}",
+             "downloadUrl": "u"}] * 2 + [{"status": "WAIT", "excelType": EW.REFUND_EXCEL, "startedAt": "2026-11-28T13:27:30",
+                                         "jsonItems": '{"from":"2026-11-01","to":"2026-11-27"}'}]
+    assert EW.refund_unfinished(mine[:2], 2) == ""
+    assert EW.refund_unfinished(mine, 4) == 'WAIT·2026-11-28T13:27:30·{"from":"2026-11-01","to":"2026-11-27"} / 목록에 없음 1건'
+    with tempfile.TemporaryDirectory() as tmp:
+        logs = []
+        T = type("T", (), {"goto": staticmethod(lambda b, url, label: None), "log": staticmethod(logs.append),
+                           "api": staticmethod(lambda b, label, m, path: mine), "_get_bytes": staticmethod(lambda b, url: b"x")})
+        sleep, EW.time.sleep = EW.time.sleep, (lambda s: None)
+        olds_name, EW.EV.refund_file_name = EW.EV.refund_file_name, (lambda items, at: f"환급_{at[-8:-3].replace(':', '')}.xlsx")
+        try:
+            res = EW.refund_fetch(T, None, "x", {"요청": 3, "t0": "2026-11-28T13:26:00"}, Path(tmp), wait_min=2)
+        finally:
+            EW.time.sleep, EW.EV.refund_file_name = sleep, olds_name
+        assert res["결과"] == "실패" and "안 끝남: WAIT·2026-11-28T13:27:30" in res["내용"], res
+        assert any("환급 안 끝난 줄 2분 뒤: WAIT" in m for m in logs), logs
+    ok("우대수수료 환급 안 끝난 줄 = 상태·요청 시각·조건 기록(옛 = '받음 N−1' 만)")
+
+
 def main():
     import settlement_download as TD
     TD._start_statements = lambda cycle, args: None   # 시험이 실제 정산서 배치(구글시트 쓰기 포함)를 띄우지 않게(D-399 · 띄우기 시험 = verify_statement_batch_offline)
@@ -5254,6 +5317,7 @@ def main():
     p80_vat_requested_stall_not_blocking()
     p81_evidence_popup_and_wallet_pages()
     p82_ads_failed_month_not_blocking_older()
+    p83_evidence_cause_records()
     print("정산 런타임 오프라인 검증 통과")
 
 

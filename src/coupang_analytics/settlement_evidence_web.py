@@ -207,7 +207,18 @@ def refund_fetch(T, b, label: str, req: dict, out: Path, wait_min: int = 20) -> 
         if it.get("status") == "FINISHED":
             (out / EV.refund_file_name(it.get("jsonItems"), it["startedAt"])).write_bytes(T._get_bytes(b, it["downloadUrl"]))
             got += 1
-    return _res(EV.OK if got >= asked else EV.FAIL, f"요청 {asked}개월 · 받음 {got}개", got)
+    left = refund_unfinished(mine, asked)
+    if left:                                         # 원인 기록(T-198 ⑥ · 7계정 매번 20분 다 기다림 · 왜 안 끝나는지 미확인)
+        T.log(f"  ⚠ 우대수수료 환급 안 끝난 줄 {wait_min}분 뒤: {left}")
+    return _res(EV.OK if got >= asked else EV.FAIL, f"요청 {asked}개월 · 받음 {got}개" + (f" · 안 끝남: {left}" if left else ""), got)
+
+
+def refund_unfinished(mine: list, asked: int) -> str:
+    """끝나지 않은 환급 엑셀 줄 = '상태·요청 시각·조건' 목록 · 목록에 아직 안 보이는 요청 수 · 다 끝났으면 ''."""
+    out = [f"{it.get('status')}·{it.get('startedAt')}·{str(it.get('jsonItems') or '')[:80]}" for it in mine if it.get("status") != "FINISHED"]
+    if len(mine) < asked:
+        out.append(f"목록에 없음 {asked - len(mine)}건")
+    return " / ".join(out)
 
 
 # ── 윙 정산현황 지급 명세(금액 클릭 → 매출 상세내역) PDF ─────────────────
@@ -368,9 +379,33 @@ def open_adcenter(T, b, label: str):
     return q
 
 
+_MENU_TEXTS = """() => [...document.querySelectorAll('a,button,[role=menuitem],[role=tab],li,nav span')]
+  .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
+  .map(e => (e.innerText || '').trim()).filter(t => t && t.length <= 30)"""
+
+
+def screen_note(T, page, label: str, tag: str) -> str:
+    """원인 기록(T-198 ④ · 동작은 안 바꿈) — 주소·보이는 메뉴 글자(30자 이하 · 앞 80개)·화면 캡처를 `정산/로그/증빙_원인기록/` 에.
+    반환 = 기록 파일 경로 · 기록 실패 = 그 사유(원래 오류는 호출부가 그대로 올림)."""
+    try:
+        d = Path(T.BASE) / "로그" / "증빙_원인기록"
+        d.mkdir(parents=True, exist_ok=True)
+        base = d / f"{tag}_{label.rsplit('-', 1)[-1]}_{datetime.now():%y%m%d_%H%M%S}"
+        texts = list(dict.fromkeys(page.evaluate(_MENU_TEXTS)))[:80]
+        base.with_suffix(".json").write_text(json.dumps({"주소": page.url, "보이는 글자": texts}, ensure_ascii=False, indent=1),
+                                             encoding="utf-8")
+        page.screenshot(path=str(base.with_suffix(".png")))
+        return str(base.with_suffix(".json"))
+    except (PwError, OSError) as exc:
+        return f"원인 기록 실패({exc.__class__.__name__}: {str(exc)[:80]})"
+
+
 def _open_adcenter(T, b, label: str):
     q = open_adcenter(T, b, label)
-    q.get_by_text("광고보고서", exact=True).first.click()
+    try:
+        q.get_by_text("광고보고서", exact=True).first.click(timeout=30000)
+    except PwTimeout as exc:                         # 13계정 늘 '광고보고서' 글자 없음(output49) — 화면 모양 미확인 → 다음 실행에서 원인 기록
+        raise RuntimeError(f"광고센터 '광고보고서' 글자 없음({q.url}) — 원인 기록 {screen_note(T, q, label, '광고센터_광고보고서없음')}") from exc
     time.sleep(6)
     q.get_by_text("광고비 정산 보고서", exact=True).first.click()
     time.sleep(2)
