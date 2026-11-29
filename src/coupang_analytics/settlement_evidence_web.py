@@ -20,6 +20,7 @@ from playwright.sync_api import Error as PwError
 from playwright.sync_api import TimeoutError as PwTimeout
 
 from . import settlement_evidence as EV
+from . import settlement_screen_view as SSV
 from . import settlement_wing_api as API
 
 W = "https://wing.coupang.com"
@@ -79,20 +80,59 @@ def _rows(p: Path) -> list[list]:
 
 
 # ── 판매분석 월별 원본 ───────────────────────────────────────────
+BI_POPUP = SSV.SPECS["SV-BI-SUB"]["팝업"]           # 판매분석 화면을 덮는 BI 공지(표지 '베타 버전 출시'·'다시 보지 않기' · 닫기 '확인' · Esc 안 됨)
+_OVERLAY_TEXT = """() => [...document.querySelectorAll('[class*=_overlay_],[class*=overlay]')]
+  .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
+  .map(e => (e.className || '') + ' | ' + ((e.parentElement && e.parentElement.innerText) || '').trim().split(/\\s+/).join(' ').slice(0, 200))"""
+
+
+def _close_bi_notice(T, page) -> None:
+    """BI 공지 팝업 = 표지 글자 둘 다 든 가장 안쪽 상자의 '확인' 1개만 누름('다시 보지 않기' 안 누름 · T-198 ② · output49 22계정
+    '엑셀 다운로드' 클릭을 `_overlay_1lrpb_1` 이 막음). 상자·버튼이 1개가 아니면 누르지 않고 오류(화면 구조 확인 필요)."""
+    box = page.locator("div")
+    for t in BI_POPUP["표지"]:
+        box = box.filter(has_text=t)
+    box = box.filter(has=page.get_by_role("button", name=BI_POPUP["닫기"], exact=True))
+    if not box.count():
+        raise RuntimeError(f"판매분석 공지 창 {list(BI_POPUP['표지'])} 에 '{BI_POPUP['닫기']}' 버튼 상자 없음 — 화면 구조 확인 필요")
+    inner = box.last                                  # 문서 순서상 마지막 = 가장 안쪽 상자
+    btn = inner.get_by_role("button", name=BI_POPUP["닫기"], exact=True)
+    if btn.count() != 1:
+        raise RuntimeError(f"판매분석 공지 창 '{BI_POPUP['닫기']}' 버튼 {btn.count()}개 — 누르지 않음(화면 구조 확인 필요)")
+    head = " ".join(inner.inner_text().split())[:80]
+    btn.click()
+    T.log(f"  판매분석 공지 창 닫음('{BI_POPUP['닫기']}' · '다시 보지 않기' 안 누름): {head}")
+
+
+def _overlay_note(page) -> str:
+    """클릭을 막은 덮개 글자(원인 기록 · T-198 ②) — 못 읽으면 그 사유."""
+    try:
+        return "; ".join(page.evaluate(_OVERLAY_TEXT)) or "덮개 없음"
+    except PwError as exc:
+        return f"덮개 읽기 실패({exc.__class__.__name__})"
+
+
 def _sales_one(T, b, ws: date, we: date, menu: str, tag: str, out: Path) -> Path:
     from . import collector as C
     last = None
-    for attempt in range(1, 4):                       # 메뉴 미노출·다운로드 지연 = 화면 다시 열어 최대 3번(실측)
-        try:
-            got = C.download_report(b.page, ws.isoformat(), we.isoformat(), out_dir=out / "_받는중", log=T.log, menu=menu)
-            dst = out / f"쿠팡_판매분석_{tag}_{ws:%Y%m%d}-{we:%Y%m%d}.xlsx"
-            shutil.copyfile(got, dst)
-            shutil.rmtree(got.parent, ignore_errors=True)
-            return dst
-        except Exception as exc:                      # 그 창만 다시(3번 다 실패하면 올림 — 호출부가 실패 기록)
-            last = exc
-            T.log(f"  ⚠ 판매분석 {ws}~{we} {menu} 받기 실패({attempt}/3) — {exc.__class__.__name__}")
-            time.sleep(random.uniform(*GAP))
+    page = b.page
+    notice = page.get_by_text(BI_POPUP["표지"][0])
+    page.add_locator_handler(notice, lambda *_: _close_bi_notice(T, page))   # 공지가 보이면 클릭 직전에 닫음(collector 는 안 고침 D-233)
+    try:
+        for attempt in range(1, 4):                   # 메뉴 미노출·다운로드 지연 = 화면 다시 열어 최대 3번(실측)
+            try:
+                got = C.download_report(page, ws.isoformat(), we.isoformat(), out_dir=out / "_받는중", log=T.log, menu=menu)
+                dst = out / f"쿠팡_판매분석_{tag}_{ws:%Y%m%d}-{we:%Y%m%d}.xlsx"
+                shutil.copyfile(got, dst)
+                shutil.rmtree(got.parent, ignore_errors=True)
+                return dst
+            except Exception as exc:                  # 그 창만 다시(3번 다 실패하면 올림 — 호출부가 실패 기록)
+                last = exc
+                why = f" · 덮개: {_overlay_note(page)}" if "intercepts pointer events" in str(exc) else ""
+                T.log(f"  ⚠ 판매분석 {ws}~{we} {menu} 받기 실패({attempt}/3) — {exc.__class__.__name__}{why}")
+                time.sleep(random.uniform(*GAP))
+    finally:
+        page.remove_locator_handler(notice)
     raise RuntimeError(f"판매분석 {ws}~{we} {menu} 3번 실패: {last}")
 
 
@@ -224,6 +264,14 @@ def _close_rg_notice(p) -> None:
                 time.sleep(1)
 
 
+def _wallet_page_button(box, k: int):
+    """내역 창 안의 보이는 쪽 번호 k — 없으면 오류(창 밖·숨은 같은 글자를 누르지 않음)."""
+    loc = box.locator(f"xpath=.//*[self::button or self::a or self::li or self::span][normalize-space(text())='{k}']").filter(visible=True)
+    if not loc.count():
+        raise RuntimeError(f"로켓그로스 월렛 내역 창 안에 보이는 {k}쪽 번호 없음 — 화면 구조 확인 필요")
+    return loc.first
+
+
 def wallet(T, b, label: str, out: Path) -> dict:
     """가상계좌 내역보기(엑셀 없음) → 기간 '전체' → 쪽마다 인쇄."""
     out.mkdir(parents=True, exist_ok=True)
@@ -246,11 +294,12 @@ def wallet(T, b, label: str, out: Path) -> dict:
     opts = sel.locator("option").all_inner_texts()
     sel.select_option(label="전체" if "전체" in opts else opts[-1])
     time.sleep(4)
-    pages = [t for t in p.locator("[class*=modal]").locator("button, a, li").all_inner_texts() if t.strip().isdigit()]
+    box = p.locator("[class*=modal]")                # 쪽 번호 = 내역 창 안만(세기·누르기 같은 범위 · T-198 ③ · output49 10계정
+    pages = [t for t in box.locator("button, a, li").all_inner_texts() if t.strip().isdigit()]   # 화면 전체에서 찾아 머리줄 알림 수 '3'·숨은 '2' 를 누름)
     n = max([int(x) for x in pages] or [1])
     for k in range(1, n + 1):
         if k > 1:
-            p.locator(f"xpath=//*[self::button or self::a or self::li or self::span][normalize-space(text())='{k}']").first.click()
+            _wallet_page_button(box, k).click()
             time.sleep(3)
         _pdf(b, p, out / f"쿠팡_로켓그로스_가상계좌거래내역_전체_{k}쪽_인쇄{date.today():%Y%m%d}.pdf", wide=False)
     return _res(EV.OK, f"{n}쪽", n)

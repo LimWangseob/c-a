@@ -5017,6 +5017,134 @@ def p80_vat_requested_stall_not_blocking():
     ok("요청 3시간 넘은 부가세 상세 WAIT = 완료 판단에서 뺌(회차 완료) · 한도 안·정산 파일 = 기다림 · 남은 소급에 '생성 지연' 표시")
 
 
+class _EvLoc:
+    """증빙 화면 가짜 locator — 이름·개수·누름 기록(page.clicked). filter/last/first = 같은 모양 유지."""
+    def __init__(self, page, name, n=1, texts=()):
+        self.page, self.name, self.n, self.texts = page, name, n, list(texts)
+        self.first = self.last = self
+
+    def count(self):
+        return self.n
+
+    def filter(self, **kw):
+        return self
+
+    def click(self, **kw):
+        self.page.clicked.append(self.name)
+
+    def inner_text(self):
+        return " ".join(self.texts)
+
+    def select_option(self, **kw):
+        self.page.clicked.append(f"{self.name}={kw}")
+
+    def all_inner_texts(self):
+        return self.texts
+
+    def get_by_role(self, role, name="", exact=False):
+        return self.page.role(self, role, name)
+
+    def locator(self, sel):
+        return self.page.sub(self, sel)
+
+
+def p81_evidence_popup_and_wallet_pages():
+    print("[P81] T-198 ②③ 증빙 화면 — ② 판매분석 '엑셀 다운로드'를 BI 공지 덮개가 막음(output49 22계정) = 공지가 보이면 클릭 직전 '확인'만"
+          " 눌러 닫음('다시 보지 않기' 안 누름 · collector 안 고침) · 그래도 막히면 덮개 글자 기록 · ③ 로켓그로스 월렛 쪽 번호 = 내역 창 안"
+          " 보이는 것만(output49 10계정 머리줄 알림 수 '3'·숨은 '2' 를 누름)")
+    from coupang_analytics import collector as C
+    from coupang_analytics import settlement_evidence_web as EW
+    beta = "베타 버전 출시"                                   # BI 공지 표지(settlement_screen_view SV-BI-SUB · nicoable 11-23 실측)
+
+    class Page:
+        def __init__(self, popup=True):
+            self.clicked, self.handlers, self.removed, self.popup, self.logs = [], {}, [], popup, []
+
+        def get_by_text(self, t, exact=False):
+            return _EvLoc(self, f"글자:{t}", n=1 if (t != beta or self.popup) else 0)
+
+        def add_locator_handler(self, loc, fn):
+            self.handlers[loc.name] = fn
+
+        def remove_locator_handler(self, loc):
+            self.removed.append(loc.name)
+
+        def locator(self, sel, **kw):
+            if sel == "div":
+                return _EvLoc(self, "공지상자", texts=["베타 버전 출시", "다시 보지 않기", "확인"])
+            if sel == "[class*=modal]":
+                return _EvLoc(self, "내역창", texts=["1", "2", "3"])
+            if sel.startswith("xpath=//"):
+                return _EvLoc(self, "머리줄알림수")          # 화면 전체에서 찾으면 첫 일치 = 머리줄(실측 hk66597582)
+            if sel == "select":
+                return _EvLoc(self, "기간", texts=["1개월", "전체"])
+            return _EvLoc(self, sel, n=0)
+
+        def sub(self, parent, sel):
+            if parent.name == "내역창" and sel.startswith("xpath=.//"):
+                return _EvLoc(self, f"창안{sel.split(chr(39))[1]}쪽")
+            if parent.name == "기간":
+                return _EvLoc(self, "기간칸", texts=["1개월", "전체"])
+            return _EvLoc(self, f"{parent.name}>{sel}", texts=parent.texts)
+
+        def role(self, parent, role, name):
+            return _EvLoc(self, f"{parent.name}>{role}:{name}")
+
+        def get_by_role(self, role, name="", exact=False):
+            return _EvLoc(self, f"{role}:{name}")
+
+        def evaluate(self, js, arg=None):
+            return ["_overlay_1lrpb_1 | 베타 버전 출시 다시 보지 않기 확인"] if js == getattr(EW, "_OVERLAY_TEXT", 0) else None
+
+    def fake_download(page, f, t, out_dir, log, menu):     # Playwright 처럼: 덮개가 보이면 등록된 처리기를 먼저 부르고, 없으면 클릭 막힘
+        if page.popup:
+            fn = page.handlers.get(f"글자:{beta}")
+            if not fn:
+                raise RuntimeError('<div class="_overlay_1lrpb_1"></div> intercepts pointer events')
+            fn()
+            page.popup = False
+        got = Path(out_dir) / "x" / "a.xlsx"
+        got.parent.mkdir(parents=True)
+        got.write_bytes(b"x")
+        return got
+    with tempfile.TemporaryDirectory() as tmp:
+        pg = Page()
+        T = type("T", (), {"log": staticmethod(pg.logs.append)})
+        b = type("B", (), {"page": pg})()
+        olds = (C.download_report, EW.time.sleep)
+        C.download_report, EW.time.sleep = fake_download, (lambda s: None)
+        try:
+            dst = EW._sales_one(T, b, D("2026-01-01"), D("2026-01-31"), "기간별 판매", "기간별판매", Path(tmp))
+            assert dst.exists() and pg.clicked == ["공지상자>button:확인"], pg.clicked   # 옛 코드 = 3번 막힘 → RuntimeError
+            assert pg.removed == [f"글자:{beta}"] and any("공지 창 닫음" in m for m in pg.logs), (pg.removed, pg.logs)
+            # 처리기가 못 닫는 다른 덮개 = 3번 실패 · 덮개 글자가 기록에 남음(원인 확인용)
+            C.download_report = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("<div class=x> intercepts pointer events"))
+            pg2 = Page(popup=False)
+            T2 = type("T", (), {"log": staticmethod(pg2.logs.append)})
+            expect(RuntimeError, lambda: EW._sales_one(T2, type("B", (), {"page": pg2})(), D("2026-01-01"), D("2026-01-31"),
+                                                       "기간별 판매", "기간별판매", Path(tmp)), "막힘 3번 = 실패")
+            assert sum("덮개: _overlay_1lrpb_1" in m for m in pg2.logs) == 3 and pg2.removed, pg2.logs
+        finally:
+            C.download_report, EW.time.sleep = olds
+    ok("판매분석 공지 덮개 = '확인'만 눌러 닫고 받음 · 처리기 해제 · 못 닫는 덮개 = 덮개 글자 기록 후 실패")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        pg = Page(popup=False)
+        T = type("T", (), {"goto": staticmethod(lambda b, url, label: None), "log": staticmethod(pg.logs.append)})
+        b = type("B", (), {"page": pg})()
+        pg.keyboard = type("K", (), {"press": staticmethod(lambda k: None)})()
+        olds = (EW._pdf, EW.time.sleep)
+        pdfs: list = []
+        EW._pdf, EW.time.sleep = (lambda b_, p_, dst, wide=True: pdfs.append(dst.name)), (lambda s: None)
+        try:
+            res = EW.wallet(T, b, "휴라엘", Path(tmp))
+        finally:
+            EW._pdf, EW.time.sleep = olds
+        assert res["결과"] == "정상" and len(pdfs) == 3, (res, pdfs)
+        assert [c for c in pg.clicked if "쪽" in c or "머리줄" in c] == ["창안2쪽", "창안3쪽"], pg.clicked   # 옛 코드 = 머리줄알림수
+    ok("월렛 쪽 번호 = 내역 창 안에서만 누름(머리줄 알림 수 안 누름) · 3쪽 PDF 3개")
+
+
 def main():
     import settlement_download as TD
     TD._start_statements = lambda cycle, args: None   # 시험이 실제 정산서 배치(구글시트 쓰기 포함)를 띄우지 않게(D-399 · 띄우기 시험 = verify_statement_batch_offline)
@@ -5092,6 +5220,7 @@ def main():
     p78_stats_skip_shared_verify_file()
     p79_evidence_order_least_recent_first()
     p80_vat_requested_stall_not_blocking()
+    p81_evidence_popup_and_wallet_pages()
     print("정산 런타임 오프라인 검증 통과")
 
 
