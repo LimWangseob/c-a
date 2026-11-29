@@ -4805,12 +4805,16 @@ def p77_vat_budget_not_pending():
                 TD._plan_rest({}, False, RLG.RunLog(tmp, now=RealDT(2026, 11, 25, 23, 47), echo=lambda m: None))
                 pending = TD._pending_jobs()
                 return pending, dict(TD.REST_PLAN), W.plan_after_pass(False, TD._work_left(False, 0, pending, 0), pending, 0)
+            class At2347(RealDT):                              # 판단 시각 고정(D-433 생성 지연 한도 3시간이 실제 시계를 보지 않게)
+                @classmethod
+                def now(cls, tz=None):
+                    return RealDT(2026, 11, 25, 23, 47)
             pat = [(TD, "TRIES", tries), (TD, "JOBS", jobs_p), (TD, "name_of", lambda x: x.nm), (TD, "PASS_ACCOUNTS", accts),
-                   (TD, "PHASE_DONE", done), (TD, "REST_PLAN", plan)]
+                   (TD, "PHASE_DONE", done), (TD, "REST_PLAN", plan), (TD, "datetime", At2347)]
             pending, rest, (act, why) = _patched(pat, lambda: after_pass(copy_end))
             assert (pending, rest, act) == (0, {}, "done"), (pending, rest, act, why)   # 옛 코드 = 2 · {a: 받기} · later(24:00 까지)
-            # 거짓 완료 없음 — 요청한 부가세 상세(쿠팡 생성 중) · 받기 단계가 요청할 정산 파일(요청예정) = 기다림
-            for extra in ([vat(a, 11, SJ.ST_REQUESTED, "2026-11-25T09:50:00")], [settle(a, SJ.ST_PLANNED)]):
+            # 거짓 완료 없음 — 요청한 부가세 상세(쿠팡 생성 중 · 한도 3시간 안) · 받기 단계가 요청할 정산 파일(요청예정) = 기다림
+            for extra in ([vat(a, 11, SJ.ST_REQUESTED, "2026-11-25T23:00:00")], [settle(a, SJ.ST_PLANNED)]):
                 pending, rest, (act, why) = _patched(pat, lambda: after_pass(copy_end + extra))
                 assert (pending, rest, act) == (1, {a: {"받기"}}, "later"), (extra[0].status, pending, rest, act)
         finally:
@@ -4954,6 +4958,65 @@ def p79_evidence_order_least_recent_first():
     ok("처음 계정 먼저(회차 순서) → 마지막 시도 오래된 순 · 오늘 실패한 계정은 다음 회차 맨 뒤")
 
 
+def p80_vat_requested_stall_not_blocking():
+    print("[P80] T-198 ① 요청한 부가세 상세가 쿠팡에서 오래 'WAIT' = 기다림 한도(요청 뒤 3시간) 넘으면 회차 완료 판단에서 뺌 →"
+          " 회차 '완료'·정산서 배치 진행 · 그 건은 다음 회차에 받기 · 남은 소급에 '부가세 상세 생성 지연 N건' 표시"
+          " (output49 11-28 dioreum25·dntjr2kr 8건 17시간 WAIT → 24:00 까지 '완료' 못 함 · 정산서 배치 안 돎)")
+    import os
+    from datetime import datetime as RealDT
+    from types import SimpleNamespace
+    sys.path.insert(0, str(ROOT / "tools"))
+    import settlement_download as TD
+    from coupang_analytics import settlement_jobs as SJ
+    from coupang_analytics import settlement_retry as TR
+    from coupang_analytics import settlement_runlog as RLG
+    from coupang_analytics import settlement_watch as W
+    a, b = "가-유통-a1", "나-온라인-b1"
+    vat = lambda acct, m, at: SJ.Job(acct, "윙", SJ.DOC_KIND, "윙부가세상세", f"2026-{m:02d}-01", f"2026-{m:02d}-28",  # noqa: E731
+                                     f"2026-{m:02d}-28", status=SJ.ST_REQUESTED, requested_at=at, attempts=1)
+    settle_req = SJ.Job(a, "윙", "주정산", "주문상세", "2026-11-10", "2026-11-16", "2026-11-20", status=SJ.ST_REQUESTED,
+                        requested_at="2026-11-28T09:58:00", attempts=1)
+    accts = [SimpleNamespace(nm=a, account_id="a1"), SimpleNamespace(nm=b, account_id="b1")]
+
+    class FakeDT(RealDT):
+        @classmethod
+        def now(cls, tz=None):
+            return RealDT(2026, 11, 28, 23, 47)
+    cwd = os.getcwd()
+    with tempfile.TemporaryDirectory() as tmp:
+        os.chdir(tmp)
+        try:
+            Path("output").mkdir()
+            jobs_p = Path(tmp) / "_요청기록.json"
+            tries = TR.Tries(Path(tmp) / "로그", "2026-11-28T00:10:00", line=lambda m: None)
+            tries.begin_pass("p5")
+
+            def after(js):
+                SJ.save_jobs(jobs_p, js)
+                TD._plan_rest({}, False, RLG.RunLog(tmp, now=FakeDT.now(), echo=lambda m: None))
+                pending = TD._pending_jobs()
+                return pending, dict(TD.REST_PLAN), W.plan_after_pass(False, TD._work_left(False, 0, pending, 0), pending, 0)
+            pat = [(TD, "TRIES", tries), (TD, "JOBS", jobs_p), (TD, "name_of", lambda x: x.nm), (TD, "PASS_ACCOUNTS", accts),
+                   (TD, "PHASE_DONE", {"정기": {a, b}, "소급": {a, b}}), (TD, "REST_PLAN", {}), (TD, "datetime", FakeDT)]
+            stalled = [vat(a, m, f"2026-11-28T09:5{m - 7}:00") for m in range(7, 11)] + [vat(b, 7, "2026-11-28T10:06:55")]
+            pending, rest, (act, why) = _patched(pat, lambda: after(stalled))
+            assert (pending, rest, act) == (0, {}, "done"), (pending, rest, act, why)   # 옛 코드 = 5 · {a·b: 받기} · later(24:00)
+            # 한도 안(요청 1시간 뒤) 부가세 상세 · 정산 파일(정산서가 읽음 — 한도 없음) = 그대로 기다림(거짓 완료 없음)
+            for extra in (vat(a, 11, "2026-11-28T22:47:00"), settle_req):
+                pending, rest, (act, why) = _patched(pat, lambda: after(stalled + [extra]))
+                assert (pending, rest, act) == (1, {a: {"받기"}}, "later"), (extra.kind, pending, rest, act)
+            # 남은 소급에 보임(조용히 사라지지 않음)
+            lg = RLG.RunLog(Path(tmp), echo=lambda m: None)
+            _patched(pat + [(TD, "LOG", lg), (TD, "VERIFY", Path(tmp) / "v"), (TD, "_sales_left", lambda *x: None),
+                            (TD, "_rg_vendor", lambda *x: "")],
+                     lambda: TD._backlog_left(accts, SimpleNamespace(start=D("2026-01-01"))))
+            assert lg.left.get((a, "부가세 상세 생성 지연(다음 회차)")) == (4, "건"), lg.left
+            assert "부가세 상세 생성 지연(다음 회차) 5건(2계정)" in RLG.result_block(lg)[-1], RLG.result_block(lg)[-1]
+        finally:
+            os.chdir(cwd)
+    ok("요청 3시간 넘은 부가세 상세 WAIT = 완료 판단에서 뺌(회차 완료) · 한도 안·정산 파일 = 기다림 · 남은 소급에 '생성 지연' 표시")
+
+
 def main():
     import settlement_download as TD
     TD._start_statements = lambda cycle, args: None   # 시험이 실제 정산서 배치(구글시트 쓰기 포함)를 띄우지 않게(D-399 · 띄우기 시험 = verify_statement_batch_offline)
@@ -5028,6 +5091,7 @@ def main():
     p77_vat_budget_not_pending()
     p78_stats_skip_shared_verify_file()
     p79_evidence_order_least_recent_first()
+    p80_vat_requested_stall_not_blocking()
     print("정산 런타임 오프라인 검증 통과")
 
 
