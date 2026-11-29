@@ -2746,7 +2746,7 @@ def p56_one_failure_not_blocking():
         s1 = AD.collect(ad500, lambda url: b"PK-milk", Path(tmp), "h-hellojin", D("2026-06-01"), D("2026-10-20"))
         milks = sorted(p_.name for p_ in Path(tmp).glob("*_밀크런_*.xlsx"))
         assert milks == ["h-hellojin_밀크런_202608.xlsx", "h-hellojin_밀크런_202609.xlsx"], milks
-        assert len(s1["실패"]) == 1 and s1["실패"][0].startswith("광고센터 202609") and s1["남은 달"] == 4, s1
+        assert [x[:11] for x in s1["실패"]] == ["광고센터 202609", "광고센터 202608"] and s1["남은 달"] == 4, s1   # 실패 예산 2달(D-434)
         s2 = AD.collect(ad500, lambda url: b"PK-milk", Path(tmp), "h-hellojin", D("2026-06-01"), D("2026-10-21"))
         assert len(list(Path(tmp).glob("*_밀크런_*.xlsx"))) == 4 and s2["남은 달"] == 4, s2      # 옛 코드 = 밀크런도 202609 에서 멈춤
 
@@ -5145,6 +5145,38 @@ def p81_evidence_popup_and_wallet_pages():
     ok("월렛 쪽 번호 = 내역 창 안에서만 누름(머리줄 알림 수 안 누름) · 3쪽 PDF 3개")
 
 
+def p82_ads_failed_month_not_blocking_older():
+    print("[P82] T-198 ⑤ 정기 광고비 — 한 달만 매일 실패해도 더 옛 달은 받음(실패 달 건너뛰고 옛 달 · 받은 달 예산 그대로 · 실패도 예산만큼에서"
+          " 멈춤) · 한 달이라도 받았으면 진행 달도 받음(output49 hellojin 202610 500 매일 → 광고정산 0달 · hk66597582 202606 HTML)")
+    from coupang_analytics import settlement_ads as AD
+    from coupang_analytics import settlement_wing_api as API
+    bad = {20261001}
+
+    def call(method, path, body):
+        q, v = body["query"], body.get("variables") or {}
+        if v.get("startDate") in bad:
+            raise API.SiteChangedError("ServerBusy: /marketing-reporting/v2/graphql → 500")
+        if "getDailySettlement" in q:
+            return {"data": {"getDailySettlement": {"summary": {}, "items": []}}}
+        if "getCampaignList" in q:
+            return {"data": {"getCampaignList": []}}
+        raise AssertionError(q)
+    with tempfile.TemporaryDirectory() as d:
+        got = []
+        for day in ("2026-11-21", "2026-11-22", "2026-11-23"):
+            s = AD.collect(call, lambda url: b"PK", Path(d), "h-hellojin", D("2026-06-01"), D(day))
+            got.append((s["캠페인 없음"], [x[:11] for x in s["실패"]], s["진행 달"]))
+        months = sorted(p_.name[-11:-5] for p_ in Path(d).glob("*_광고정산_*.json"))
+        assert months == ["202606", "202607", "202608", "202609"], (months, got)     # 옛 코드 = 0달(202610 에서 매일 멈춤)
+        assert got[0] == (["202609", "202608"], ["광고센터 202610"], ["202611"]), got[0]
+        # 광고센터 전체가 안 될 때 = 실패 예산(2달)에서 멈춤 · 진행 달 안 부름(D-245 그대로)
+        bad.update({20260901, 20260801, 20260701, 20260601, 20261101})
+    with tempfile.TemporaryDirectory() as d:
+        s = AD.collect(call, lambda url: b"PK", Path(d), "x-down", D("2026-06-01"), D("2026-11-21"))
+        assert [x[:11] for x in s["실패"]] == ["광고센터 202610", "광고센터 202609"] and s["진행 달"] == [], s
+    ok("한 달 계속 실패해도 옛 달 받음(3일 4달) · 한 달이라도 받으면 진행 달 · 전체 안 되면 2달 실패에서 멈춤")
+
+
 def main():
     import settlement_download as TD
     TD._start_statements = lambda cycle, args: None   # 시험이 실제 정산서 배치(구글시트 쓰기 포함)를 띄우지 않게(D-399 · 띄우기 시험 = verify_statement_batch_offline)
@@ -5221,6 +5253,7 @@ def main():
     p79_evidence_order_least_recent_first()
     p80_vat_requested_stall_not_blocking()
     p81_evidence_popup_and_wallet_pages()
+    p82_ads_failed_month_not_blocking_older()
     print("정산 런타임 오프라인 검증 통과")
 
 
