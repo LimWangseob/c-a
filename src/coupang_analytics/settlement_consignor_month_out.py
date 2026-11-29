@@ -228,9 +228,11 @@ def _judge_share(st: MonthState) -> list:
     j = [st.ad_note] if st.ad_note else []
     r = st.reg
     if r["구함"]:
+        f = st.fixed_reg
         j.append(f"9 적용 비중 = 판매 비중 {pct(st.sales_share)}(이 달 관리 판매 ÷ 계정 판매 · 확정+예정) 과 등록 비중 {r['관리 상품 수']}/{r['등록 상품 수']}"
                  f"={pct(st.reg_share)}({r['기준']} · 관리 = 관리 상품 목록 또는 옵션 하나라도 관리 판정) 중 작은 쪽 {pct(st.share)} (D-237 · D-241 ⑨)"
-                 " · 계정 정액 3종(판매자서비스이용료·세이버 구독료·비즈니스 인사이트) = 등록 비중(D-271)")
+                 f" · 계정 정액 3종(판매자서비스이용료·세이버 구독료·비즈니스 인사이트) = 그 달 말일까지 등록 상품 {f['관리 상품 수']}/{f['등록 상품 수']}"
+                 f"={pct(f['비중'])}(D-271 · 그 달 뒤 등록 {len(f['뺀 상품(그 달 뒤 등록)'])}개 뺌)" + "".join(f" · {w}" for w in f["근거"]))
     return j
 
 
@@ -303,7 +305,7 @@ def assemble(st: MonthState) -> dict:
                       "total_coupang": sum(x["coupang_amount"] for x in c_items), "total_applied": sum(applied)},
            "separate": [{"name": n, "amount": a} for n, a in sep_int],
            "settle_amount": settle, "pending_total": pending_total, "pending_detail": st.pend_info,
-           "pending_excluded": st.pend_check, "flow": fl, "deposits": rows}
+           "pending_excluded": st.pend_check, "check_notes": st.late + st.hold, "flow": fl, "deposits": rows}
     out["checks"] = checks(st, out, lines8)
     out["judgments"] = judgments(st, out)
     out["remarks"] = remarks(st, out)

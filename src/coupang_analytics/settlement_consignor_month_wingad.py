@@ -122,6 +122,7 @@ def ad_deducted(st, rg_lines: list) -> tuple[float, float, float]:
     wing = [(str(row[3])[:7], key, num(x.get("금액"))) for key, row, r in st.lines() if r["채널"] == "윙"
             for x in r.get("차감 사유") or [] if "광고" in (x.get("사유") or "") and num(x.get("금액"))]
     deducted, billed, wait = 0.0, 0.0, 0.0
+    known = [0.0, 0.0]                                   # 청구를 아는 판매 방식의 [청구 합, 뺀 합]
     for ch, lines in (("윙", wing), ("로켓그로스", rg_lines)):
         bills = st.d["ad_bills"][ch]
         got, unknown = ad_months(bills, lines, rg=ch != "윙")
@@ -134,4 +135,16 @@ def ad_deducted(st, rg_lines: list) -> tuple[float, float, float]:
             waiting = _waiting(st, ch, lines)
             _rest_note(st, ch, bills[st.m], done, waiting)
             wait += bills[st.m] - done if waiting and bills[st.m] - done > TOL else 0.0
-    return deducted, billed if abs(billed - deducted) > TOL else deducted, wait
+            known = [known[0] + bills[st.m], known[1] + done]
+    return deducted, billed if abs(billed - deducted) > TOL else deducted, _wait_cap(st, wait, known)
+
+
+def _wait_cap(st, wait: float, known: list) -> float:
+    """지급일 미정 = max(0, 두 판매 방식 청구 합 − 뺀 합)까지(T-198 ②-b) — 한 방식에서 덜 빠진 몫을 쿠팡이 다른 방식 줄에서 더 뺐으면 또 더하지 않음
+    (tellace83 2026-10 청구 4,296,030.2 = 뺀 합 4,296,030 인데 윙 미정 11,462 를 더해 이중 공제)."""
+    cap = max(0.0, known[0] - known[1])
+    if wait - cap > TOL:
+        st.j.append(f"5 광고비 — {st.m} 판매 방식별 안 빠진 몫 {wait:,.0f}원 중 {wait - cap:,.0f}원은 다른 판매 방식 지급 줄에서 더 빠짐 → "
+                    f"두 방식 합 기준 지급일 미정 = 청구 합 {known[0]:,.0f} − 뺀 합 {known[1]:,.0f} = {cap:,.0f}원(쿠팡 판매 방식 표시 없음 · T-198)")
+        return cap
+    return wait

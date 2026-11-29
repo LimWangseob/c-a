@@ -1532,6 +1532,31 @@ def test_d271_fixed_fee_old() -> None:
     assert (a.sv["잔액 전체"], a.sv["잔액 관리"]) == (55_000, 27_500), a.sv
 
 
+def test_t198_fixed_fee_month_old() -> None:
+    """T-198 ③ D-271('그 달에 등록돼 있던 상품'): 옛 위탁정산서 계정 정액 관리 몫 = 줄 판매 달 말일까지 등록 상품 비율(달마다) · 정산 기준일 뒤에 새로 등록한
+    상품이 지난 달 비율을 바꾸지 않음. 기대값 = output48 nicoable(2026-11-26 등록 관리 상품 1개 → 5월 10/17 · 11월 11/18)."""
+    from collections import Counter
+    from types import SimpleNamespace
+
+    from coupang_analytics.settlement_statement_account import BI, SVC
+    from coupang_analytics.settlement_statement_deduct import Account
+    inv = {f"P{i:02d}": {"created": "2026-03-02", "name": f"P{i}", "types": {f"V{i:02d}": "NORMAL"}} for i in range(17)}
+    inv["P17"] = {"created": "2026-11-26", "name": "새", "types": {"V17": "RFM"}}
+    a = Account.__new__(Account)
+    a.ctx = SimpleNamespace(inv={"x1": inv}, basis="2026-11-27")
+    a.aid, a.start, a.active, a.fs = "x1", "2026-01", ["2026-01"], "2026-01"
+    a.mpids, a.is_mv = {f"P{i:02d}" for i in range(10)} | {"P17"}, lambda v: False
+    lines = [("윙", "2026-05", Counter({SVC: 55_000})), ("윙", "2026-11", Counter({SVC: 55_000})), ("로켓그로스", "2026-05", Counter({BI: 17_000}))]
+    a.line_info = [("지급 완료", ch, ym, 0.0, 0.0, pt, None) for ch, ym, pt in lines]
+    a.deduct_lines = lines
+    a.D, a.rates, a.share = Counter({SVC: 110_000, BI: 17_000}), {}, {}
+    assert round(a.fixed_fee(SVC)) == round(55_000 * 10 / 17 + 55_000 * 11 / 18), a.share[SVC]
+    assert "10/17(2026-05) · 11/18(2026-11)" in a.share[SVC][1], a.share[SVC]
+    assert round(a.fixed_fee(BI)) == 10_000, a.share[BI]
+    assert a.reg_count() == (11, 18) and a.reg_count("2026-05") == (10, 17)
+    print("test_t198_fixed_fee_month_old OK")
+
+
 def test_t175_saver_and_forecast_detail() -> None:
     """T-175 ② D-271(소유자 11-17 "등록 상품 비율로 하자." · 3종 = 판매자서비스이용료·세이버 구독료·비즈니스 인사이트): 옛 위탁정산서
     세이버 구독료도 '기타 공제'에서 떼고 관리 몫 = 등록 비율. 실측 = output44 gyi0101 로켓그로스 2026-03-05 줄(기간 01-26~31 ·
@@ -1582,6 +1607,7 @@ def main() -> int:
     test_d342_deduction_window_2026()
     test_d279_svc_estimate_row_and_d304_note()
     test_d271_fixed_fee_old()
+    test_t198_fixed_fee_month_old()
     test_t175_saver_and_forecast_detail()
     test_d312_fast_used()
     test_d312_own_deduction()

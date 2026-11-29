@@ -58,12 +58,31 @@ def ad_json(p: Path) -> dict:
     return json.loads(p.read_text(encoding="utf-8")) if got is None else got
 
 
+AD_PROGRESS = "광고정산진행"          # 끝나지 않은 달 일별 청구(settlement_ads PROGRESS · 이번 달 1일~어제 · 매일 덮어씀)
+
+
+def _ad_bill_files(d: Path, tok: str) -> dict:
+    """{달 'YYYYMM': 광고정산 json 경로} — 끝난 달 `_광고정산_` + 끝난 달 파일이 없는 달의 진행 중 `_광고정산진행_`(같은 getDailySettlement 모양 ·
+    어제까지 일별 청구 · 끝난 달 파일이 오면 그것으로 대체 · T-198 ②-a — 진행 달 청구를 안 읽으면 쿠팡이 이미 뺀 그 달 광고비의 청구가 0 으로 보임)."""
+    got = {p.stem.rsplit("_", 1)[-1]: p for p in d.glob(f"{tok}_{AD_PROGRESS}_*.json")}
+    got.update({p.stem.rsplit("_", 1)[-1]: p for p in d.glob(f"{tok}_광고정산_*.json")})
+    return dict(sorted(got.items()))
+
+
+def ad_progress(base: Path, acct: str) -> dict:
+    """진행 중 달 청구를 쓰는 달 → {'YYYY-MM': 청구 기간 [시작, 끝]}(파일 '기간' 칸 · 끝난 달 파일이 있는 달은 안 넣음)."""
+    d, tok = base / "검증자료" / "광고", glob.escape(SF._token(acct, "계정명"))   # 계정명 [ ] = 문자 묶음 아님
+    return {f"{ym[:4]}-{ym[4:]}": list(json.loads(p.read_text(encoding="utf-8"))["기간"])
+            for ym, p in _ad_bill_files(d, tok).items() if p.stem.rsplit("_", 1)[0].endswith(AD_PROGRESS)}
+
+
 def ad_files(base: Path, acct: str) -> tuple[list, dict, set]:
-    """검증자료/광고 — (보고서 줄[(날짜, 캠페인 ID, 광고집행 옵션ID, 광고비)], {(날짜, 캠페인 ID): 청구가능 광고비}, 보고서 받은 달). 없으면 ([], {}, set())."""
+    """검증자료/광고 — (보고서 줄[(날짜, 캠페인 ID, 광고집행 옵션ID, 광고비)], {(날짜, 캠페인 ID): 청구가능 광고비}, 보고서 받은 달). 없으면 ([], {}, set()).
+    청구 = 끝난 달 광고정산 + 끝난 달 파일 없는 진행 중 달(`_ad_bill_files`)."""
     d, tok = base / "검증자료" / "광고", glob.escape(SF._token(acct, "계정명"))   # 계정명 [ ] = 문자 묶음 아님
     pa = [(day, cid, opt, num(cost)) for p in sorted(d.glob(f"{tok}_매출성장광고_*.xlsx")) for day, cid, opt, cost in RF.ad_rows(p)]
     bill: Counter = Counter()
-    for p in sorted(d.glob(f"{tok}_광고정산_*.json")):
+    for p in _ad_bill_files(d, tok).values():
         for it in ad_json(p).get("items") or []:
             cid = it.get("campaignId")                    # 없음 = 캠페인 없는 조정(광고 프로모션 할인 등)
             bill[(int(it["date"]), str(int(float(cid))) if cid not in (None, "") else "")] += num(it.get("billableAmount"))
@@ -76,11 +95,11 @@ AD_BILL_KEYS = {"윙": "nonRod", "로켓그로스": "rocketGrowth"}       # 광�
 
 def ad_bills(base: Path, acct: str) -> dict:
     """검증자료/광고 광고정산 json — {판매 방식: {달 'YYYY-MM': 광고 청구금액(summary 칸 totalFinalAmount · 부가세 포함 · null = 그 방식 광고 없음 0)}}.
-    칸이 없는 파일 = 청구를 모름 → 그 달 안 넣음 · 2025 판매 달 = 안 씀(지급 줄도 2025 판매 줄 없음 D-328 — 남기면 안 빠진 청구로 보임)."""
+    칸이 없는 파일 = 청구를 모름 → 그 달 안 넣음 · 2025 판매 달 = 안 씀(지급 줄도 2025 판매 줄 없음 D-328 — 남기면 안 빠진 청구로 보임) ·
+    끝난 달 파일 없는 달 = 진행 중 달 파일(어제까지 청구 · `_ad_bill_files`)."""
     d, tok = base / "검증자료" / "광고", glob.escape(SF._token(acct, "계정명"))   # 계정명 [ ] = 문자 묶음 아님
     out: dict = {ch: {} for ch in AD_BILL_KEYS}
-    for p in sorted(d.glob(f"{tok}_광고정산_*.json")):
-        ym = p.stem.rsplit("_", 1)[-1]
+    for ym, p in _ad_bill_files(d, tok).items():
         s = ad_json(p).get("summary") or {}
         for ch, k in AD_BILL_KEYS.items():
             if k in s and not SL.sold_2025(ym):

@@ -17,7 +17,7 @@ from coupang_analytics import settlement_additional_pay as AP
 from coupang_analytics import settlement_ledger as SL
 from coupang_analytics import settlement_managed_alloc as MA
 from coupang_analytics import settlement_statement_cfs as CFS
-from coupang_analytics.settlement_consignor_month_cost import reg_rows
+from coupang_analytics.settlement_consignor_month_cost import reg_month, reg_rows
 from coupang_analytics.settlement_statement_account import (
     AD, BI, COMP, LOGI, MILK, OWN, REL, SAVER, STS, SVC, AccountBase, ad_files, late_final_notes, milk_rows, month_add, num, ratio)
 
@@ -50,6 +50,14 @@ def status_split(line_info: list, gen: dict, mset: dict, settle_m: float, rates:
     return st_settle, st_ded, line_m
 
 
+def _reg_text(cnt: dict) -> str:
+    """{달: (관리, 전체)} → '10/17(2026-01~2026-10) · 11/18(2026-11)' — 같은 비율 달 묶음."""
+    grp: dict = defaultdict(list)
+    for ym, c in sorted(cnt.items()):
+        grp[c].append(ym)
+    return " · ".join(f"{mm}/{n}({ms[0]}{'~' + ms[-1] if len(ms) > 1 else ''})" for (mm, n), ms in grp.items())
+
+
 def _ad_since(bill: dict, since: str) -> dict:
     return {k: x for k, x in bill.items() if f"{str(k[0])[:4]}-{str(k[0])[4:6]}" >= since}
 
@@ -71,32 +79,38 @@ class Account(AccountBase):
         """공제 관리 몫 자료 창 시작 = max(그 달(기본 관리 시작 달), 2026-01) — 2025 판매 줄은 공제까지 빠짐(D-329 · D-342) · 관리 시작 표시는 self.start 그대로."""
         return max(ym or self.start, SL.SALE_FROM[:7])
 
-    def reg_count(self) -> tuple[int, int] | None:
-        """(관리 등록상품 수, 등록상품 수) — 새 정산서와 같은 상품표(정산 기준일 상품조회 사본 · `reg_rows` · 판매중지 포함) · 상품조회 자료 없음 = None."""
+    def reg_count(self, ym: str = "") -> tuple[int, int] | None:
+        """(관리 등록상품 수, 등록상품 수) — 새 정산서와 같은 상품표(정산 기준일 상품조회 사본 · `reg_rows` · 판매중지 포함) · ym('YYYY-MM') = 그 달 말일까지
+        등록 상품만(D-271 '그 달에 등록돼 있던 상품' · `reg_month` · T-198 ③) · 상품조회 자료 없음 = None."""
         inv = self.ctx.inv.get(self.aid) or {}
         if not inv:
             return None
-        if "_reg_n" not in self.__dict__:
-            rows = reg_rows(inv, self.mpids, self.is_mv)
-            self._reg_n = (sum(r["관리"] for r in rows), len(rows))
-        return self._reg_n
+        if "_reg_rows" not in self.__dict__:
+            self._reg_rows = reg_rows(inv, self.mpids, self.is_mv)
+        if not ym:
+            return sum(r["관리"] for r in self._reg_rows), len(self._reg_rows)
+        got = reg_month(self._reg_rows, ym)
+        return got["관리 상품 수"], got["등록 상품 수"]
 
-    def reg(self) -> float | None:
-        """D-271 계정 정액 관리 몫 = 등록 상품 비율(등록상품 ID 중 관리 ÷ 전체) · 상품조회 자료 없음 = None."""
-        got = self.reg_count()
+    def reg(self, ym: str = "") -> float | None:
+        """D-271 계정 정액 관리 몫 = 등록 상품 비율(등록상품 ID 중 관리 ÷ 전체 · ym = 그 달 말일까지 등록) · 상품조회 자료 없음 = None."""
+        got = self.reg_count(ym)
         return None if got is None else got[0] / got[1]
 
     def fixed_fee(self, k: str) -> float:
-        """계정 정액(D-271) — 관리 시작 뒤 공제 받은 줄 × 등록 비율 · rates·share 를 채우고 관리 몫 합을 돌려줌."""
+        """계정 정액(D-271) — 관리 시작 뒤 공제 받은 줄 × 그 줄 판매 달의 등록 비율(그 달 말일까지 등록 상품) · rates·share 를 채우고 관리 몫 합을 돌려줌."""
         since, D = self.win(), self.D
-        cnt = self.reg_count()
-        assert cnt is not None, "계정 정액 — 상품조회 자료가 있을 때만 부름(_svc·_rest_and_status)"
-        mm, n = cnt
-        due = self.due(k, since)
-        got = due * mm / n
+        assert self.reg_count() is not None, "계정 정액 — 상품조회 자료가 있을 때만 부름(_svc·_rest_and_status)"
+        by_m: Counter = Counter()
+        for x in self.line_info:
+            if x[2] >= since:
+                by_m[x[2]] += x[5].get(k, 0.0)
+        cnt = {ym: self.reg_count(ym) for ym in sorted(by_m)}
+        due = sum(by_m.values())
+        got = sum(a * cnt[ym][0] / cnt[ym][1] for ym, a in by_m.items())
         self.rates[k] = (since, got / due if due else 0.0)
         self.share[k] = (got / D[k] if D[k] else 0.0,
-                         f"계정 정액 = 등록 상품 비율 {mm}/{n}(등록상품 ID · 판매중지 포함 · 정산 기준일 상품조회 · D-271)"
+                         f"계정 정액 = 그 줄 판매 달 말일까지 등록 상품 비율 {_reg_text(cnt) or '-'}(등록상품 ID · 판매중지 포함 · 정산 기준일 상품조회 · D-271)"
                          + (f" · 관리 시작 {self.start} 전 판매분 공제 제외" if self.active else " · 관리 상품 없음"),
                          "관리 기간 공제 없음" if not round(due) else "등록 상품 비율")
         return got
@@ -268,7 +282,7 @@ class Account(AccountBase):
                 for ym in set(wconf) | set(self.pur)}
         charged = MA.svc_charges(conf, month_add(self.ctx.basis[:7], -1))
         if self.reg() is not None:                          # D-271 등록 비율 · 규칙 잔액(D-161 공제 예정)도 등록 비율
-            self.sv = MA.svc_settle(charged, D[SVC], {ym: (self.reg() or 0.0, 1.0) for ym in charged})
+            self.sv = MA.svc_settle(charged, D[SVC], {ym: (self.reg(ym) or 0.0, 1.0) for ym in charged})
             if D[SVC] or charged:
                 self.fixed_fee(SVC)
                 if round(self.sv["잔액 전체"]):

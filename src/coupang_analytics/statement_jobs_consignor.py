@@ -248,6 +248,13 @@ def _excluded(results: list, names: dict) -> list:
             for r in results for x in r["data"].get("pending_excluded") or []]
 
 
+def _checked(results: list, names: dict) -> list:
+    """그 달 상태 '확인 필요' 사유(보류 해제 규칙 미확정 · 정산일 지난 최종액 회차 없음 — 금액 그대로 발행 · 상태 칸·위탁자 머리 D-402 는 그대로)
+    → 확인 필요 줄 1건씩(T-198 ④ · 옛 = 내부 근거 탭에만 있어 운용자가 못 봄)."""
+    return [issue(r["account"], f"정산서 상태 사유(그 달 정산서는 발행) — {n}", account=names.get(r["account"], r["account"]), month=r["month"])
+            for r in results for n in r["data"].get("check_notes") or []]
+
+
 def _merge(st: dict, results: list, failed: list, skip: dict, names: dict) -> tuple[list, list, set]:
     """계정별 결과 합치기 → (ok 계정ID, skipped = 건마다 issue 1줄, 시트에 넣을 수 있는 계정ID).
     시트 대상 = 옛 정산서를 만든 위탁 계정(우리 사업자 = 통보 제외) 중 새 형식 계정 단위 실패가 없는 곳 — 그 안에서도 검산 통과한 달만 씀."""
@@ -260,7 +267,7 @@ def _merge(st: dict, results: list, failed: list, skip: dict, names: dict) -> tu
         x["account"] = names.get(x["id"], x["id"])
     bad = {x["id"] for x in out}
     ok = [aid for aid in st["made_ids"] if aid not in bad]
-    out += _excluded(results, names)
+    out += _excluded(results, names) + _checked(results, names)
     sheet_ok = set(st["made_ids"]) - set(st.get("own_ids") or ()) - {aid for aid, m, _ in failed if not m}
     return ok, out, sheet_ok
 

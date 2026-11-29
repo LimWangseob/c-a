@@ -415,6 +415,17 @@ def _ad_deducted(st: MonthState) -> tuple[float, float, float]:
     return ad_deducted(st, rg)
 
 
+def _ad_bill_note(st: MonthState, missing: bool) -> str:
+    """5 광고비 청구 자료 판단 문장 — 청구 없음 = 0 으로 둠 · 진행 중 달 = 일별 청구(어제까지)로 계산·검산(T-198 ②-a) · 끝난 달 = 없음."""
+    if missing:
+        return f"{int(st.m[5:])}월 광고 청구 자료 아직 없음 — 5 광고비 0 으로 둠(바뀔 수 있음 · 쿠팡 광고 청구·공제가 나오면 다시 계산)"
+    if st.m in st.d["ad_progress"]:
+        f, t = st.d["ad_progress"][st.m]
+        return (f"{int(st.m[5:])}월 광고 청구 = 진행 중 달 일별 청구({f}~{t} · 광고센터 일별 광고비 정산내역) — 5 광고비·광고 검산 = 이 값 "
+                "(바뀔 수 있음 · 달이 끝나 끝난 달 청구 파일을 받으면 그것으로 다시 계산)")
+    return ""
+
+
 def ads(st: MonthState) -> None:
     pa, bill, have = st.d["ads"]
     t = _ad_bill(st, bill, have, _ad_cost(st, pa))
@@ -423,8 +434,7 @@ def ads(st: MonthState) -> None:
     gap = round(charged_v - deducted - wait, 1)
     st.chk.append({"검사": "광고 청구(청구가능액×1.1) ↔ 쿠팡이 지급 줄에서 뺀 이 달 광고비(로켓그로스 adSalesOffsetYearMonthBreakdown + 윙 차감 사유) + 지급일 미정(아직 안 뺀 몫)",
                    "값": [round(charged_v, 1), deducted, wait], "차이": gap if abs(gap) > TOL else 0, "끝전(±2원 · D-281)": gap if abs(gap) <= TOL else 0})
-    if not t["bill_m"] and st.mk not in have and bill:
-        st.ad_note = f"{int(st.m[5:])}월 광고 청구 자료 아직 없음 — 5 광고비 0 으로 둠(바뀔 수 있음 · 쿠팡 광고 청구·공제가 나오면 다시 계산)"
+    st.ad_note = _ad_bill_note(st, not t["bill_m"] and st.mk not in have and bool(bill))
     unattributed = charged_v - t["prod_all"] * 1.1
     # 신규-01 · D-317 ② 캠페인 없는 조정·지원금 = 그 달 옵션별 배분 합 비율(관리 배분 ÷ 전체 배분) · 줄 위치 = 9 '그 밖의 쿠팡 공제'(D-347 ①)
     st.ad_alloc_share = t["prod_m"] / t["prod_all"] if t["prod_all"] else None
