@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from .settlement_docs import months_after
-from .settlement_jobs import DOC_KIND, MAX_ATTEMPTS, ST_DONE, ST_FAILED, ST_PLANNED, Job, _due, mark_requested
+from .settlement_jobs import DOC_KIND, MAX_ATTEMPTS, ST_DONE, ST_FAILED, ST_PLANNED, ST_REQUESTED, Job, _due, mark_requested
 from .settlement_wing_api import (RG_REQUEST, WING_REQUEST, RequestThrottled, SiteChangedError, rg_request_id,
                                   wing_request_id)
 
@@ -27,6 +27,7 @@ WING_VAT, RG_VAT = "윙부가세상세", "RG부가세상세"
 CHANNEL = {WING_VAT: "윙", RG_VAT: "로켓그로스"}
 VAT_BUDGET = 4                    # 회차(18:00~) 계정당 부가세 상세 요청 수(D-170)
 LAG_DAYS = 15                     # 말일 + 며칠 뒤부터 요청 [추정 — 세금계산서와 같은 값]
+STALL_AFTER = timedelta(hours=3)  # 요청 뒤 이만큼 지나도 쿠팡이 안 만들면 회차 완료를 막지 않음(D-433 · 보통 1~78분 · output49 17시간 WAIT)
 WING_HEAD = ("주문번호", "", "매출인식일", "항목유형", "과세유형", "신용카드(판매)", "현금(판매)", "기타(판매)", "신용카드(환불)",
              "현금(환불)", "기타(환불)")
 WING_HEADS = (WING_HEAD, (WING_HEAD[0], "옵션 ID") + WING_HEAD[2:])  # 2026-05 이후 달 파일 = 둘째 칸 '옵션 ID'(실측 D-188)
@@ -66,6 +67,18 @@ def unrequested(jobs: list[Job], account: str) -> int:
     """그 계정의 아직 요청 안 한 부가세 상세('요청예정') 수. 요청은 소급 단계만 회차 계정당 VAT_BUDGET 까지 하므로(받기 단계는 안 함 ·
     settlement_jobs.plan_requests) 첫 바퀴 뒤 남은 것 = 다음 회차 몫 — 쿠팡 생성 대기가 아님(회차 완료를 막지 않고 남은 소급에 표시)."""
     return sum(1 for j in jobs if j.account == account and j.kind == DOC_KIND and j.status == ST_PLANNED)
+
+
+def is_stalled(j: Job, now: datetime) -> bool:
+    """요청했는데 STALL_AFTER 넘게 쿠팡이 안 만든 부가세 상세 — 회차 완료를 막지 않고 다음 회차 받기 몫(D-433). 정산서는 부가세 상세를
+    읽지 않음(검증용 월자료) · 만료(REQUEST_EXPIRE_DAYS) 재요청은 그대로."""
+    return bool(j.kind == DOC_KIND and j.status == ST_REQUESTED and j.requested_at
+                and now - datetime.fromisoformat(j.requested_at) > STALL_AFTER)
+
+
+def stalled(jobs: list[Job], account: str, now: datetime) -> int:
+    """그 계정의 생성 지연 부가세 상세 수(남은 소급 표시용)."""
+    return sum(1 for j in jobs if j.account == account and is_stalled(j, now))
 
 
 def wing_body(j: Job) -> dict:

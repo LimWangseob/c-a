@@ -2746,7 +2746,7 @@ def p56_one_failure_not_blocking():
         s1 = AD.collect(ad500, lambda url: b"PK-milk", Path(tmp), "h-hellojin", D("2026-06-01"), D("2026-10-20"))
         milks = sorted(p_.name for p_ in Path(tmp).glob("*_밀크런_*.xlsx"))
         assert milks == ["h-hellojin_밀크런_202608.xlsx", "h-hellojin_밀크런_202609.xlsx"], milks
-        assert len(s1["실패"]) == 1 and s1["실패"][0].startswith("광고센터 202609") and s1["남은 달"] == 4, s1
+        assert [x[:11] for x in s1["실패"]] == ["광고센터 202609", "광고센터 202608"] and s1["남은 달"] == 4, s1   # 실패 예산 2달(D-434)
         s2 = AD.collect(ad500, lambda url: b"PK-milk", Path(tmp), "h-hellojin", D("2026-06-01"), D("2026-10-21"))
         assert len(list(Path(tmp).glob("*_밀크런_*.xlsx"))) == 4 and s2["남은 달"] == 4, s2      # 옛 코드 = 밀크런도 202609 에서 멈춤
 
@@ -4805,12 +4805,16 @@ def p77_vat_budget_not_pending():
                 TD._plan_rest({}, False, RLG.RunLog(tmp, now=RealDT(2026, 11, 25, 23, 47), echo=lambda m: None))
                 pending = TD._pending_jobs()
                 return pending, dict(TD.REST_PLAN), W.plan_after_pass(False, TD._work_left(False, 0, pending, 0), pending, 0)
+            class At2347(RealDT):                              # 판단 시각 고정(D-433 생성 지연 한도 3시간이 실제 시계를 보지 않게)
+                @classmethod
+                def now(cls, tz=None):
+                    return RealDT(2026, 11, 25, 23, 47)
             pat = [(TD, "TRIES", tries), (TD, "JOBS", jobs_p), (TD, "name_of", lambda x: x.nm), (TD, "PASS_ACCOUNTS", accts),
-                   (TD, "PHASE_DONE", done), (TD, "REST_PLAN", plan)]
+                   (TD, "PHASE_DONE", done), (TD, "REST_PLAN", plan), (TD, "datetime", At2347)]
             pending, rest, (act, why) = _patched(pat, lambda: after_pass(copy_end))
             assert (pending, rest, act) == (0, {}, "done"), (pending, rest, act, why)   # 옛 코드 = 2 · {a: 받기} · later(24:00 까지)
-            # 거짓 완료 없음 — 요청한 부가세 상세(쿠팡 생성 중) · 받기 단계가 요청할 정산 파일(요청예정) = 기다림
-            for extra in ([vat(a, 11, SJ.ST_REQUESTED, "2026-11-25T09:50:00")], [settle(a, SJ.ST_PLANNED)]):
+            # 거짓 완료 없음 — 요청한 부가세 상세(쿠팡 생성 중 · 한도 3시간 안) · 받기 단계가 요청할 정산 파일(요청예정) = 기다림
+            for extra in ([vat(a, 11, SJ.ST_REQUESTED, "2026-11-25T23:00:00")], [settle(a, SJ.ST_PLANNED)]):
                 pending, rest, (act, why) = _patched(pat, lambda: after_pass(copy_end + extra))
                 assert (pending, rest, act) == (1, {a: {"받기"}}, "later"), (extra[0].status, pending, rest, act)
         finally:
@@ -4954,6 +4958,288 @@ def p79_evidence_order_least_recent_first():
     ok("처음 계정 먼저(회차 순서) → 마지막 시도 오래된 순 · 오늘 실패한 계정은 다음 회차 맨 뒤")
 
 
+def p80_vat_requested_stall_not_blocking():
+    print("[P80] T-198 ① 요청한 부가세 상세가 쿠팡에서 오래 'WAIT' = 기다림 한도(요청 뒤 3시간) 넘으면 회차 완료 판단에서 뺌 →"
+          " 회차 '완료'·정산서 배치 진행 · 그 건은 다음 회차에 받기 · 남은 소급에 '부가세 상세 생성 지연 N건' 표시"
+          " (output49 11-28 dioreum25·dntjr2kr 8건 17시간 WAIT → 24:00 까지 '완료' 못 함 · 정산서 배치 안 돎)")
+    import os
+    from datetime import datetime as RealDT
+    from types import SimpleNamespace
+    sys.path.insert(0, str(ROOT / "tools"))
+    import settlement_download as TD
+    from coupang_analytics import settlement_jobs as SJ
+    from coupang_analytics import settlement_retry as TR
+    from coupang_analytics import settlement_runlog as RLG
+    from coupang_analytics import settlement_watch as W
+    a, b = "가-유통-a1", "나-온라인-b1"
+    vat = lambda acct, m, at: SJ.Job(acct, "윙", SJ.DOC_KIND, "윙부가세상세", f"2026-{m:02d}-01", f"2026-{m:02d}-28",  # noqa: E731
+                                     f"2026-{m:02d}-28", status=SJ.ST_REQUESTED, requested_at=at, attempts=1)
+    settle_req = SJ.Job(a, "윙", "주정산", "주문상세", "2026-11-10", "2026-11-16", "2026-11-20", status=SJ.ST_REQUESTED,
+                        requested_at="2026-11-28T09:58:00", attempts=1)
+    accts = [SimpleNamespace(nm=a, account_id="a1"), SimpleNamespace(nm=b, account_id="b1")]
+
+    class FakeDT(RealDT):
+        @classmethod
+        def now(cls, tz=None):
+            return RealDT(2026, 11, 28, 23, 47)
+    cwd = os.getcwd()
+    with tempfile.TemporaryDirectory() as tmp:
+        os.chdir(tmp)
+        try:
+            Path("output").mkdir()
+            jobs_p = Path(tmp) / "_요청기록.json"
+            tries = TR.Tries(Path(tmp) / "로그", "2026-11-28T00:10:00", line=lambda m: None)
+            tries.begin_pass("p5")
+
+            def after(js):
+                SJ.save_jobs(jobs_p, js)
+                TD._plan_rest({}, False, RLG.RunLog(tmp, now=FakeDT.now(), echo=lambda m: None))
+                pending = TD._pending_jobs()
+                return pending, dict(TD.REST_PLAN), W.plan_after_pass(False, TD._work_left(False, 0, pending, 0), pending, 0)
+            pat = [(TD, "TRIES", tries), (TD, "JOBS", jobs_p), (TD, "name_of", lambda x: x.nm), (TD, "PASS_ACCOUNTS", accts),
+                   (TD, "PHASE_DONE", {"정기": {a, b}, "소급": {a, b}}), (TD, "REST_PLAN", {}), (TD, "datetime", FakeDT)]
+            stalled = [vat(a, m, f"2026-11-28T09:5{m - 7}:00") for m in range(7, 11)] + [vat(b, 7, "2026-11-28T10:06:55")]
+            pending, rest, (act, why) = _patched(pat, lambda: after(stalled))
+            assert (pending, rest, act) == (0, {}, "done"), (pending, rest, act, why)   # 옛 코드 = 5 · {a·b: 받기} · later(24:00)
+            # 한도 안(요청 1시간 뒤) 부가세 상세 · 정산 파일(정산서가 읽음 — 한도 없음) = 그대로 기다림(거짓 완료 없음)
+            for extra in (vat(a, 11, "2026-11-28T22:47:00"), settle_req):
+                pending, rest, (act, why) = _patched(pat, lambda: after(stalled + [extra]))
+                assert (pending, rest, act) == (1, {a: {"받기"}}, "later"), (extra.kind, pending, rest, act)
+            # 남은 소급에 보임(조용히 사라지지 않음)
+            lg = RLG.RunLog(Path(tmp), echo=lambda m: None)
+            _patched(pat + [(TD, "LOG", lg), (TD, "VERIFY", Path(tmp) / "v"), (TD, "_sales_left", lambda *x: None),
+                            (TD, "_rg_vendor", lambda *x: "")],
+                     lambda: TD._backlog_left(accts, SimpleNamespace(start=D("2026-01-01"))))
+            assert lg.left.get((a, "부가세 상세 생성 지연(다음 회차)")) == (4, "건"), lg.left
+            assert "부가세 상세 생성 지연(다음 회차) 5건(2계정)" in RLG.result_block(lg)[-1], RLG.result_block(lg)[-1]
+        finally:
+            os.chdir(cwd)
+    ok("요청 3시간 넘은 부가세 상세 WAIT = 완료 판단에서 뺌(회차 완료) · 한도 안·정산 파일 = 기다림 · 남은 소급에 '생성 지연' 표시")
+
+
+class _EvLoc:
+    """증빙 화면 가짜 locator — 이름·개수·누름 기록(page.clicked). filter/last/first = 같은 모양 유지."""
+    def __init__(self, page, name, n=1, texts=()):
+        self.page, self.name, self.n, self.texts = page, name, n, list(texts)
+        self.first = self.last = self
+
+    def count(self):
+        return self.n
+
+    def filter(self, **kw):
+        return self
+
+    def click(self, **kw):
+        self.page.clicked.append(self.name)
+
+    def inner_text(self):
+        return " ".join(self.texts)
+
+    def select_option(self, **kw):
+        self.page.clicked.append(f"{self.name}={kw}")
+
+    def all_inner_texts(self):
+        return self.texts
+
+    def get_by_role(self, role, name="", exact=False):
+        return self.page.role(self, role, name)
+
+    def locator(self, sel):
+        return self.page.sub(self, sel)
+
+
+def p81_evidence_popup_and_wallet_pages():
+    print("[P81] T-198 ②③ 증빙 화면 — ② 판매분석 '엑셀 다운로드'를 BI 공지 덮개가 막음(output49 22계정) = 공지가 보이면 클릭 직전 '확인'만"
+          " 눌러 닫음('다시 보지 않기' 안 누름 · collector 안 고침) · 그래도 막히면 덮개 글자 기록 · ③ 로켓그로스 월렛 쪽 번호 = 내역 창 안"
+          " 보이는 것만(output49 10계정 머리줄 알림 수 '3'·숨은 '2' 를 누름)")
+    from coupang_analytics import collector as C
+    from coupang_analytics import settlement_evidence_web as EW
+    beta = "베타 버전 출시"                                   # BI 공지 표지(settlement_screen_view SV-BI-SUB · nicoable 11-23 실측)
+
+    class Page:
+        def __init__(self, popup=True):
+            self.clicked, self.handlers, self.removed, self.popup, self.logs = [], {}, [], popup, []
+
+        def get_by_text(self, t, exact=False):
+            return _EvLoc(self, f"글자:{t}", n=1 if (t != beta or self.popup) else 0)
+
+        def add_locator_handler(self, loc, fn):
+            self.handlers[loc.name] = fn
+
+        def remove_locator_handler(self, loc):
+            self.removed.append(loc.name)
+
+        def locator(self, sel, **kw):
+            if sel == "div":
+                return _EvLoc(self, "공지상자", texts=["베타 버전 출시", "다시 보지 않기", "확인"])
+            if sel == "[class*=modal]":
+                return _EvLoc(self, "내역창", texts=["1", "2", "3"])
+            if sel.startswith("xpath=//"):
+                return _EvLoc(self, "머리줄알림수")          # 화면 전체에서 찾으면 첫 일치 = 머리줄(실측 hk66597582)
+            if sel == "select":
+                return _EvLoc(self, "기간", texts=["1개월", "전체"])
+            return _EvLoc(self, sel, n=0)
+
+        def sub(self, parent, sel):
+            if parent.name == "내역창" and sel.startswith("xpath=.//"):
+                return _EvLoc(self, f"창안{sel.split(chr(39))[1]}쪽")
+            if parent.name == "기간":
+                return _EvLoc(self, "기간칸", texts=["1개월", "전체"])
+            return _EvLoc(self, f"{parent.name}>{sel}", texts=parent.texts)
+
+        def role(self, parent, role, name):
+            return _EvLoc(self, f"{parent.name}>{role}:{name}")
+
+        def get_by_role(self, role, name="", exact=False):
+            return _EvLoc(self, f"{role}:{name}")
+
+        def evaluate(self, js, arg=None):
+            return ["_overlay_1lrpb_1 | 베타 버전 출시 다시 보지 않기 확인"] if js == getattr(EW, "_OVERLAY_TEXT", 0) else None
+
+    def fake_download(page, f, t, out_dir, log, menu):     # Playwright 처럼: 덮개가 보이면 등록된 처리기를 먼저 부르고, 없으면 클릭 막힘
+        if page.popup:
+            fn = page.handlers.get(f"글자:{beta}")
+            if not fn:
+                raise RuntimeError('<div class="_overlay_1lrpb_1"></div> intercepts pointer events')
+            fn()
+            page.popup = False
+        got = Path(out_dir) / "x" / "a.xlsx"
+        got.parent.mkdir(parents=True)
+        got.write_bytes(b"x")
+        return got
+    with tempfile.TemporaryDirectory() as tmp:
+        pg = Page()
+        T = type("T", (), {"log": staticmethod(pg.logs.append)})
+        b = type("B", (), {"page": pg})()
+        olds = (C.download_report, EW.time.sleep)
+        C.download_report, EW.time.sleep = fake_download, (lambda s: None)
+        try:
+            dst = EW._sales_one(T, b, D("2026-01-01"), D("2026-01-31"), "기간별 판매", "기간별판매", Path(tmp))
+            assert dst.exists() and pg.clicked == ["공지상자>button:확인"], pg.clicked   # 옛 코드 = 3번 막힘 → RuntimeError
+            assert pg.removed == [f"글자:{beta}"] and any("공지 창 닫음" in m for m in pg.logs), (pg.removed, pg.logs)
+            # 처리기가 못 닫는 다른 덮개 = 3번 실패 · 덮개 글자가 기록에 남음(원인 확인용)
+            C.download_report = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("<div class=x> intercepts pointer events"))
+            pg2 = Page(popup=False)
+            T2 = type("T", (), {"log": staticmethod(pg2.logs.append)})
+            expect(RuntimeError, lambda: EW._sales_one(T2, type("B", (), {"page": pg2})(), D("2026-01-01"), D("2026-01-31"),
+                                                       "기간별 판매", "기간별판매", Path(tmp)), "막힘 3번 = 실패")
+            assert sum("덮개: _overlay_1lrpb_1" in m for m in pg2.logs) == 3 and pg2.removed, pg2.logs
+        finally:
+            C.download_report, EW.time.sleep = olds
+    ok("판매분석 공지 덮개 = '확인'만 눌러 닫고 받음 · 처리기 해제 · 못 닫는 덮개 = 덮개 글자 기록 후 실패")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        pg = Page(popup=False)
+        T = type("T", (), {"goto": staticmethod(lambda b, url, label: None), "log": staticmethod(pg.logs.append)})
+        b = type("B", (), {"page": pg})()
+        pg.keyboard = type("K", (), {"press": staticmethod(lambda k: None)})()
+        olds = (EW._pdf, EW.time.sleep)
+        pdfs: list = []
+        EW._pdf, EW.time.sleep = (lambda b_, p_, dst, wide=True: pdfs.append(dst.name)), (lambda s: None)
+        try:
+            res = EW.wallet(T, b, "휴라엘", Path(tmp))
+        finally:
+            EW._pdf, EW.time.sleep = olds
+        assert res["결과"] == "정상" and len(pdfs) == 3, (res, pdfs)
+        assert [c for c in pg.clicked if "쪽" in c or "머리줄" in c] == ["창안2쪽", "창안3쪽"], pg.clicked   # 옛 코드 = 머리줄알림수
+    ok("월렛 쪽 번호 = 내역 창 안에서만 누름(머리줄 알림 수 안 누름) · 3쪽 PDF 3개")
+
+
+def p82_ads_failed_month_not_blocking_older():
+    print("[P82] T-198 ⑤ 정기 광고비 — 한 달만 매일 실패해도 더 옛 달은 받음(실패 달 건너뛰고 옛 달 · 받은 달 예산 그대로 · 실패도 예산만큼에서"
+          " 멈춤) · 한 달이라도 받았으면 진행 달도 받음(output49 hellojin 202610 500 매일 → 광고정산 0달 · hk66597582 202606 HTML)")
+    from coupang_analytics import settlement_ads as AD
+    from coupang_analytics import settlement_wing_api as API
+    bad = {20261001}
+
+    def call(method, path, body):
+        q, v = body["query"], body.get("variables") or {}
+        if v.get("startDate") in bad:
+            raise API.SiteChangedError("ServerBusy: /marketing-reporting/v2/graphql → 500")
+        if "getDailySettlement" in q:
+            return {"data": {"getDailySettlement": {"summary": {}, "items": []}}}
+        if "getCampaignList" in q:
+            return {"data": {"getCampaignList": []}}
+        raise AssertionError(q)
+    with tempfile.TemporaryDirectory() as d:
+        got = []
+        for day in ("2026-11-21", "2026-11-22", "2026-11-23"):
+            s = AD.collect(call, lambda url: b"PK", Path(d), "h-hellojin", D("2026-06-01"), D(day))
+            got.append((s["캠페인 없음"], [x[:11] for x in s["실패"]], s["진행 달"]))
+        months = sorted(p_.name[-11:-5] for p_ in Path(d).glob("*_광고정산_*.json"))
+        assert months == ["202606", "202607", "202608", "202609"], (months, got)     # 옛 코드 = 0달(202610 에서 매일 멈춤)
+        assert got[0] == (["202609", "202608"], ["광고센터 202610"], ["202611"]), got[0]
+        # 광고센터 전체가 안 될 때 = 실패 예산(2달)에서 멈춤 · 진행 달 안 부름(D-245 그대로)
+        bad.update({20260901, 20260801, 20260701, 20260601, 20261101})
+    with tempfile.TemporaryDirectory() as d:
+        s = AD.collect(call, lambda url: b"PK", Path(d), "x-down", D("2026-06-01"), D("2026-11-21"))
+        assert [x[:11] for x in s["실패"]] == ["광고센터 202610", "광고센터 202609"] and s["진행 달"] == [], s
+    ok("한 달 계속 실패해도 옛 달 받음(3일 4달) · 한 달이라도 받으면 진행 달 · 전체 안 되면 2달 실패에서 멈춤")
+
+
+def p83_evidence_cause_records():
+    print("[P83] T-198 ④⑥ 증빙 원인 기록(동작은 그대로) — ④ 광고센터 '광고보고서' 글자 없음(13계정) = 주소·보이는 메뉴 글자·화면 캡처를"
+          " 정산/로그/증빙_원인기록 에 남기고 오류에 경로 · ⑥ 우대수수료 환급 20분 뒤 안 끝난 줄 = 상태·요청 시각·조건을 로그·결과에")
+    import json
+    from playwright.sync_api import TimeoutError as PwTimeout
+    from coupang_analytics import settlement_evidence_web as EW
+    with tempfile.TemporaryDirectory() as tmp:
+        class Q:
+            url = "https://advertising.coupang.com/marketing/dashboard/sales"
+
+            def get_by_text(self, t, exact=False):
+                class L:
+                    first = None
+
+                    def click(self, timeout=None):
+                        raise PwTimeout(f"waiting for get_by_text({t!r})")
+                L.first = L()
+                return L()
+
+            def evaluate(self, js, arg=None):
+                assert js == EW._MENU_TEXTS
+                return ["광고 관리", "리포트", "광고 관리"]
+
+            def screenshot(self, path):
+                Path(path).write_bytes(b"png")
+        logs: list = []
+        T = type("T", (), {"BASE": Path(tmp), "log": staticmethod(logs.append)})
+        olds = (EW.open_adcenter, EW.time.sleep)
+        EW.open_adcenter, EW.time.sleep = (lambda T_, b, label: Q()), (lambda s: None)
+        try:
+            try:
+                EW._open_adcenter(T, None, "가-유통-woolins")
+                raise AssertionError("오류가 나야 함")
+            except RuntimeError as exc:
+                msg = str(exc)
+        finally:
+            EW.open_adcenter, EW.time.sleep = olds
+        rec = sorted((Path(tmp) / "로그" / "증빙_원인기록").glob("광고센터_광고보고서없음_woolins_*.json"))
+        assert "'광고보고서' 글자 없음" in msg and len(rec) == 1 and str(rec[0]) in msg, (msg, rec)
+        assert json.loads(rec[0].read_text(encoding="utf-8")) == {"주소": Q.url, "보이는 글자": ["광고 관리", "리포트"]}
+        assert rec[0].with_suffix(".png").exists()
+    ok("광고센터 '광고보고서' 없음 = 주소·메뉴 글자·캡처 기록 · 오류에 경로(옛 = Timeout 만)")
+
+    mine = [{"status": "FINISHED", "excelType": EW.REFUND_EXCEL, "startedAt": "2026-11-28T13:27:00", "jsonItems": "{}",
+             "downloadUrl": "u"}] * 2 + [{"status": "WAIT", "excelType": EW.REFUND_EXCEL, "startedAt": "2026-11-28T13:27:30",
+                                         "jsonItems": '{"from":"2026-11-01","to":"2026-11-27"}'}]
+    assert EW.refund_unfinished(mine[:2], 2) == ""
+    assert EW.refund_unfinished(mine, 4) == 'WAIT·2026-11-28T13:27:30·{"from":"2026-11-01","to":"2026-11-27"} / 목록에 없음 1건'
+    with tempfile.TemporaryDirectory() as tmp:
+        logs = []
+        T = type("T", (), {"goto": staticmethod(lambda b, url, label: None), "log": staticmethod(logs.append),
+                           "api": staticmethod(lambda b, label, m, path: mine), "_get_bytes": staticmethod(lambda b, url: b"x")})
+        sleep, EW.time.sleep = EW.time.sleep, (lambda s: None)
+        olds_name, EW.EV.refund_file_name = EW.EV.refund_file_name, (lambda items, at: f"환급_{at[-8:-3].replace(':', '')}.xlsx")
+        try:
+            res = EW.refund_fetch(T, None, "x", {"요청": 3, "t0": "2026-11-28T13:26:00"}, Path(tmp), wait_min=2)
+        finally:
+            EW.time.sleep, EW.EV.refund_file_name = sleep, olds_name
+        assert res["결과"] == "실패" and "안 끝남: WAIT·2026-11-28T13:27:30" in res["내용"], res
+        assert any("환급 안 끝난 줄 2분 뒤: WAIT" in m for m in logs), logs
+    ok("우대수수료 환급 안 끝난 줄 = 상태·요청 시각·조건 기록(옛 = '받음 N−1' 만)")
+
+
 def main():
     import settlement_download as TD
     TD._start_statements = lambda cycle, args: None   # 시험이 실제 정산서 배치(구글시트 쓰기 포함)를 띄우지 않게(D-399 · 띄우기 시험 = verify_statement_batch_offline)
@@ -5028,6 +5314,10 @@ def main():
     p77_vat_budget_not_pending()
     p78_stats_skip_shared_verify_file()
     p79_evidence_order_least_recent_first()
+    p80_vat_requested_stall_not_blocking()
+    p81_evidence_popup_and_wallet_pages()
+    p82_ads_failed_month_not_blocking_older()
+    p83_evidence_cause_records()
     print("정산 런타임 오프라인 검증 통과")
 
 

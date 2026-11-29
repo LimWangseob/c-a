@@ -15,8 +15,8 @@
   밀크런번호·픽업일·발생금액·세액·조정액 등(상품 없음 → 입고 내역 milkrunSeq 로 상품 수량과 이음, settlement_verify_collect).
 달이 끝나고 SETTLE_DAYS 일 뒤부터 받는다(월말 계산·청구가능 확정 여유). 받은 파일은 다시 받지 않는다.
 - 끝나지 않은 달(이번 달 1일~어제 · 받을 날 전 지난달) = 같은 getDailySettlement 를 매일 `{계정}_광고정산진행_{YYYYMM}.json` 에
-  덮어씀(T-78 S2 · D-291 ⑥ — 로켓그로스 광고 공제 예정 금액 = 줄 매출 기간 일별 청구금액 합 D-285). 끝난 달 파일과 이름이 달라
-  정산서(`{계정}_광고정산_*.json`)가 읽지 않음.
+  덮어씀(T-78 S2 · D-291 ⑥ — 로켓그로스 광고 공제 예정 금액 = 줄 매출 기간 일별 청구금액 합 D-285). 정산서는 끝난 달
+  파일(`{계정}_광고정산_*.json`)이 없는 달만 이 진행 중 달 파일로 청구·검산(D-436 · `settlement_statement_account._ad_bill_files`).
 - 옛 질의로 받은 달(subtotals 칸 없음) 다시 받기 = `_광고_다시받기.json`({계정: [YYYYMM]})에 적힌 달만(T-90 이 필요한 계정·달 ·
   D-291 ⑥ · 받기 의심 목록 = settlement_fetch_check). 옛 파일은 `보관_옛질의/` 로 옮김(삭제 없음).
 """
@@ -160,6 +160,24 @@ def _gql(call, query: str, variables: dict) -> dict:
     return r["data"]
 
 
+def _try_months(what: str, fn, todo: list, max_months: int, fatal: tuple, fails: list) -> int:
+    """최근 달부터 fn — 실패한 달은 사유를 fails 에 남기고 더 옛 달(받은 달·실패 각각 max_months 까지 · D-434 — 옛 = 첫 실패에서
+    멈춤 → 같은 달이 매일 실패하면 옛 달 영영 안 받음 · hellojin 202610) · fatal(차단)은 올림. 반환 = 받은 달 수."""
+    got = bad = 0
+    for ym, f, t in todo:
+        if got >= max_months or bad >= max_months:
+            break
+        try:
+            fn(ym, f, t)
+            got += 1
+        except fatal:
+            raise
+        except Exception as exc:  # noqa: BLE001 — 그 달만 실패 · 사유 그대로 남김(실패 예산 다 쓰면 그쪽 이번 실행 멈춤)
+            fails.append(f"{what} {ym}: {exc.__class__.__name__}: {str(exc)[:120]}")
+            bad += 1
+    return got
+
+
 def collect(call, get_bytes, folder: Path, acct: str, start: date, today: date, *, gap=lambda: None,
             max_months: int = MAX_MONTHS, get_report=None, fatal: tuple = ()) -> dict:
     """call(method, path, body) = 광고센터 화면 안 호출(처음 부를 때 광고센터를 열도록 호출부가 늦게 연결) ·
@@ -237,19 +255,13 @@ def collect(call, get_bytes, folder: Path, acct: str, start: date, today: date, 
         else:
             out["기다림"].append(ym)
     months = list(reversed(due_months(start, today)))
+    ok_n: dict = {}
     for what, fn, todo in (("밀크런", milk_month, [m for m in months if not milk_p(m[0]).exists()]),
                            ("광고센터", ad_month, [m for m in months if not ad_done(m[0]) or m[0] in redo])):
-        for ym, f, t in todo[:max_months]:
-            try:
-                fn(ym, f, t)
-            except fatal:
-                raise
-            except Exception as exc:  # noqa: BLE001 — 그쪽(밀크런|광고센터)만 이번 실행 멈춤 · 사유 그대로 남김
-                out["실패"].append(f"{what} {ym}: {exc.__class__.__name__}: {str(exc)[:120]}")
-                break
-    ad_failed = any(x.startswith("광고센터 ") for x in out["실패"])
+        ok_n[what] = _try_months(what, fn, todo, max_months, fatal, out["실패"])
+    ad_failed = any(x.startswith("광고센터 ") for x in out["실패"]) and not ok_n["광고센터"]
     for ym, f, t in ([] if ad_failed else progress_months(start, today)):   # 끝나지 않은 달 = 매일 덮어씀(T-78 S2) ·
-        try:                                                                # 이번 실행 광고센터 실패면 안 부름(D-245)
+        try:                                                                # 이번 실행 광고센터가 한 달도 못 받았으면 안 부름(D-245 · D-434)
             d = _gql(call_, _DAILY, {"startDate": _ymd(f), "endDate": _ymd(t), "settlementDomain": "SELLER"})["getDailySettlement"]
         except fatal:
             raise

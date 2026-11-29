@@ -157,7 +157,7 @@ def test_rg_kinds() -> None:
 
 def test_common_fixed() -> None:
     """D-343: 9 계정 공통 = 고정 9줄(이름·순서) · 없는 항목 0 · 항목마다 비중(D-271 정액 3종 = 등록 비중) 반올림 뒤 줄로 합침 · 금액 0 항목 뺌."""
-    st = SimpleNamespace(share=0.5, reg_share=0.4, common=[
+    st = SimpleNamespace(share=0.5, reg_share=0.4, fixed_reg={"비중": 0.4}, common=[
         ("윙 지급 차감 — 판매자서비스이용료", 11_000.0, "w:" + AC.SVC),                       # 정액 → 등록 비중 0.4
         ("로켓그로스 세이버 구독료", 9_900.0, "o:subscriptionFeeOffsetYearMonthBreakdown"),
         ("윙 지급 차감 — 리뷰 이벤트", 2_220.0, "w:리뷰 이벤트"),
@@ -176,9 +176,34 @@ def test_common_fixed() -> None:
     assert sum(applied) == sum(x["applied_amount"] for x in items) == -10_145 and len(applied) == len(st.common_items) == 8
 
 
+def test_t198_fixed_fee_month_reg() -> None:
+    """T-198 ③ D-271('그 달에 등록돼 있던 상품'): 계정 정액 3종 비중 = 그 달 말일까지 등록된 상품만 · 9 적용 비중(D-241 작은 쪽)은 정산 기준일 상품표 그대로 ·
+    등록일 못 읽는 상품 = 기준일 상품표대로 셈(근거 남김). 기대값 = output48 nicoable 2026-05(11-26 배치 10/17 · 11-27 새 등록상품(등록일 2026-11-26 · 관리)이
+    모든 달에 들어가 11/18 → 판매자서비스이용료 관리 몫 32,353 → 33,611)."""
+    from coupang_analytics.settlement_consignor_month_cost import item_share, reg_month, shares
+    inv = {f"P{i:02d}": {"created": "2026-03-02", "name": f"상품{i}", "types": {f"V{i:02d}": "NORMAL"}} for i in range(17)}
+    inv["P17"] = {"created": "2026-11-26", "name": "새 상품", "types": {"V17": "RFM"}}
+    mp = {f"P{i:02d}" for i in range(10)} | {"P17"}
+    st = SimpleNamespace(m="2026-05", basis="2026-11-27", aid="x1", allsales={"P00": 100.0, "P10": 100.0}, is_m=lambda p: p in mp,
+                         d={"inventory": inv}, mpids=mp, is_mv={})
+    shares(st)
+    svc = "w:" + AC.SVC
+    assert round(item_share(st, svc) * 17) == 10 and st.fixed_reg["뺀 상품(그 달 뒤 등록)"] == ["P17"], st.fixed_reg
+    assert st.reg_share == 11 / 18 and st.share == 0.5, (st.reg_share, st.share)     # D-241 = 기준일 상품표 그대로
+    assert round(55_000 * item_share(st, svc)) == 32_353
+    st.m = "2026-11"
+    shares(st)
+    assert item_share(st, svc) == 11 / 18, st.fixed_reg
+    rows = [{"등록상품ID": "A", "등록일": "None", "관리": True}, {"등록상품ID": "B", "등록일": "2026-07-01", "관리": False}]
+    got = reg_month(rows, "2026-05")
+    assert (got["관리 상품 수"], got["등록 상품 수"]) == (1, 1) and "A" in got["근거"][0], got          # 못 읽는 등록일 = 셈 + 근거
+    got = reg_month([rows[1]], "2026-05")
+    assert (got["관리 상품 수"], got["등록 상품 수"]) == (0, 1) and "상품표 전체" in got["근거"][0], got   # 그 달까지 등록 없음 = 상품표 전체 + 근거
+
+
 def test_post_purchase() -> None:
     """D-324 ①④: 로켓그로스 리뷰 이벤트 공제(totalPostPurchaseDeductionAmount) = 원문 값 → 9 '리뷰 이벤트' 줄 · 날짜별 표 위치 · 판단 문장만 쓰던 것 없앰."""
-    st = SimpleNamespace(own=defaultdict(float), common=[], loc=defaultdict(list), j=[], share=0.5, reg_share=0.4,
+    st = SimpleNamespace(own=defaultdict(float), common=[], loc=defaultdict(list), j=[], share=0.5, reg_share=0.4, fixed_reg={"비중": 0.4},
                          pend_line=lambda row, r: False, ad={"deducted": 0, "base": 0}, milk={"deducted": 0},
                          cfs={"line_fees": 0, "adjust": 0, "pending": 0, "noline": 0}, comp={"paid": 0})
     key = ("2026-11-10", "2026-10-01", "2026-10-07", "로켓그로스", "")
@@ -197,8 +222,8 @@ def test_ad_nocamp_d317() -> None:
     cols: dict = defaultdict(lambda: [0.0] * 9)
     pa = [(20261005, 111, 7001, 600.0), (20261005, 111, 7002, 400.0)]
     bill = {(20261005, "111"): 10_000.0, (20261031, ""): -2_000.0}
-    st = SimpleNamespace(m="2026-10", mk="202610", d={"ads": (pa, bill, {"202610"}), "ad_bills": {"윙": {}, "로켓그로스": {}}}, cols=cols, common=[], loc=defaultdict(list), j=[], chk=[],
-                         share=0.5, reg_share=0.4, lines=lambda: iter([]), ad_note="",
+    st = SimpleNamespace(m="2026-10", mk="202610", d={"ads": (pa, bill, {"202610"}), "ad_bills": {"윙": {}, "로켓그로스": {}}, "ad_progress": {}}, cols=cols, common=[], loc=defaultdict(list), j=[], chk=[],
+                         share=0.5, reg_share=0.4, fixed_reg={"비중": 0.4}, lines=lambda: iter([]), ad_note="",
                          managed_vid=lambda v: ({"7001": ("P1", True), "7002": ("P2", False)}[str(v)]))
     ads(st)
     assert st.ad_alloc_share == 0.6 and [c for _n, _a, c in st.common] == [AD_NOCAMP], st.common
@@ -209,7 +234,7 @@ def test_ad_nocamp_d317() -> None:
 
 
 def _ad_month(m: str, bills: dict, wing: list, rg: list | None = None, charged: float = 0.0, rg_bills: dict | None = None,
-              plan: tuple = ()) -> SimpleNamespace:
+              plan: tuple = (), progress: dict | None = None) -> SimpleNamespace:
     """T-186 시험 자료 — 윙 줄 = (지급일, 판매 기간 시작, 차감 사유) · rg = 로켓그로스 줄 (지급일, 시작, 끝, 비율, 광고 공제 · 달 표시 = 판매 달) ·
     charged = 그 달 광고 청구(부가세 전) · bills·rg_bills = 달별 윙·로켓그로스 청구금액."""
     lines = []
@@ -220,7 +245,8 @@ def _ad_month(m: str, bills: dict, wing: list, rg: list | None = None, charged: 
         row = ["", "", day, start, end, pct_, "지급 완료"]
         lines.append(((day, start, end, "로켓그로스", pct_), row, {"채널": "로켓그로스", "adSalesOffsetYearMonthBreakdown": json.dumps({start[:7]: amt} if amt else {})}))
     st = SimpleNamespace(m=m, mk=m.replace("-", ""), d={"ads": ([], {(int(m.replace("-", "") + "15"), ""): charged}, set()),
-                                                        "ad_bills": {"윙": bills, "로켓그로스": rg_bills if rg_bills is not None else dict.fromkeys(bills, 0)}},
+                                                        "ad_bills": {"윙": bills, "로켓그로스": rg_bills if rg_bills is not None else dict.fromkeys(bills, 0)},
+                                                        "ad_progress": progress or {}},
                          cols=defaultdict(lambda: [0.0] * 9), common=[], loc=defaultdict(list), j=[], chk=[], lines=lambda: iter(lines), ad_note="",
                          managed_vid=lambda v: ("", False), milk={"deducted": 0}, cfs={"line_fees": 0, "adjust": 0, "pending": 0, "noline": 0}, comp={"paid": 0})
     ads(st)
@@ -288,7 +314,8 @@ def test_t186_wing_ad_carry() -> None:
 
 def test_t186_ad_bills_file() -> None:
     """T-186: 광고 청구액 = 광고정산 json summary(nonRod 윙 · rocketGrowth 로켓그로스) totalFinalAmount(부가세 포함) · null = 0 · 칸 없음 = 모름(달 안 넣음) ·
-    2025 판매 달 = 안 씀(정산서 지급 줄에 2025 판매 줄이 없음 D-328 → 남겨 두면 안 빠진 청구로 보여 2026 이월을 가져감) · 진행 중 달 파일 안 읽음 · 괄호 계정."""
+    2025 판매 달 = 안 씀(정산서 지급 줄에 2025 판매 줄이 없음 D-328 → 남겨 두면 안 빠진 청구로 보여 2026 이월을 가져감) · 괄호 계정 ·
+    진행 중 달 파일 = 끝난 달 파일 없는 달만 읽음(T-198 ②-a · 옛 기대 = 안 읽음)."""
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp) / "검증자료" / "광고"
         d.mkdir(parents=True)
@@ -300,7 +327,33 @@ def test_t186_ad_bills_file() -> None:
                            ("가짜[나다]-x1_광고정산진행_202607", {"summary": {"nonRod": {"totalFinalAmount": 9}}}),
                            ("가짜나-x1_광고정산_202605", {"summary": {"nonRod": {"totalFinalAmount": 5}}})):
             (d / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
-        assert AC.ad_bills(Path(tmp), "가짜[나다]-x1") == {"윙": {"2026-04": 0, "2026-05": 127_478}, "로켓그로스": {"2026-04": 0, "2026-05": 500}}
+        assert AC.ad_bills(Path(tmp), "가짜[나다]-x1") == {"윙": {"2026-04": 0, "2026-05": 127_478, "2026-07": 9}, "로켓그로스": {"2026-04": 0, "2026-05": 500}}
+
+
+def test_t198_ad_progress_month() -> None:
+    """T-198 ②-a: 진행 중 달(끝난 달 광고정산 파일 없음) = `광고정산진행` 일별 청구(어제까지)로 5 광고비·광고 검산 · 끝난 달 파일이 오면 그것이 우선(대체).
+    기대값 = output48 11월 7계정 검산 실패 원인(청구 0 ↔ 쿠팡이 뺀 11월 광고비 · 예 nicoable 진행 청구 1,661,021 · 11-27 지급 줄 공제 842,733)."""
+    acct = "가짜-x1"
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "검증자료" / "광고"
+        d.mkdir(parents=True)
+        def put(name: str, nr: int, rg: int, day: int, period: list | None = None) -> None:
+            data = {"summary": {"nonRod": {"totalFinalAmount": nr}, "rocketGrowth": {"totalFinalAmount": rg}},
+                    "items": [{"date": day, "campaignId": 7, "billableAmount": round((nr + rg) / 1.1)}]}
+            (d / f"{name}.json").write_text(json.dumps({**({"기간": period} if period else {}), **data}), encoding="utf-8")
+        put(f"{acct}_광고정산_202610", 1_100, 2_200, 20261015)
+        put(f"{acct}_광고정산진행_202610", 1, 2, 20261015, ["2026-10-01", "2026-10-30"])     # 끝난 달 파일 있음 = 안 씀
+        put(f"{acct}_광고정산진행_202611", 485_072, 1_175_949, 20261101, ["2026-11-01", "2026-11-26"])
+        base = Path(tmp)
+        assert AC.ad_bills(base, acct) == {"윙": {"2026-10": 1_100, "2026-11": 485_072}, "로켓그로스": {"2026-10": 2_200, "2026-11": 1_175_949}}, AC.ad_bills(base, acct)
+        assert AC.ad_files(base, acct)[1] == {(20261015, "7"): 3_000, (20261101, "7"): 1_510_019}, AC.ad_files(base, acct)
+        assert AC.ad_progress(base, acct) == {"2026-11": ["2026-11-01", "2026-11-26"]}, AC.ad_progress(base, acct)
+    # 한 달 계산: 진행 청구 = 뺀 것 + 지급일 미정(뒤 달 없음) → 검산 통과 · 판단 문장 = 진행 중 달 청구
+    ad = "상품/브랜드광고비"
+    st = _ad_month("2026-11", {"2026-11": 485_072}, [("2026-11-27", "2026-11-02", [(ad, 285_763)])], charged=485_072 / 1.1, rg_bills={"2026-11": 0},
+                   plan=("2026-11-27",), progress={"2026-11": ["2026-11-01", "2026-11-26"]})
+    assert st.chk[0]["차이"] == 0 and st.chk[0]["값"][1:] == [285_763, 199_309], st.chk
+    assert "진행 중 달 일별 청구(2026-11-01~2026-11-26" in st.ad_note and "아직 없음" not in st.ad_note, st.ad_note
 
 
 def test_t186_2025_bill_not_owed() -> None:
@@ -458,6 +511,20 @@ def test_t179_ad_wait() -> None:
     assert st.chk[0]["차이"] == -66_324, st.chk
 
 
+def test_t198_ad_wait_two_channels() -> None:
+    """T-198 ②-b: 지급일 미정 = max(0, 두 판매 방식 청구 합 − 뺀 합) — 윙에서 덜 빠진 몫을 쿠팡이 로켓그로스 줄에서 더 뺐으면 또 더하지 않음.
+    기대값 = output48 tellace83 2026-10 원문 꼴(청구 합 4,296,030 = 뺀 합 · 로켓그로스 달 표시 3,820,911 > 청구 3,757,074 · 고치기 전 윙 미정을 또 더해 검산 실패)."""
+    ad = "상품/브랜드광고비"
+    st = _ad_month("2026-10", {"2026-10": 538_956}, [("2026-11-06", "2026-10-26", [(ad, 475_119)])],
+                   [("2026-11-06", "2026-10-01", "2026-10-31", "70", 3_820_911)], charged=4_296_030 / 1.1, rg_bills={"2026-10": 3_757_074})
+    assert st.chk[0]["차이"] == 0 and st.chk[0]["값"][1:] == [4_296_030, 0], st.chk
+    assert [j for j in st.j if "두 방식 합 기준 지급일 미정" in j and "63,837" in j], st.j
+    # 한 방식만 덜 빠지고 다른 방식은 청구 그대로 = 지금처럼 그 몫이 지급일 미정(합 기준과 같음)
+    st = _ad_month("2026-10", {"2026-10": 538_956}, [("2026-11-06", "2026-10-26", [(ad, 475_119)])],
+                   [("2026-11-06", "2026-10-01", "2026-10-31", "70", 3_757_074)], charged=4_296_030 / 1.1, rg_bills={"2026-10": 3_757_074})
+    assert st.chk[0]["차이"] == 0 and st.chk[0]["값"][1:] == [4_232_193, 63_837] and not [j for j in st.j if "두 방식 합" in j], (st.chk, st.j)
+
+
 def test_t179_cfs_no_line_period() -> None:
     """T-179 ⑩: 지급 줄이 없는 정산주기의 물류비 = 뒤 줄 상세(cfsDeductionDetails)가 갚은 금액과 원 단위로 같으면 통과 · 다르면 실패 그대로.
     기대값 = WBpeak 2026-02 원문(리포트 147,647 = 줄 칸 139,271 + 02-01 하루 주기 8,376)."""
@@ -525,7 +592,7 @@ def _line(ch: str, s: str, e: str, bi: dict | None = None) -> tuple:
 
 def _expect_st(m: str, basis: str, common: list, lines: list, pend: bool = True) -> SimpleNamespace:
     """pend = 그 달 정산 예정분(pend_info · 정산서 상태 '정산 예정 포함'과 같은 근거) 있음."""
-    return SimpleNamespace(m=m, basis=basis, common=common, j=[], share=0.5, reg_share=0.4, lines=lambda: iter(lines),
+    return SimpleNamespace(m=m, basis=basis, common=common, j=[], share=0.5, reg_share=0.4, fixed_reg={"비중": 0.4}, lines=lambda: iter(lines),
                            pend_info=[{"항목": "1~4 로켓그로스 정산 예정"}] if pend else [])
 
 
@@ -1380,6 +1447,22 @@ def test_d262_excluded_pending_listed() -> None:
     print("test_d262_excluded_pending_listed OK")
 
 
+def test_t198_check_notes_listed() -> None:
+    """T-198 ④: 그 달 상태 '확인 필요' 사유(보류 해제 규칙 미확정 · 최종액 회차 없음) = 배치 '확인 필요' 목록에 한 줄씩 · 정산서는 발행(성공 계정·시트 대상 그대로) ·
+    상태 칸·위탁자 머리(D-402)는 안 바꿈. 기대값 = output48 fe3276 2026-10 · seankim137 2026-05(보류 해제 줄 → 옛 = 내부 근거 탭에만)."""
+    from coupang_analytics import statement_jobs_consignor as J
+    d = synthetic(False, "2026-10")
+    d["status"] = "확인 필요"
+    hold = "확인 필요 — 보류 해제 규칙 미확정(해제 1건 · 합 50,000원 · 지급 완료 1건 50,000원) — 이 달 금액은 해제액을 더하지 않은 지금 값 그대로(규칙 확정 전 · D-288)"
+    d["check_notes"] = [hold]
+    r = {"account": "a1", "month": "2026-10", "data": d, "failures": J.statement_failures(d)}
+    assert r["failures"] == [], r["failures"]
+    ok, out, sheet_ok = J._merge({"made_ids": ["a1"], "none": [], "failed": []}, [r], [], {}, {"a1": "가-상회-a1"})
+    assert ok == ["a1"] and sheet_ok == {"a1"} and d["status"] == "확인 필요", (ok, sheet_ok)
+    assert [(x["id"], x["account"], x["month"]) for x in out] == [("a1", "가-상회-a1", "2026-10")] and hold in out[0]["reason"], out
+    print("test_t198_check_notes_listed OK")
+
+
 def test_inputs_pack() -> None:
     spec = importlib.util.spec_from_file_location("statement_inputs_pack", ROOT / "tools" / "statement_inputs_pack.py")
     assert spec and spec.loader
@@ -1520,9 +1603,9 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     except AttributeError:
         pass
-    for f in (test_run_job_abort, test_run_job_isolation_and_sheets, test_t189_contract_ended_consignor, test_d262_excluded_pending_listed, test_inputs_pack):
+    for f in (test_run_job_abort, test_run_job_isolation_and_sheets, test_t189_contract_ended_consignor, test_d262_excluded_pending_listed, test_t198_check_notes_listed, test_inputs_pack):
         f()
-    for f in (test_cum_round, test_product_table, test_rg_kinds, test_common_fixed, test_post_purchase, test_ad_nocamp_d317, test_t186_wing_ad_deducted, test_t186_wing_ad_carry, test_t186_ad_bills_file, test_t186_2025_bill_not_owed, test_t186_partly_deducted, test_t186_rg_month_border, test_t179_milk_months, test_t179_ad_wait, test_t179_cfs_no_line_period, test_t179_cash_reference, test_t179_pending_rg_missing_70,
+    for f in (test_cum_round, test_product_table, test_rg_kinds, test_common_fixed, test_t198_fixed_fee_month_reg, test_post_purchase, test_ad_nocamp_d317, test_t186_wing_ad_deducted, test_t186_wing_ad_carry, test_t186_ad_bills_file, test_t198_ad_progress_month, test_t186_2025_bill_not_owed, test_t186_partly_deducted, test_t186_rg_month_border, test_t179_milk_months, test_t179_ad_wait, test_t198_ad_wait_two_channels, test_t179_cfs_no_line_period, test_t179_cash_reference, test_t179_pending_rg_missing_70,
               test_t175_old_forecast_record, test_new23_cross_week_flag, test_d401_remarks_and_evidence, test_d402_check_status_header, test_expect_values, test_flow_fixed, test_t125_additional_pay, test_d391_unknown_ship_same_month_wing_ratio, test_failed_checks, test_load_judge,
               test_sale_months_2025_excluded, test_render, test_fixed_render, test_product_pages, test_overflow, test_unsplittable, test_check_reject,
               test_multi_month, test_d242_change_log_tab_kept, test_d261_e1_pending_not_negative, test_d260_month_summary_page, test_d260_consignor_pdf,

@@ -646,10 +646,22 @@ def p11_review_event_report():
     empty = [[None] * 18 for _ in range(5)] + [REVIEW_HDR, REVIEW_SUB]      # 운용 PC 11-08 91white·sg0141n 그대로
     assert SF.rg_cost_totals({"리뷰 이벤트": empty}, end) == {"리뷰 이벤트": 0}
     assert SF.rg_cost_lines({"리뷰 이벤트": empty}, "A", end) == []
-    row = ["주정산", "2026-10-11", "2026-10-06", "2026-10-06", "차감", "e1", "타프", "9685019160", "1", "2026-10-01", "r1",
-           "2026-10-06", "텍스트", "2026-10", 2220, 0, 0, 2220]
-    expect(SF.SettlementParseError, lambda: SF.rg_cost_totals({"리뷰 이벤트": [*empty, row]}, end), "줄 있는 리뷰 이벤트(미실측)")
-    expect(SF.SettlementParseError, lambda: SF.rg_cost_lines({"리뷰 이벤트": [*empty, row]}, "A", end), "줄 있는 리뷰 이벤트 상품별")
+    # T-198 ⑦ 줄 있는 실제 견본(운용 PC 11-27 sg0141n 10-26~10-31 · 1·2행 머리글 + 리뷰 3건 × 구매 후 리뷰 수수료 2,000·서비스 수수료 200)
+    #   = 할인적용금액(A-B-C) 원문 합 6,600(부가세 가정 없음) · 금액 원천은 그대로 지급 내역 공제(D-324) · 상품별 줄 = 없음(옛 = 오류로 받기 실패 3일)
+    end2 = D("2026-10-31")
+
+    def rv(kind, a, d="2026-10-26"):
+        return ["주정산", "2026-10-31", d, d, kind, "e1", "상품", "9689263857", "1", "2026-10-01", "r1", "2026-10-04", "텍스트 및 사진 리뷰",
+                "2026-10", float(a), 0.0, 0.0, float(a)]
+    real = [REVIEW_HDR, REVIEW_SUB] + [rv("구매 후 리뷰 수수료", 2000)] * 3 + [rv("구매 후 서비스 수수료", 200)] * 3
+    assert SF.rg_cost_totals({"리뷰 이벤트": real}, end2) == {"리뷰 이벤트": 6600}, "실제 견본 = 할인적용금액 합"
+    assert SF.rg_cost_lines({"리뷰 이벤트": real}, "A", end2) == []
+    expect(SF.SettlementParseError, lambda: SF.rg_cost_totals({"리뷰 이벤트": real}, end), "정산주기(종료일)가 요청 기간 끝과 다름")
+    odd = [REVIEW_HDR, [None] * 14 + ["발생금액(A)", "할인금액(B)", "무료 프로모션 금액(C)", "금액"]] + real[2:]
+    expect(SF.SettlementParseError, lambda: SF.rg_cost_totals({"리뷰 이벤트": odd}, end2), "처음 보는 금액 칸 = 그대로 오류")
+    pay = [{"정산일": "2026-11-27", "기간 시작": "2026-10-26", "기간 끝": "2026-10-31", "totalPostPurchaseDeductionAmount": 8880.0}]
+    gap8 = SF.review_gap(6600, pay, "2026-11-27", "2026-10-26", "2026-10-31")
+    assert "확인 필요" in gap8 and "6,600" in gap8 and "8,880" in gap8, gap8     # 리포트 3건 ≠ 공제 4건 = 확인 필요(숨기지 않음)
     amounts = [{"정산일": "2026-11-06", "기간 시작": "2026-10-05", "기간 끝": "2026-10-11", "totalPostPurchaseDeductionAmount": 6660.0},
                {"정산일": "2026-11-20", "기간 시작": "2026-10-05", "기간 끝": "2026-10-11", "totalPostPurchaseDeductionAmount": 0.0}]
     # D-324 ④·T-163 ④: 리포트 0줄(머리줄만)인데 공제 있음 = 쿠팡이 빈 리포트를 줌(재요청도 0줄) → 확인 필요 아님(금액 = 공제 원문)
@@ -659,7 +671,7 @@ def p11_review_event_report():
     assert SF.review_gap(6660, amounts, "2026-11-06", "2026-10-05", "2026-10-11") == ""
     assert SF.review_gap(0, amounts, "2026-11-20", "2026-10-05", "2026-10-11") == ""          # 30% 줄 = 차감 0
     assert "지급 내역 줄 없음" in SF.review_gap(0, amounts, "2026-12-01", "2026-10-05", "2026-10-11")
-    ok("PPIR 빈 리포트 0원·상품 줄 0 · 줄 있으면 오류 · 빈 리포트+공제 = 확인 필요 아님(D-324 ④) · 리포트 합 ≠ 공제 → 확인 필요")
+    ok("PPIR 빈 리포트 0원·상품 줄 0 · 실제 견본 = 할인적용금액 합(주기·칸 대조) · 빈 리포트+공제 = 확인 필요 아님(D-324 ④) · 리포트 합 ≠ 공제 → 확인 필요")
 
 
 def main():

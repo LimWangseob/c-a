@@ -8,6 +8,7 @@ D-304·D-319 지급 끝난 윙 음수 회차 3PM 되돌림 = 기존 계산의 �
 from __future__ import annotations
 
 import glob
+import re
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 
@@ -425,6 +426,21 @@ def reg_rows(inventory: dict, mpids: set, is_mv) -> list:
     return rows
 
 
+def reg_month(rows: list, month: str) -> dict:
+    """D-271 '그 달에 등록돼 있던 상품' — 상품표(`reg_rows`) 중 등록일 ≤ 그 달 말일(T-198 ③ · 옛 = 정산 기준일 상품표 전체라 새 등록이 지난 달 비율을 바꿈).
+    등록일을 못 읽는 상품(YYYY-MM-DD 아님) = 지금 규칙(정산 기준일 상품표)대로 셈 · 그 달 말일까지 등록 상품이 하나도 없으면 상품표 전체(지금 규칙) —
+    둘 다 '근거'에 남김. 지운 상품은 상품조회에 없어 못 셈(상품표 한계)."""
+    odd = [r for r in rows if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(r["등록일"]))]
+    got = [r for r in rows if r in odd or str(r["등록일"])[:7] <= month]
+    why = [f"등록일 못 읽은 상품 {len(odd)}개({', '.join(r['등록상품ID'] for r in odd)})는 정산 기준일 상품표대로 셈"] if odd else []
+    if not got and rows:
+        got = rows
+        why.append(f"{month} 말일까지 등록된 상품이 상품표에 없음 → 정산 기준일 상품표 전체로 셈")
+    n, mm = len(got), sum(r["관리"] for r in got)
+    return {"달": month, "등록 상품 수": n, "관리 상품 수": mm, "비중": mm / n if n else None,
+            "뺀 상품(그 달 뒤 등록)": [r["등록상품ID"] for r in rows if r not in got], "근거": why}
+
+
 def shares(st: MonthState) -> None:
     tot = sum(st.allsales.values())
     man = sum(v for p, v in st.allsales.items() if st.is_m(p))
@@ -434,8 +450,9 @@ def shares(st: MonthState) -> None:
     rows = reg_rows(st.d["inventory"], st.mpids, st.is_mv.get)
     n, mm = len(rows), sum(r["관리"] for r in rows)
     st.reg_share = mm / n if n else None
+    st.fixed_reg = reg_month(rows, st.m)                  # 계정 정액 3종(D-271) = 그 달 말일까지 등록 상품
     st.reg = {"구함": bool(n), "기준": f"정산 기준일 {st.basis} 상품조회 사본(`_raw/{st.aid}_vendor_inventory_p1.json.gz` · 쿠팡 전체 건수와 같음) · D-241 ①",
-              "등록 상품 수": n, "관리 상품 수": mm, "비중": st.reg_share, "상품별": rows}
+              "등록 상품 수": n, "관리 상품 수": mm, "비중": st.reg_share, "상품별": rows, "계정 정액(D-271 · 그 달 말일까지 등록)": st.fixed_reg}
     st.share = min(st.sales_share, st.reg_share) if st.reg_share is not None else st.sales_share
     reg_txt = f"등록 비중 {mm}/{n}={pct(st.reg_share)}" if n else "등록 비중 자료 없음"
     st.basis_text = f"판매 비중 {pct(st.sales_share)} · {reg_txt} 중 작은 쪽"
@@ -445,7 +462,7 @@ def item_share(st: MonthState, cat: str) -> float:
     """9 항목의 반영 비중 — 계정 정액 3종 = 등록 비중(D-271 · 등록 자료 없으면 D-241 작은 쪽) · 캠페인 없는 광고 조정 = 광고 배분 비율(D-317 ②) ·
     그 밖 = D-241 작은 쪽."""
     if cat in FIXED_FEE_CATS and st.reg_share is not None:
-        return st.reg_share
+        return st.fixed_reg["비중"]
     if cat == AD_NOCAMP:                          # 신규-01 캠페인 없는 광고 조정 = 그 달 상품별 광고비 배분 비율(D-317 ②)
         return st.ad_alloc_share
     return st.share

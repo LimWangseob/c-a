@@ -235,14 +235,14 @@ def rg_cost_totals(sheets: dict, period_end: date) -> dict:
     ② 건별 목록(머리글에 '보상 금액') — 재고 손실 보상: 그 열 합.
     ③ 금액 없는 수량 안내 시트(머리글 '반출비 청구 제외 수량(B)') — 반출비 리포트의 '자동반출(고객반품) - 쿠팡귀책'
        (실측 2026-10-08 운용 PC 16개: 반출비 시트 최종비용이 쿠팡 차감액과 16/16 일치, 이 시트는 금액 칸 없음) → 제외.
-    ④ 리뷰 이벤트(PPIR) — 요약 없이 6·7행 2줄 머리글만(운용 PC 2026-11-08 91white·sg0141n 실측 2건 모두 자료 줄 0) → 0원.
+    ④ 리뷰 이벤트(PPIR) — 요약 없이 2줄 머리글(빈 리포트 6·7행 · 줄 있는 리포트 1·2행 — 11-27 sg0141n) → 할인적용금액 원문 합(0줄 = 0원).
     그 밖의 모양은 오류. 정산주기(종료일)가 요청 기간 끝과 다르면 오류(엉뚱한 주 파일)."""
     out = {}
     for name, rows in sheets.items():
         if any(_QTY_NOTICE in {_norm(c) for c in r} for r in rows[:20]):
             continue
-        if _review_rows(name, rows) is not None:
-            out[name] = 0
+        if _review_rows(name, rows, period_end) is not None:
+            out[name] = review_total(name, rows)
             continue
         head = next((i for i, r in enumerate(rows[:5]) if "보상금액" in {_norm(c) for c in r}), None)
         out[name] = (_summary_cost(name, rows, period_end) if head is None
@@ -254,17 +254,34 @@ _REVIEW_FEE = _norm("리뷰 이벤트 수수료")
 REVIEW_FIELD = "totalPostPurchaseDeductionAmount"     # 정산현황 상세 '리뷰 이벤트' 칸(화면 JS 실측·D-171 N2)
 
 
-def _review_rows(name: str, rows: list) -> list | None:
-    """리뷰 이벤트 리포트면 자료 줄 목록(지금은 [] 만 허용), 아니면 None. 자료 줄이 있는 리포트는 아직 본 적이 없어
-    금액 칸(할인적용금액·VAT 포함 여부)·상품 칸을 추측하지 않고 오류(D-183)."""
+_REVIEW_SUB = tuple(_norm(c) for c in ("발생금액(A)", "할인금액(B)", "무료 프로모션 금액(C)", "할인적용금액(A-B-C)"))
+
+
+def _review_rows(name: str, rows: list, period_end: date | None = None) -> list | None:
+    """리뷰 이벤트 리포트면 자료 줄 목록, 아니면 None. 자료 줄 모양 = 운용 PC 11-27 sg0141n 견본(T-198 ⑦ · 1·2행 머리글 · 금액 =
+    '리뷰 이벤트 수수료' 아래 4칸 발생(A)·할인(B)·무료 프로모션(C)·할인적용(A-B-C)). 그 4칸 머리글이 다르면 처음 보는 모양 = 오류(D-183) ·
+    period_end 가 있으면 정산주기(종료일) 대조(다른 주 줄 = 오류)."""
     hi = next((i for i, r in enumerate(rows[:10]) if r and _norm(r[0]) == "정산유형"
                and _REVIEW_FEE in {_norm(c) for c in r}), None)
     if hi is None:
         return None
     data = [r for r in rows[hi + 2:] if any(str(c or "").strip() for c in r)]
-    if data:
-        raise SettlementParseError(f"비용 리포트 '{name}': 리뷰 이벤트 자료 줄 {len(data)}개 — 처음 보는 내용(금액·상품 칸 확인 필요)")
+    if not data:
+        return data
+    fi = [_norm(c) for c in rows[hi]].index(_REVIEW_FEE)
+    sub = tuple(_norm(c) for c in (rows[hi + 1] if hi + 1 < len(rows) else [])[fi:fi + 4])
+    if sub != _REVIEW_SUB:
+        raise SettlementParseError(f"비용 리포트 '{name}': 리뷰 이벤트 금액 칸 {sub} — 처음 보는 모양(확인 필요)")
+    if period_end and any(parse_date(r[1], f"{name} 정산주기") != period_end for r in data):
+        raise SettlementParseError(f"비용 리포트 '{name}': 정산주기(종료일)가 {period_end} 아닌 줄 있음")
     return data
+
+
+def review_total(name: str, rows: list) -> int:
+    """리뷰 이벤트 리포트 할인적용금액(A-B-C) 원문 합(부가세 가정 없음 · 대조용 — 정산서 금액 원천은 지급 내역 공제 D-324)."""
+    fi = next(i for i, r in enumerate(rows[:10]) if r and _norm(r[0]) == "정산유형")
+    col = [_norm(c) for c in rows[fi]].index(_REVIEW_FEE) + 3
+    return sum(parse_int(r[col], f"{name} 할인적용금액") for r in _review_rows(name, rows) or [])
 
 
 def review_gap(total: int, amounts: list, settle_date: str, start: str, end: str) -> str:
@@ -401,8 +418,8 @@ def rg_cost_lines(sheets: dict, account: str, period_end: date) -> list[CostLine
     for name, rows in sheets.items():
         if any(_QTY_NOTICE in {_norm(c) for c in r} for r in rows[:20]):
             continue
-        if _review_rows(name, rows) is not None:
-            continue                                         # 리뷰 이벤트 = 자료 줄 0(줄 있으면 위에서 오류)
+        if _review_rows(name, rows, period_end) is not None:
+            continue                                         # 리뷰 이벤트 = 상품별 비용 줄 없음(금액 = 지급 내역 공제 D-324 · T-198 ⑦)
         listed = any("보상금액" in {_norm(c) for c in r} for r in rows[:5])
         out += (_compensation_lines if listed else _summary_lines)(name, rows, account, period_end)
     return out
