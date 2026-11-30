@@ -592,19 +592,74 @@ def test_t201_ad_check_order() -> None:
     print("test_t201_ad_check_order OK")
 
 
+def _rg_line(day: str, start: str, end: str, pct_: int, fin: float = 0, status: str = "지급 완료", **r) -> tuple:
+    """로켓그로스 지급 줄 시험 자료 — (key, 장부 줄, 원본 줄 · 최종지급액 = fin)."""
+    return ((day, start, end, "로켓그로스", pct_), ["", "", day, start, end, pct_, status], {"채널": "로켓그로스", "최종지급액": fin, **r})
+
+
+def test_t201_cost_unpaid() -> None:
+    """T-201 ②③(D-443): 밀크런·물류비 중 쿠팡이 아직 안 뺀 몫 = 예정(그 달 최종액 회차 전 · 뒤 달 지급 줄 없음 → 지급일 미정 · 검산 통과) ·
+    미납(최종액 회차 뒤 · 뒤 달 지급 줄 최종지급액 모두 0 → 공제 = 쿠팡이 뺀 값 그대로 + 참고 줄) · 확인 필요(뒤 줄에 지급한 돈 있음 → 검산 실패 그대로).
+    기대값 = output50 원문 꼴(woolins 2026-10 밀크런 194,000 중 11-13 줄 9,684 · wellbing1107 1월 밀크런 196,900 = 2026-02-06 줄(판매 2025-12-29~31) ·
+    kc11345 2026-09 물류비 89,980 중 갚은 22,751)."""
+    from coupang_analytics.settlement_consignor_month_calc import unpaid_remarks
+    from coupang_analytics.settlement_consignor_month_cost import _milk_by_date, logistics
+    from coupang_analytics.settlement_consignor_month_unpaid import milk_settle as _milk_settle
+
+    def milk(lines: list, files: dict, m: str = "2026-10", l25: list | None = None) -> SimpleNamespace:
+        st = SimpleNamespace(m=m, d={"milk_files": files, "lines_2025": l25 or []}, lines=lambda: iter(lines), loc=defaultdict(list), chk=[], j=[],
+                             cols=defaultdict(lambda: [0.0] * 9), common=[], unpaid={})
+        st.cols["P1"][7] = -files[m]
+        _milk_settle(st, files[m], _milk_by_date(st), "f.xlsx")
+        return st
+    octo = [_rg_line("2026-11-06", "2026-10-05", "2026-10-11", 70), _rg_line("2026-11-13", "2026-10-12", "2026-10-18", 70, totalMilkRunDeductionAmount=9_684)]
+    st = milk(octo, {"2026-10": 194_000})                                     # 10월 30% 회차 전 = 예정
+    assert st.chk[0]["차이"] == 0 and st.chk[0]["지급일 미정"] == 194_000 and not st.unpaid and st.cols["P1"][7] == -194_000, st.chk
+    fin30 = [_rg_line("2026-12-01", "2026-10-05", "2026-10-18", 30)]
+    st = milk(octo + fin30 + [_rg_line("2026-12-07", "2026-11-02", "2026-11-08", 70)], {"2026-10": 194_000})
+    assert st.chk[0]["차이"] == 0 and st.chk[0]["미납"] == 184_316 and st.milk["deducted"] == 9_684, st.chk
+    assert round(st.cols["P1"][7]) == -9_684 and [k[0] for k, _a in st.loc["milk"]] == ["2026-11-13"], (st.cols, st.loc)
+    assert unpaid_remarks(st) == ["밀크런 미납 184,316원 — 쿠팡 정산에서 빠지지 않은 밀크런(쿠팡 청구 여부 확인 필요 · 이 정산서에 공제하지 않음)"]
+    st = milk(octo + fin30 + [_rg_line("2026-12-07", "2026-11-02", "2026-11-08", 70, fin=5_000)], {"2026-10": 194_000})
+    assert st.chk[0]["차이"] == 194_000 and not st.unpaid and [j for j in st.j if j.startswith("확인 필요")], st.chk    # 지급한 돈이 있는데 안 뺌
+    assert milk([], {"2026-09": 14_960}, "2026-09").chk[0]["차이"] == 0                                    # 픽업 뒤 지급 줄 없음 = 예정
+    # 2025 판매 기간 줄(정산일 2026)이 뺀 2026 밀크런 = 대조에 넣음(금액 계산 밖) · 고치기 전 = 못 찾음 196,900
+    jan = [_rg_line("2026-02-02", "2026-01-05", "2026-01-11", 70, fin=10)]
+    l25 = [(("2026-02-06", "2025-12-29", "2025-12-31", "로켓그로스", 30), {"채널": "로켓그로스", "totalMilkRunDeductionAmount": 196_900})]
+    st = milk(jan, {"2026-01": 196_900}, "2026-01", l25)
+    assert st.chk[0]["차이"] == 0 and st.chk[0]["공제 지급일"] == "2026-02-06", st.chk
+
+    def cfs(late_fin: float, comp: float = 0) -> SimpleNamespace:
+        det = json.dumps([{"settlementPeriodStartDate": "2026-09-05T15:00:00Z", "lastSettlementUnpaidCfsDeductionAmount": 22_751}])
+        lines = [_rg_line("2026-10-27", "2026-09-21", "2026-09-27", 70), _rg_line("2026-11-03", "2026-09-28", "2026-09-30", 100),
+                 _rg_line("2026-11-13", "2026-10-12", "2026-10-18", 70, fin=late_fin, cfsDeductionDetails=det, totalCfsInventoryCompensationAmount=comp)]
+        st = SimpleNamespace(m="2026-09", d={"rg_cost_rows": [{"월(매출인식)": "2026-09", "등록상품ID": "(상품 모름)", "물류비 합계(VAT포함)": 89_980}]},
+                             managed=lambda p: False, common=[], loc=defaultdict(list), chk=[], j=[], lines=lambda: iter(lines),
+                             pend_line=lambda row, r: False, cols=defaultdict(lambda: [0.0] * 9), unpaid={})
+        logistics(st)
+        return st
+    st = cfs(0)
+    assert st.chk[0]["차이"] == 0 and st.chk[0]["미납"] == 67_229 and round(st.common[0][1]) == 22_751, (st.chk, st.common)
+    assert cfs(1_707).chk[0]["차이"] == 67_229                                                          # 뒤 줄이 판매 정산금을 지급함 = 확인 필요
+    assert cfs(1_707, comp=1_707).chk[0]["미납"] == 67_229                                              # 지급이 재고 보상뿐(11-27 100% 줄) = 뺄 돈 없음 = 미납
+    print("test_t201_cost_unpaid OK")
+
+
 def test_t179_cfs_no_line_period() -> None:
     """T-179 ⑩: 지급 줄이 없는 정산주기의 물류비 = 뒤 줄 상세(cfsDeductionDetails)가 갚은 금액과 원 단위로 같으면 통과 · 다르면 실패 그대로.
     기대값 = WBpeak 2026-02 원문(리포트 147,647 = 줄 칸 139,271 + 02-01 하루 주기 8,376)."""
     from coupang_analytics.settlement_consignor_month_cost import logistics
 
-    def run(paid: int, own_start: str = "2026-02-02") -> SimpleNamespace:
+    def run(paid: int, own_start: str = "2026-02-02", late_fin: int = 1) -> SimpleNamespace:
         own = {"채널": "로켓그로스", "totalStorageFeeDeductionAmount": 139_271}
         late = {"채널": "로켓그로스", "cfsDeductionDetails": json.dumps([{"settlementPeriodStartDate": "2026-01-31T15:00:00Z", "settlementPeriodEndDate": "2026-01-31T15:00:00Z",
-                                                                    "lastSettlementUnpaidCfsDeductionAmount": paid}])}
+                                                                    "lastSettlementUnpaidCfsDeductionAmount": paid}]), "최종지급액": late_fin}
         lines = [(("2026-03-12", own_start, "2026-02-08", "로켓그로스", 70), ["", "", "2026-03-12", own_start, "2026-02-08", 70, "지급 완료"], own),
+                 (("2026-03-19", own_start, "2026-02-08", "로켓그로스", 30), ["", "", "2026-03-19", own_start, "2026-02-08", 30, "지급 완료"], {"채널": "로켓그로스"}),
                  (("2026-04-06", "2026-03-02", "2026-03-08", "로켓그로스", 70), ["", "", "2026-04-06", "2026-03-02", "2026-03-08", 70, "지급 완료"], late)]
         st = SimpleNamespace(m="2026-02", d={"rg_cost_rows": [{"월(매출인식)": "2026-02", "등록상품ID": "P1", "물류비 합계(VAT포함)": 147_647}]}, managed=lambda p: False,
-                             common=[], loc=defaultdict(list), chk=[], j=[], lines=lambda: iter(lines), pend_line=lambda row, r: False)
+                             common=[], loc=defaultdict(list), chk=[], j=[], lines=lambda: iter(lines), pend_line=lambda row, r: False,
+                             cols=defaultdict(lambda: [0.0] * 9), unpaid={})
         logistics(st)
         return st
     st = run(8_376)
@@ -1672,7 +1727,7 @@ def main() -> int:
         pass
     for f in (test_run_job_abort, test_run_job_isolation_and_sheets, test_t189_contract_ended_consignor, test_d262_excluded_pending_listed, test_t198_check_notes_listed, test_inputs_pack):
         f()
-    for f in (test_cum_round, test_product_table, test_rg_kinds, test_common_fixed, test_t198_fixed_fee_month_reg, test_post_purchase, test_ad_nocamp_d317, test_t186_wing_ad_deducted, test_t186_wing_ad_carry, test_t186_ad_bills_file, test_t198_ad_progress_month, test_t200_ad_no_file_as_deducted, test_t186_2025_bill_not_owed, test_t186_partly_deducted, test_t186_rg_month_border, test_t179_milk_months, test_t179_ad_wait, test_t201_ad_unpaid, test_t201_ad_check_order, test_t198_ad_wait_two_channels, test_t179_cfs_no_line_period, test_t179_cash_reference, test_t179_pending_rg_missing_70,
+    for f in (test_cum_round, test_product_table, test_rg_kinds, test_common_fixed, test_t198_fixed_fee_month_reg, test_post_purchase, test_ad_nocamp_d317, test_t186_wing_ad_deducted, test_t186_wing_ad_carry, test_t186_ad_bills_file, test_t198_ad_progress_month, test_t200_ad_no_file_as_deducted, test_t186_2025_bill_not_owed, test_t186_partly_deducted, test_t186_rg_month_border, test_t179_milk_months, test_t179_ad_wait, test_t201_ad_unpaid, test_t201_ad_check_order, test_t201_cost_unpaid, test_t198_ad_wait_two_channels, test_t179_cfs_no_line_period, test_t179_cash_reference, test_t179_pending_rg_missing_70,
               test_t175_old_forecast_record, test_new23_cross_week_flag, test_d401_remarks_and_evidence, test_d402_check_status_header, test_expect_values, test_flow_fixed, test_t125_additional_pay, test_d391_unknown_ship_same_month_wing_ratio, test_failed_checks, test_load_judge,
               test_sale_months_2025_excluded, test_render, test_fixed_render, test_product_pages, test_overflow, test_unsplittable, test_check_reject,
               test_multi_month, test_d242_change_log_tab_kept, test_d261_e1_pending_not_negative, test_d260_month_summary_page, test_d260_consignor_pdf,

@@ -103,7 +103,7 @@ def coupang_by_cat(st: MonthState) -> Counter:
     c: Counter = Counter()
     c["ad"] = st.ad["base"]                               # 안 빠진 몫이 있으면 청구액(T-186)
     c["milk"] = st.milk["deducted"]
-    c["cfs"] = st.cfs["line_fees"] + st.cfs["adjust"] + st.cfs["pending"] + st.cfs["noline"]
+    c["cfs"] = st.cfs["line_fees"] + st.cfs["adjust"] + st.cfs["pending"] + st.cfs["noline"] + st.cfs.get("wait", 0.0)   # 예정(D-443) = 분모에 넣어 미정으로
     c["comp"] = -st.comp["paid"]
     for _n, a, cat in st.common_items:
         if cat.startswith(("o:", "w:", "r:", "svc")):

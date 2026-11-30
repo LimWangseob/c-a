@@ -86,6 +86,18 @@ def _rows_of(ctx, sheet: str, acct: str) -> list:
     return [dict(zip(h, row)) for row in rows if row[0] == acct]
 
 
+def lines_2025(led, aid: str) -> list:
+    """정산일이 2026 이후인 2025 판매 기간 로켓그로스 줄 [(key, 원본 줄)] — 정산 밖(D-328)이지만 2026 밀크런을 뺀 줄이 있어 밀크런 대조에만 씀(T-201 ③)."""
+    out, seen = [], set()
+    for r in led.rg_rows(aid):
+        day, start, end, pct_ = SL._key(r)
+        key = (day, start, end, "로켓그로스", pct_)
+        if day >= SL.SALE_FROM > end and (key, r.get("totalMilkRunDeductionAmount")) not in seen:
+            seen.add((key, r.get("totalMilkRunDeductionAmount")))
+            out.append((key, {**r, "채널": "로켓그로스"}))
+    return out
+
+
 def account_source(ctx, acct: str) -> dict:
     """계정 하나 — 기존 위탁정산서 계산(Account.run)을 돌려 한 달 정산서에 필요한 중간값(샘플 s01 extract 와 같은 내용 + 지급 줄 공제 항목)."""
     a = Account(ctx, acct)
@@ -101,7 +113,7 @@ def account_source(ctx, acct: str) -> dict:
         "mpids": set(a.mpids), "is_mv": {v: a.is_mv(v) for v in _all_vids(a, pa, inv, orders)}, "opt2pid": dict(a.opt2pid),
         "files_meta": [(i, f.channel, f.kind, str(f.period_start), str(f.period_end)) for i, f in enumerate(a.files)],
         "file_rows": _file_rows(a.files),
-        "lines": [(list(row), dict(r), li[5]) for (row, r), li in zip(lines, a.line_info)],
+        "lines": [(list(row), dict(r), li[5]) for (row, r), li in zip(lines, a.line_info)], "lines_2025": lines_2025(ctx.led, a.aid),
         "line_info": [(st, ch, ym, pay, rel, dict(parts), list(row)) for st, ch, ym, pay, rel, parts, row in a.line_info],
         "prows": _rows_of(ctx, "상품별 월별", acct), "rg_cost_rows": _rows_of(ctx, STATS_COST, acct),
         "ads": (pa, bill, sorted(have)), "ad_bills": AC.ad_bills(ctx.base, acct), "ad_progress": AC.ad_progress(ctx.base, acct), "milk_files": AC.milk_totals(ctx.base, acct), "v": a.v, "add": a.add, "periods": ctx.periods.get(a.aid) or {}, "inventory": inv,

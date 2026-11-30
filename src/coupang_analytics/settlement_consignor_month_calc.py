@@ -450,6 +450,19 @@ def _no_bill_deducted(st: MonthState, deducted: float, base: float, wait: float)
     return True
 
 
+def _ad_check(st: MonthState, t: dict, charged_v: float, got: tuple) -> tuple[float, float]:
+    """광고 검산 줄 + 미납(D-309 ①) 반영 → (공제할 광고 청구, 날짜별 표 분모) · got = (뺀 합, 분모, 지급일 미정, 미납)."""
+    deducted, base, wait, unpaid = got
+    gap = round(charged_v - deducted - wait - unpaid, 1)
+    st.chk.append({"검사": "광고 청구(청구가능액×1.1) ↔ 쿠팡이 지급 줄에서 뺀 이 달 광고비(로켓그로스 adSalesOffsetYearMonthBreakdown + 윙 차감 사유) + 지급일 미정(아직 안 뺀 몫)"
+                   " + 미납(D-309 ① · 공제 안 함)",
+                   "값": [round(charged_v, 1), deducted, wait], "미납": round(unpaid, 1),
+                   "차이": gap if abs(gap) > TOL else 0, "끝전(±2원 · D-281)": gap if abs(gap) <= TOL else 0})
+    if unpaid > TOL and charged_v:
+        return charged_v - unpaid, _ad_unpaid(st, t, unpaid, charged_v, base)
+    return charged_v, base
+
+
 def _ad_unpaid(st: MonthState, t: dict, unpaid: float, charged_v: float, base: float) -> float:
     """광고 미납(D-309 ①) = 쿠팡이 지급 줄에서 못 뺀 몫 → 5 광고비 상품별·공통 배분을 같은 비율로 줄임(공제 = 쿠팡 줄 값 그대로) ·
     참고 줄(금액 0 · 위탁자 탭 비고) · 날짜별 표 분모에서도 뺌(미납 = 지급일 미정 아님) → 새 분모."""
@@ -481,14 +494,7 @@ def ads(st: MonthState) -> None:
     deducted, base, wait, unpaid = _ad_deducted(st, no_file)
     if no_file and _no_bill_deducted(st, deducted, base, wait):
         return
-    gap = round(charged_v - deducted - wait - unpaid, 1)
-    st.chk.append({"검사": "광고 청구(청구가능액×1.1) ↔ 쿠팡이 지급 줄에서 뺀 이 달 광고비(로켓그로스 adSalesOffsetYearMonthBreakdown + 윙 차감 사유) + 지급일 미정(아직 안 뺀 몫)"
-                   " + 미납(D-309 ① · 공제 안 함)",
-                   "값": [round(charged_v, 1), deducted, wait], "미납": round(unpaid, 1),
-                   "차이": gap if abs(gap) > TOL else 0, "끝전(±2원 · D-281)": gap if abs(gap) <= TOL else 0})
-    if unpaid > TOL and charged_v:
-        base = _ad_unpaid(st, t, unpaid, charged_v, base)
-        charged_v -= unpaid
+    charged_v, base = _ad_check(st, t, charged_v, (deducted, base, wait, unpaid))
     st.ad_note = _ad_bill_note(st, not t["bill_m"] and st.mk not in have and bool(bill))
     unattributed = charged_v - t["prod_all"] * 1.1
     # 신규-01 · D-317 ② 캠페인 없는 조정·지원금 = 그 달 옵션별 배분 합 비율(관리 배분 ÷ 전체 배분) · 줄 위치 = 9 '그 밖의 쿠팡 공제'(D-347 ①)
