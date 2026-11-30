@@ -191,6 +191,34 @@ def _try_months(what: str, fn, todo: list, max_months: int, fatal: tuple, fails:
     return got
 
 
+def _progress(call_, folder: Path, acct: str, start: date, today: date, fatal: tuple, out: dict) -> None:
+    """끝나지 않은 달 = 매일 덮어씀(T-78 S2) — 실패·'광고 안 함'(D-440·D-442)이면 그 자리에서 멈춤 · fatal(차단)은 올림."""
+    for ym, f, t in progress_months(start, today):
+        try:
+            d = _gql(call_, _DAILY, {"startDate": _ymd(f), "endDate": _ymd(t), "settlementDomain": "SELLER"})["getDailySettlement"]
+        except NoAdCenter as exc:
+            out[NO_CENTER] = str(exc)
+            return
+        except fatal:
+            raise
+        except Exception as exc:  # noqa: BLE001 — 진행 달만 이번 실행 멈춤 · 사유 그대로 남김(끝난 달 자료와 별개)
+            out["실패"].append(f"광고센터 진행 {ym}: {exc.__class__.__name__}: {str(exc)[:120]}")
+            return
+        p = folder / f"{acct}_{PROGRESS}_{ym}.json"
+        DS.keep_before_overwrite(p, today)                          # 매일 덮어쓰기 전 전날 일별 값(D-335)
+        p.write_text(json.dumps({"기간": [f"{f}", f"{t}"], **d}, ensure_ascii=False), encoding="utf-8")
+        out["진행 달"].append(ym)
+        out["파일"].append(p)
+
+
+def _save_state(state_p: Path, state: dict, none: set, seen: str, today: date) -> None:
+    """`_광고.json` — 캠페인 없음 달 · '광고 안 함' 사유(이번 실행에 받히면 지움 · D-440·D-442)."""
+    DS.keep_before_overwrite(state_p, today)
+    keep = {k: v for k, v in state.items() if k != NO_CENTER}
+    state_p.write_text(json.dumps({**keep, "캠페인 없음": sorted(none), **({NO_CENTER: seen} if seen else {})}, ensure_ascii=False),
+                       encoding="utf-8")
+
+
 def collect(call, get_bytes, folder: Path, acct: str, start: date, today: date, *, gap=lambda: None,
             max_months: int = MAX_MONTHS, get_report=None, fatal: tuple = ()) -> dict:
     """call(method, path, body) = 광고센터 화면 안 호출(처음 부를 때 광고센터를 열도록 호출부가 늦게 연결) ·
@@ -282,26 +310,9 @@ def collect(call, get_bytes, folder: Path, acct: str, start: date, today: date, 
         except NoAdCenter as exc:                         # 광고 안 함 = 실패 아님 · 이번 실행 광고센터 멈춤(D-440)
             out[NO_CENTER], ok_n[what] = str(exc), 0
     ad_failed = (any(x.startswith("광고센터 ") for x in out["실패"]) and not ok_n["광고센터"]) or bool(out[NO_CENTER])
-    for ym, f, t in ([] if ad_failed else progress_months(start, today)):   # 끝나지 않은 달 = 매일 덮어씀(T-78 S2) ·
-        try:                                                                # 이번 실행 광고센터가 한 달도 못 받았으면 안 부름(D-245 · D-434)
-            d = _gql(call_, _DAILY, {"startDate": _ymd(f), "endDate": _ymd(t), "settlementDomain": "SELLER"})["getDailySettlement"]
-        except NoAdCenter as exc:
-            out[NO_CENTER] = str(exc)
-            break
-        except fatal:
-            raise
-        except Exception as exc:  # noqa: BLE001 — 진행 달만 이번 실행 멈춤 · 사유 그대로 남김(끝난 달 자료와 별개)
-            out["실패"].append(f"광고센터 진행 {ym}: {exc.__class__.__name__}: {str(exc)[:120]}")
-            break
-        p = folder / f"{acct}_{PROGRESS}_{ym}.json"
-        DS.keep_before_overwrite(p, today)                          # 매일 덮어쓰기 전 전날 일별 값(D-335)
-        p.write_text(json.dumps({"기간": [f"{f}", f"{t}"], **d}, ensure_ascii=False), encoding="utf-8")
-        out["진행 달"].append(ym)
-        out["파일"].append(p)
+    if not ad_failed:                                     # 이번 실행 광고센터가 한 달도 못 받았으면 진행 달 안 부름(D-245 · D-434)
+        _progress(call_, folder, acct, start, today, fatal, out)
     seen = out[NO_CENTER] or ("" if ok_n["광고센터"] or out["진행 달"] else state.get(NO_CENTER, ""))   # 한 번이라도 받으면 지움
     out["남은 달"] = _left(folder, acct, months, none, bool(seen))
-    DS.keep_before_overwrite(state_p, today)
-    keep = {k: v for k, v in state.items() if k != NO_CENTER}
-    state_p.write_text(json.dumps({**keep, "캠페인 없음": sorted(none), **({NO_CENTER: seen} if seen else {})}, ensure_ascii=False),
-                       encoding="utf-8")
+    _save_state(state_p, state, none, seen, today)
     return out
