@@ -170,7 +170,7 @@ def month_status(pending: bool, late: list) -> str:
 
 def check_lists(st: MonthState) -> list:
     """상태 '확인 필요' 사유 목록 — 최종액 회차 없음 · 보류 해제 · 못 나눠 뺀 정산 예정분(D-262 ③)."""
-    return st.late + st.hold + st.pend_check
+    return st.late + st.hold + st.pend_check + st.ad_check
 
 
 def _check_why(st: MonthState) -> str:
@@ -179,6 +179,8 @@ def _check_why(st: MonthState) -> str:
         why.append(f"쿠팡 정산 달력 정산일이 지난 최종액(30%) 회차 지급 줄이 없음(위 '확인 필요' {len(st.late)}줄) · 그 몫은 쿠팡 정산대상 그대로 예정으로 둠")
     if st.hold:
         why.append(f"보류 해제 지급 줄이 있는데 해제 규칙이 정해지지 않음(위 '확인 필요' {len(st.hold)}줄) · 해제액은 더하지 않고 금액 그대로 둠")
+    if st.ad_check:
+        why.append("광고 안 함으로 분류했지만 쿠팡이 광고비를 뺌 — 5 광고비 = 쿠팡 지급 내역에서 뺀 금액 그대로 · 광고비 청구 검산 못 함(D-440·D-442)")
     return " · ".join(why)
 
 
@@ -305,7 +307,7 @@ def assemble(st: MonthState) -> dict:
                       "total_coupang": sum(x["coupang_amount"] for x in c_items), "total_applied": sum(applied)},
            "separate": [{"name": n, "amount": a} for n, a in sep_int],
            "settle_amount": settle, "pending_total": pending_total, "pending_detail": st.pend_info,
-           "pending_excluded": st.pend_check, "check_notes": st.late + st.hold, "flow": fl, "deposits": rows}
+           "pending_excluded": st.pend_check, "check_notes": st.late + st.hold + st.ad_check, "flow": fl, "deposits": rows}
     out["checks"] = checks(st, out, lines8)
     out["judgments"] = judgments(st, out)
     out["remarks"] = remarks(st, out)

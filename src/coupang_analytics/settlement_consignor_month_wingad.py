@@ -115,10 +115,11 @@ def _rest_note(st, ch: str, bill: float, done: float, waiting: bool) -> None:
         st.j.append(f"5 광고비 — {st.m} {ch} 광고 청구 {bill:,.0f} 중 {rest:,.0f}원은 쿠팡이 아직 안 뺌 → 날짜별 표 '지급일 미정'(예정)")
 
 
-def ad_deducted(st, rg_lines: list) -> tuple[float, float, float]:
+def ad_deducted(st, rg_lines: list, as_is: bool = False) -> tuple[float, float, float]:
     """쿠팡이 지급 줄에서 뺀 이 달 광고비 → 위치(loc) · (뺀 합, 날짜별 표 나누는 분모 = 다 빠졌거나 청구를 모르면 뺀 합 · 안 빠진 몫이 있으면 청구액,
     지급일 미정 = 안 빠진 몫 중 쿠팡이 앞으로 뺄 수 있는 것 · 못 뺀 채 뒤 달이 지급됨 = 0(확인 필요)).
-    rg_lines = 로켓그로스 줄 [(달 표시, key, 금액)] — 공제 0 인 줄도(달 경계 주 찾기)."""
+    rg_lines = 로켓그로스 줄 [(달 표시, key, 금액)] — 공제 0 인 줄도(달 경계 주 찾기) · as_is = 그 달 광고센터 파일이 아예 없음 → 윙 줄도 판매 달
+    그대로(쿠팡 지급 내역 공제 그대로 · D-440)."""
     wing = [(str(row[3])[:7], key, num(x.get("금액"))) for key, row, r in st.lines() if r["채널"] == "윙"
             for x in r.get("차감 사유") or [] if "광고" in (x.get("사유") or "") and num(x.get("금액"))]
     deducted, billed, wait = 0.0, 0.0, 0.0
@@ -126,6 +127,9 @@ def ad_deducted(st, rg_lines: list) -> tuple[float, float, float]:
     for ch, lines in (("윙", wing), ("로켓그로스", rg_lines)):
         bills = st.d["ad_bills"][ch]
         got, unknown = ad_months(bills, lines, rg=ch != "윙")
+        if as_is and st.m not in bills:                  # 광고센터 파일 없는 달 = 쿠팡 지급 내역 공제 그대로(줄의 판매 달 · D-440)
+            got[st.m] += [(key, a) for key, m, a in unknown if m == st.m]
+            unknown = [x for x in unknown if x[1] != st.m]
         done = sum(a for _key, a in got[st.m])
         st.loc["ad"] += got[st.m]
         deducted += done

@@ -5070,8 +5070,9 @@ def p81_evidence_popup_and_wallet_pages():
             self.removed.append(loc.name)
 
         def locator(self, sel, **kw):
-            if sel == "div":
-                return _EvLoc(self, "공지상자", texts=["베타 버전 출시", "다시 보지 않기", "확인"])
+            if sel == "div":                              # 누르면 닫힘(T-200 ① 보이는 공지를 다 닫을 때까지 셈)
+                return _EvLoc(self, "공지상자", n=0 if "공지상자>button:확인" in self.clicked else 1,
+                              texts=["베타 버전 출시", "다시 보지 않기", "확인"])
             if sel == "[class*=modal]":
                 return _EvLoc(self, "내역창", texts=["1", "2", "3"])
             if sel.startswith("xpath=//"):
@@ -5093,8 +5094,15 @@ def p81_evidence_popup_and_wallet_pages():
         def get_by_role(self, role, name="", exact=False):
             return _EvLoc(self, f"{role}:{name}")
 
+        url = "https://wing.coupang.com/tenants/business-insight/sales-analysis"
+
         def evaluate(self, js, arg=None):
+            if js == getattr(EW, "_MENU_TEXTS", 0):
+                return ["판매분석"]
             return ["_overlay_1lrpb_1 | 베타 버전 출시 다시 보지 않기 확인"] if js == getattr(EW, "_OVERLAY_TEXT", 0) else None
+
+        def screenshot(self, path):
+            Path(path).write_bytes(b"png")
 
     def fake_download(page, f, t, out_dir, log, menu):     # Playwright 처럼: 덮개가 보이면 등록된 처리기를 먼저 부르고, 없으면 클릭 막힘
         if page.popup:
@@ -5120,7 +5128,7 @@ def p81_evidence_popup_and_wallet_pages():
             # 처리기가 못 닫는 다른 덮개 = 3번 실패 · 덮개 글자가 기록에 남음(원인 확인용)
             C.download_report = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("<div class=x> intercepts pointer events"))
             pg2 = Page(popup=False)
-            T2 = type("T", (), {"log": staticmethod(pg2.logs.append)})
+            T2 = type("T", (), {"log": staticmethod(pg2.logs.append), "BASE": Path(tmp)})   # 3번째 막힘 = 화면 캡처(T-200 ①)
             expect(RuntimeError, lambda: EW._sales_one(T2, type("B", (), {"page": pg2})(), D("2026-01-01"), D("2026-01-31"),
                                                        "기간별 판매", "기간별판매", Path(tmp)), "막힘 3번 = 실패")
             assert sum("덮개: _overlay_1lrpb_1" in m for m in pg2.logs) == 3 and pg2.removed, pg2.logs
@@ -5240,6 +5248,369 @@ def p83_evidence_cause_records():
     ok("우대수수료 환급 안 끝난 줄 = 상태·요청 시각·조건 기록(옛 = '받음 N−1' 만)")
 
 
+class _BiPage:
+    """판매분석 화면 가짜(T-200 ①) — 화면을 열 때마다(받기 시도마다) 공지 n개가 겹쳐 뜸 · 문서 순서상 마지막 = 마지막에 뜬 공지 ·
+    sticky = '확인'을 눌러도 안 닫힘 · blocked = 공지 아닌 덮개(정체 미확인 16계정)."""
+    url = "https://wing.coupang.com/tenants/business-insight/sales-analysis"
+
+    def __init__(self, n=0, sticky=False, blocked=False):
+        self.n, self.sticky, self.blocked = n, sticky, blocked
+        self.open, self.clicked, self.handlers, self.logs = [], [], {}, []
+
+    def reload(self):
+        self.open = [f"공지{i}" for i in range(1, self.n + 1)]
+
+    def get_by_text(self, t, exact=False):
+        return t
+
+    def add_locator_handler(self, loc, fn):
+        self.handlers[loc] = fn
+
+    def remove_locator_handler(self, loc):
+        self.handlers.pop(loc, None)
+
+    def get_by_role(self, role, name="", exact=False):
+        return f"{role}:{name}"
+
+    def locator(self, sel):
+        assert sel == "div", sel
+        pg = self
+
+        class Btn:
+            def __init__(self, k):
+                self.k = k
+
+            def count(self):
+                return 1
+
+            def click(self, **kw):
+                pg.clicked.append(self.k)
+                if not pg.sticky:
+                    pg.open.remove(self.k)
+
+        class Notice:
+            def __init__(self, k):
+                self.k = k
+
+            def get_by_role(self, role, name="", exact=False):
+                return Btn(self.k)
+
+            def inner_text(self):
+                return f"베타 버전 출시 {self.k} 다시 보지 않기 확인"
+
+        class Box:
+            def filter(self, **kw):
+                return self
+
+            def count(self):
+                return len(pg.open)
+
+            @property
+            def last(self):
+                return Notice(pg.open[-1])
+        return Box()
+
+    def evaluate(self, js, arg=None):
+        from coupang_analytics import settlement_evidence_web as EW
+        if js == EW._MENU_TEXTS:
+            return ["판매분석"]
+        return ["_overlay_1lrpb_1 | 쿠팡 윙"]
+
+    def screenshot(self, path):
+        Path(path).write_bytes(b"png")
+
+
+def p84_bi_notices_all_closed():
+    print("[P84] T-200 ① 판매분석 BI 공지가 여러 개 겹쳐 뜸(output50 공지 3종 · 4계정 R264 뒤에도 '엑셀 다운로드' 막힘) = 보이는 공지를"
+          " 모두 닫은 뒤 클릭 · 6번 닫아도 남음 = 오류 · 공지 아닌 덮개 = 3번째 막힘에 화면 캡처(정체 미확인 16계정)")
+    from coupang_analytics import collector as C
+    from coupang_analytics import settlement_evidence_web as EW
+
+    def fake_download(page, f, t, out_dir, log, menu):  # Playwright 처럼: 화면을 다시 열면 공지가 다시 뜸 → 처리기 → 남은 공지·덮개 = 클릭 막힘
+        page.reload()
+        if page.open:
+            page.handlers["베타 버전 출시"]()
+        if page.open or page.blocked:
+            raise RuntimeError('<div class="_overlay_1lrpb_1"></div> intercepts pointer events')
+        got = Path(out_dir) / "x" / "a.xlsx"
+        got.parent.mkdir(parents=True, exist_ok=True)
+        got.write_bytes(b"x")
+        return got
+    olds = (C.download_report, EW.time.sleep)
+    C.download_report, EW.time.sleep = fake_download, (lambda s: None)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "증빙_휴라엘_쿠팡원본" / "판매분석"
+            pg = _BiPage(n=3)
+            T = type("T", (), {"log": staticmethod(pg.logs.append), "BASE": Path(tmp)})
+            dst = EW._sales_one(T, type("B", (), {"page": pg})(), D("2026-01-01"), D("2026-01-31"), "기간별 판매", "기간별판매", out)
+            assert dst.exists() and pg.clicked == ["공지3", "공지2", "공지1"], pg.clicked       # 옛 코드 = 1개씩만 닫혀 3번 막힘
+            assert sum("공지 창 닫음" in m for m in pg.logs) == 3 and not any("받기 실패" in m for m in pg.logs), pg.logs
+            pg = _BiPage(n=1, sticky=True)
+            T = type("T", (), {"log": staticmethod(pg.logs.append), "BASE": Path(tmp)})
+            try:
+                EW._sales_one(T, type("B", (), {"page": pg})(), D("2026-01-01"), D("2026-01-31"), "기간별 판매", "기간별판매", out)
+                raise AssertionError("안 닫히는 공지 = 실패여야 함")
+            except RuntimeError as exc:
+                assert f"{EW.BI_MAX}번 닫아도 남음" in str(exc), exc
+            pg = _BiPage(blocked=True)
+            T = type("T", (), {"log": staticmethod(pg.logs.append), "BASE": Path(tmp)})
+            expect(RuntimeError, lambda: EW._sales_one(T, type("B", (), {"page": pg})(), D("2026-01-01"), D("2026-01-31"),
+                                                       "기간별 판매", "기간별판매", out), "덮개 3번 = 실패")
+            rec = list((Path(tmp) / "로그" / "증빙_원인기록").glob("판매분석_덮개_증빙_휴라엘_쿠팡원본_*.json"))
+            assert len(rec) == 1 and sum("원인 기록" in m for m in pg.logs) == 1, (rec, pg.logs)     # 3번째 막힘에만 1번
+    finally:
+        C.download_report, EW.time.sleep = olds
+    ok("겹친 공지 3개 = 모두 닫고 받음 · 안 닫히는 공지 = 상한 뒤 오류 · 공지 아닌 덮개 = 3번째에 화면 캡처 1번")
+
+
+class _AdQ:
+    """광고센터 창 가짜(T-200 ②④) — url · 미납 안내 창(buttons = 그 창 '확인' 버튼 수) · '광고보고서' 글자 없음(Timeout)."""
+    def __init__(self, url, unpaid=False, buttons=1):
+        self.url, self.unpaid, self.buttons, self.closed, self.clicked = url, unpaid, buttons, False, []
+
+    def wait_for_load_state(self, *a, **k):
+        pass
+
+    def wait_for_url(self, pred, timeout=None):
+        pass
+
+    def evaluate(self, js, arg=None):
+        from coupang_analytics import settlement_evidence_web as EW
+        return ["광고 관리"] if js == EW._MENU_TEXTS else None
+
+    def screenshot(self, path):
+        Path(path).write_bytes(b"png")
+
+    def close(self):
+        self.closed = True
+
+    def get_by_role(self, role, name="", exact=False):
+        return f"{role}:{name}"
+
+    def get_by_text(self, t, exact=False):
+        from playwright.sync_api import TimeoutError as PwTimeout
+        q = self
+
+        class L:
+            def count(self):
+                return 1 if t == "광고비 미납 안내" and q.unpaid else 0
+
+            def is_visible(self):
+                return self.count() > 0
+
+            def click(self, timeout=None):
+                raise PwTimeout(f"waiting for get_by_text({t!r})")
+
+            @property
+            def first(self):
+                return self
+        return L()
+
+    def locator(self, sel):
+        q = self
+
+        class Btn:
+            def count(self):
+                return q.buttons
+
+            def click(self, **kw):
+                q.clicked.append("확인")
+                q.unpaid = False
+
+        class Box:
+            def filter(self, **kw):
+                return self
+
+            def count(self):
+                return 1 if q.unpaid else 0
+
+            @property
+            def last(self):
+                return self
+
+            def get_by_role(self, role, name="", exact=False):
+                return Btn()
+
+            def inner_text(self):
+                return "광고비 미납 안내 안녕하세요, 가짜님. 미납 광고비가 발생하여 안내드립니다. 입금 계좌: 은행 000"
+        return Box()
+
+
+def _open_ad(q):
+    class Pop:
+        value = q
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+    return type("B", (), {"page": type("P", (), {"locator": lambda s, *a, **k: type("L", (), {"first": type("F", (), {"click": lambda s: None})()})()})(),
+                          "context": type("C", (), {"expect_page": lambda s, timeout=None: Pop()})()})()
+
+
+def p85_adcenter_onboarding_is_none():
+    print("[P85] T-200 ② 광고를 한 번도 안 한 계정(output50 11계정 · 신규 광고주 안내 화면 /on-boarding/ · 정산 광고 자료 '캠페인 없음')"
+          " = 광고센터 월별 보고서 '없음'(완료 · 근거 = 주소·화면 캡처) · 옛 = '광고보고서 글자 없음' 실패로 증빙 영원히 미완")
+    from coupang_analytics import settlement_evidence_web as EW
+    with tempfile.TemporaryDirectory() as tmp:
+        logs: list = []
+        T = type("T", (), {"BASE": Path(tmp), "log": staticmethod(logs.append), "goto": staticmethod(lambda b, url, label: None)})
+        q = _AdQ("https://advertising.coupang.com/on-boarding/basic?internalChannel=WING_LNB&off_site_source=wing.lnb.ads_center")
+        sleep, EW.time.sleep = EW.time.sleep, (lambda s: None)
+        try:
+            res = EW.adcenter_monthly(T, _open_ad(q), "가-유통-kc11345", D("2026-01-01"), D("2026-11-30"), Path(tmp) / "메뉴")
+        finally:
+            EW.time.sleep = sleep
+        rec = list((Path(tmp) / "로그" / "증빙_원인기록").glob("광고센터_광고안함_kc11345_*.json"))
+        assert res["결과"] == "없음" and "광고 안 함 — 신규 광고주 안내 화면" in res["내용"] and len(rec) == 1 and str(rec[0]) in res["내용"], res
+        assert q.closed and res["파일"] == 0, (q.closed, res)
+        # 메뉴 클릭으로 연 광고센터 = 로그인 실패 화면(hellojin) = 같은 '광고 안 함' 경로(D-440·D-442 · '다시 로그인 하기' 안 누름)
+        q = _AdQ("https://advertising.coupang.com/user/login-failure")
+        EW.time.sleep = lambda s: None
+        try:
+            res = EW.adcenter_monthly(T, _open_ad(q), "최수진-헬로진-hellojin", D("2026-01-01"), D("2026-11-30"), Path(tmp) / "메뉴")
+        finally:
+            EW.time.sleep = sleep
+        assert res["결과"] == "없음" and "광고 안 함 — 메뉴 클릭 뒤 로그인 실패 화면" in res["내용"] and q.closed, res
+        # 광고센터 대시보드인데 '광고보고서' 없음 = 지금처럼 실패(원인 기록)
+        q = _AdQ("https://advertising.coupang.com/marketing/dashboard/sales")
+        EW.time.sleep = lambda s: None
+        try:
+            expect(RuntimeError, lambda: EW.adcenter_monthly(T, _open_ad(q), "가-유통-woolins", D("2026-01-01"), D("2026-11-30"), Path(tmp) / "메뉴"),
+                   "대시보드 + 광고보고서 없음 = 실패")
+        finally:
+            EW.time.sleep = sleep
+    ok("신규 광고주 안내 화면 = '없음'(근거 주소·캡처 · 창 닫음) · 대시보드에서 글자 없음 = 실패 그대로")
+
+
+def p86_adcenter_unpaid_notice_closed():
+    print("[P86] T-200 ④ 광고센터 '광고비 미납 안내' 창(output50 ski1121 · 버튼 '확인'만)이 '광고보고서' 클릭을 가림 = 그 창 '확인'만 눌러 닫음"
+          " · 못 닫으면(버튼 수가 1이 아님) 누르지 않고 창 글자 앞부분 기록(계좌 줄 전까지)")
+    from coupang_analytics import settlement_evidence_web as EW
+    logs: list = []
+    T = type("T", (), {"log": staticmethod(logs.append), "goto": staticmethod(lambda b, url, label: None)})
+    sleep, EW.time.sleep = EW.time.sleep, (lambda s: None)
+    try:
+        q = _AdQ("https://advertising.coupang.com/marketing/dashboard/sales", unpaid=True)
+        assert EW.open_adcenter(T, _open_ad(q), "가-디프-ski1121") is q
+        assert q.clicked == ["확인"] and not q.unpaid and any("'광고비 미납 안내' 창 닫음" in m for m in logs), (q.clicked, logs)   # 옛 = 안 닫음
+        logs.clear()
+        q = _AdQ("https://advertising.coupang.com/marketing/dashboard/sales", unpaid=True, buttons=2)
+        EW.open_adcenter(T, _open_ad(q), "가-디프-ski1121")
+        assert q.clicked == [] and q.unpaid and any("창을 못 닫음" in m and "계좌" not in m for m in logs), (q.clicked, logs)
+    finally:
+        EW.time.sleep = sleep
+    ok("미납 안내 창 = '확인'만 눌러 닫음 · 버튼이 1개가 아니면 안 누르고 글자 앞부분 기록(계좌 줄 없음)")
+
+
+def p87_ads_refetch_keeps_old_until_new():
+    print("[P87] T-200 ⑤ 옛 질의 광고정산 다시 받기 — 새 자료를 받은 뒤에만 옛 파일을 보관으로 옮김(받기 실패 = 옛 파일 그대로) · 옛 코드가 먼저"
+          " 옮기고 실패한 달(output50 hk66597582 202605·06 주 폴더에서 빠짐) = 다음 받기 실패 때 되돌림")
+    import json
+    from coupang_analytics import settlement_ads as AD
+    from coupang_analytics import settlement_wing_api as API
+    acct, state = "x-hk66597582", {"fail": True}
+
+    def call(method, path, body):
+        if "getDailySettlement" in body["query"]:
+            if state["fail"]:
+                raise API.SiteChangedError("ApiBlocked: /marketing-reporting/v2/graphql")
+            return {"data": {"getDailySettlement": {"summary": {}, "items": [], "subtotals": {}}}}
+        raise AssertionError(body["query"])
+
+    def setup(d: Path, in_main: bool) -> Path:
+        (d / AD.REFETCH).write_text(json.dumps({acct: ["202605"]}), encoding="utf-8")
+        for f in (f"{acct}_밀크런_202605.xlsx", f"{acct}_매출성장광고_202605.xlsx"):
+            (d / f).write_bytes(b"PK")
+        old = (d if in_main else d / AD.OLD_KEEP) / f"{acct}_광고정산_202605.json"
+        old.parent.mkdir(exist_ok=True)
+        old.write_text(json.dumps({"summary": {"nonRod": {"totalFinalAmount": 5}}, "items": []}), encoding="utf-8")
+        return d / f"{acct}_광고정산_202605.json"
+    for in_main in (True, False):
+        with tempfile.TemporaryDirectory() as tmp:
+            main = setup(Path(tmp), in_main)
+            state["fail"] = True
+            s = AD.collect(call, lambda url: b"PK", Path(tmp), acct, D("2026-05-01"), D("2026-06-10"))
+            assert main.exists() and "subtotals" not in json.loads(main.read_text(encoding="utf-8")), (in_main, s)   # 옛 = 보관으로 옮겨져 빠짐
+            assert not (Path(tmp) / AD.OLD_KEEP / main.name).exists() and s["실패"] and s["남은 달"] == 0, (in_main, s)
+            state["fail"] = False                                                   # 다음 날 받기 성공 = 그때 보관
+            s = AD.collect(call, lambda url: b"PK", Path(tmp), acct, D("2026-05-01"), D("2026-06-10"))
+            assert "subtotals" in json.loads(main.read_text(encoding="utf-8")) and (Path(tmp) / AD.OLD_KEEP / main.name).exists(), s
+            assert s["다시 받음"] == ["202605"] and not s["실패"], s
+    ok("다시 받기 실패 = 옛 파일 그대로(먼저 옮겨진 달은 되돌림) · 성공 = 새 파일 + 옛 파일 보관")
+
+
+def p88_refund_finished_months_only():
+    print("[P88] T-200 ⑥ 우대수수료 환급 요청 = 끝난 달만(진행 중 달은 엑셀 목록에 안 생김 · output50 7계정 매 회차 20분 다 기다리고 실패 ·"
+          " 받은 파일 = 1~10월 · 빠진 1건 = 11월)")
+    from coupang_analytics import settlement_evidence_web as EW
+    assert EW.refund_last_day(D("2026-11-30")) == D("2026-10-31")
+    assert EW.refund_last_day(D("2026-12-01")) == D("2026-11-30") and EW.refund_last_day(D("2026-12-02")) == D("2026-11-30")
+    got: list = []
+    page = type("P", (), {"check": lambda s, sel: None})()
+    T = type("T", (), {"goto": staticmethod(lambda b, url, label: None)})
+    olds = (EW._refund_request_month, EW.time.sleep)
+    EW._refund_request_month, EW.time.sleep = (lambda p, ws, we: got.append((ws, we)) or True), (lambda s: None)
+    try:
+        res = EW.refund_request(T, type("B", (), {"page": page})(), "x", D("2026-01-01"), D("2026-11-30"))
+    finally:
+        EW._refund_request_month, EW.time.sleep = olds
+    assert len(got) == 10 and got[-1] == (D("2026-10-01"), D("2026-10-31")) and res["요청"] == 10, got   # 옛 = 11개(11-01~11-29 포함)
+    ok("환급 요청 = 지난달 말까지 끝난 달만(11-30 실행 = 1~10월 10개)")
+
+
+def p89_adcenter_no_account_not_failure():
+    print("[P89] T-200 ③ 광고 안 함(메뉴로 연 광고센터 = 로그인 실패 화면 hellojin · 질의가 200 HTML hk66597582) = '광고 안 함'(의심 아님 D-442) ·"
+          " 광고비 받기 '실패' 아님(3번 셈·정산서 배치 건너뛰기 아님 · 소유자 11-30 · D-440) · 밀크런은 그대로 · 403 차단 = 그대로 실패")
+    import json
+    from types import SimpleNamespace
+    import settlement_download as TD
+    from coupang_analytics import settlement_ads as AD
+    from coupang_analytics import settlement_wing_api as API
+    html = API.ApiBlocked("/marketing-reporting/v2/graphql → 200 (text/html; charset=utf-8) '<!DOCTYPE html><html lang=\"ko\">'")
+    block = API.ApiBlocked("/marketing-reporting/v2/graphql → 403 (text/html) '<html>'")
+    assert AD.html_login(html) and not AD.html_login(block)
+    # 창 안 질의: 로그인 실패 화면 = 질의 없이 계정 없음 · 200 HTML = 계정 없음 · 403 = 그대로 차단 의심
+    calls: list = []
+    olds = API.call
+    try:
+        API.call = lambda q, m, path, body: calls.append(path) or {"data": {}}
+        expect(AD.NoAdCenter, lambda: TD.ad_call(SimpleNamespace(url="https://advertising.coupang.com/user/login-failure"), "POST", AD.GQL, {}),
+               "로그인 실패 화면")
+        assert calls == [], calls                                                        # '다시 로그인 하기'·질의 안 함
+        for exc, want in ((html, AD.NoAdCenter), (block, API.ApiBlocked)):
+            API.call = lambda q, m, path, body, e=exc: (_ for _ in ()).throw(e)
+            expect(want, lambda: TD.ad_call(SimpleNamespace(url="https://advertising.coupang.com/marketing/dashboard/sales"), "POST", AD.GQL, {}),
+                   want.__name__)
+    finally:
+        API.call = olds
+    # 수집: 계정 없음 = 실패 0 · 남은 달 = 밀크런만 · 상태 기록 · 다음에 받히면 지움
+    state = {"없음": True}
+
+    def call(method, path, body):
+        if state["없음"]:
+            raise AD.NoAdCenter("메뉴로 연 광고센터 = 로그인 실패 화면")
+        q = body["query"]
+        if "getDailySettlement" in q:
+            return {"data": {"getDailySettlement": {"summary": {}, "items": [], "subtotals": {}}}}
+        if "getCampaignList" in q:
+            return {"data": {"getCampaignList": []}}
+        raise AssertionError(q)
+    with tempfile.TemporaryDirectory() as d:
+        s = AD.collect(call, lambda url: b"PK", Path(d), "x-hellojin", D("2026-09-01"), D("2026-11-30"))
+        assert s["실패"] == [] and "로그인 실패 화면" in s[AD.NO_CENTER] and s["진행 달"] == [], s           # 옛 = 실패 2달(500)·3번 셈
+        assert sorted(p_.name[-11:-5] for p_ in Path(d).glob("*_밀크런_*.xlsx")) == ["202609", "202610"] and s["남은 달"] == 0, s
+        st_p = Path(d) / "x-hellojin_광고.json"
+        assert json.loads(st_p.read_text(encoding="utf-8")).get(AD.NO_CENTER) and AD.left_months(Path(d), "x-hellojin", D("2026-09-01"), D("2026-11-30")) == 0
+        state["없음"] = False
+        s = AD.collect(call, lambda url: b"PK", Path(d), "x-hellojin", D("2026-09-01"), D("2026-11-30"))
+        assert not s[AD.NO_CENTER] and AD.NO_CENTER not in json.loads(st_p.read_text(encoding="utf-8")) and s["진행 달"] == ["202611"], s
+    ok("로그인 실패 화면·200 HTML = 광고 안 함(실패 아님 · 질의 안 함) · 403 = 차단 그대로 · 밀크런 그대로 · 받히면 표시 지움")
+
+
+
 def main():
     import settlement_download as TD
     TD._start_statements = lambda cycle, args: None   # 시험이 실제 정산서 배치(구글시트 쓰기 포함)를 띄우지 않게(D-399 · 띄우기 시험 = verify_statement_batch_offline)
@@ -5318,6 +5689,12 @@ def main():
     p81_evidence_popup_and_wallet_pages()
     p82_ads_failed_month_not_blocking_older()
     p83_evidence_cause_records()
+    p84_bi_notices_all_closed()
+    p85_adcenter_onboarding_is_none()
+    p86_adcenter_unpaid_notice_closed()
+    p87_ads_refetch_keeps_old_until_new()
+    p88_refund_finished_months_only()
+    p89_adcenter_no_account_not_failure()
     print("정산 런타임 오프라인 검증 통과")
 
 

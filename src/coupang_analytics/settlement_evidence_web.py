@@ -86,22 +86,36 @@ _OVERLAY_TEXT = """() => [...document.querySelectorAll('[class*=_overlay_],[clas
   .map(e => (e.className || '') + ' | ' + ((e.parentElement && e.parentElement.innerText) || '').trim().split(/\\s+/).join(' ').slice(0, 200))"""
 
 
-def _close_bi_notice(T, page) -> None:
-    """BI 공지 팝업 = 표지 글자 둘 다 든 가장 안쪽 상자의 '확인' 1개만 누름('다시 보지 않기' 안 누름 · T-198 ② · output49 22계정
-    '엑셀 다운로드' 클릭을 `_overlay_1lrpb_1` 이 막음). 상자·버튼이 1개가 아니면 누르지 않고 오류(화면 구조 확인 필요)."""
+BI_MAX = 6                                          # 한 번에 겹쳐 뜨는 BI 공지 닫기 상한(output50 실측 3종)
+
+
+def _bi_boxes(page):
     box = page.locator("div")
     for t in BI_POPUP["표지"]:
         box = box.filter(has_text=t)
-    box = box.filter(has=page.get_by_role("button", name=BI_POPUP["닫기"], exact=True))
-    if not box.count():
-        raise RuntimeError(f"판매분석 공지 창 {list(BI_POPUP['표지'])} 에 '{BI_POPUP['닫기']}' 버튼 상자 없음 — 화면 구조 확인 필요")
-    inner = box.last                                  # 문서 순서상 마지막 = 가장 안쪽 상자
-    btn = inner.get_by_role("button", name=BI_POPUP["닫기"], exact=True)
-    if btn.count() != 1:
-        raise RuntimeError(f"판매분석 공지 창 '{BI_POPUP['닫기']}' 버튼 {btn.count()}개 — 누르지 않음(화면 구조 확인 필요)")
-    head = " ".join(inner.inner_text().split())[:80]
-    btn.click()
-    T.log(f"  판매분석 공지 창 닫음('{BI_POPUP['닫기']}' · '다시 보지 않기' 안 누름): {head}")
+    return box.filter(has=page.get_by_role("button", name=BI_POPUP["닫기"], exact=True)).filter(visible=True)
+
+
+def _close_bi_notice(T, page) -> None:
+    """BI 공지 팝업 = 표지 글자 둘 다 든 가장 안쪽 상자의 '확인'만 누름('다시 보지 않기' 안 누름 · T-198 ② · output49 22계정
+    '엑셀 다운로드' 클릭을 `_overlay_1lrpb_1` 이 막음) · 보이는 공지를 모두 닫을 때까지 하나씩(T-200 ① · output50 공지 3종이 겹쳐 떠
+    1개만 닫혀 4계정 계속 막힘). 처음부터 상자 없음·버튼이 1개가 아님·BI_MAX 번 뒤에도 남음 = 누르지 않고 오류(화면 구조 확인 필요)."""
+    for k in range(BI_MAX):
+        box = _bi_boxes(page)
+        if not box.count():
+            if k:
+                return
+            raise RuntimeError(f"판매분석 공지 창 {list(BI_POPUP['표지'])} 에 '{BI_POPUP['닫기']}' 버튼 상자 없음 — 화면 구조 확인 필요")
+        inner = box.last                              # 문서 순서상 마지막 = 가장 안쪽 상자
+        btn = inner.get_by_role("button", name=BI_POPUP["닫기"], exact=True)
+        if btn.count() != 1:
+            raise RuntimeError(f"판매분석 공지 창 '{BI_POPUP['닫기']}' 버튼 {btn.count()}개 — 누르지 않음(화면 구조 확인 필요)")
+        head = " ".join(inner.inner_text().split())[:80]
+        btn.click()
+        time.sleep(1)                                 # 닫히는 동안 같은 상자를 다시 세지 않게
+        T.log(f"  판매분석 공지 창 닫음({k + 1}번째 · '{BI_POPUP['닫기']}' · '다시 보지 않기' 안 누름): {head}")
+    if _bi_boxes(page).count():
+        raise RuntimeError(f"판매분석 공지 창 {BI_MAX}번 닫아도 남음 — 화면 구조 확인 필요")
 
 
 def _overlay_note(page) -> str:
@@ -129,6 +143,8 @@ def _sales_one(T, b, ws: date, we: date, menu: str, tag: str, out: Path) -> Path
             except Exception as exc:                  # 그 창만 다시(3번 다 실패하면 올림 — 호출부가 실패 기록)
                 last = exc
                 why = f" · 덮개: {_overlay_note(page)}" if "intercepts pointer events" in str(exc) else ""
+                if why and attempt == 3:              # 공지를 못 찾은 덮개(output50 16계정 · 정체 미확인) = 화면 캡처(T-200 ①)
+                    why += f" · 원인 기록 {screen_note(T, page, out.parent.name, '판매분석_덮개')}"
                 T.log(f"  ⚠ 판매분석 {ws}~{we} {menu} 받기 실패({attempt}/3) — {exc.__class__.__name__}{why}")
                 time.sleep(random.uniform(*GAP))
     finally:
@@ -175,13 +191,20 @@ def _refund_request_month(p, ws: date, we: date) -> bool:
     return True
 
 
+def refund_last_day(end: date) -> date:
+    """환급 요청 마지막 날 = end 전날까지 끝난 달의 말일 — 진행 중 달(이번 달)은 요청해도 엑셀 목록에 안 생김(T-200 ⑥ · output50
+    7계정 받은 파일 = 1~10월뿐 · 빠진 1건 = 11월 · 매 회차 20분 다 기다림)."""
+    last = end - timedelta(days=1)
+    return last if (last + timedelta(days=1)).day == 1 else date(last.year, last.month, 1) - timedelta(days=1)
+
+
 def refund_request(T, b, label: str, start: date, end: date) -> dict:
-    """조회 기간 한 달 제한(실측) → 지급일 기준 달마다 엑셀 요청. 생성이 10분 넘게 걸려(실측) 받기는 다른 단계 뒤(refund_fetch)."""
+    """조회 기간 한 달 제한(실측) → 지급일 기준 끝난 달마다 엑셀 요청. 생성이 10분 넘게 걸려(실측) 받기는 다른 단계 뒤(refund_fetch)."""
     p, t0, asked = b.page, datetime.now() - timedelta(minutes=1), 0
     T.goto(b, REFUND_URL, label)
     time.sleep(4)
     p.check("input[name=dateType][value=TRANSFER]")
-    for _, ws, we in EV.month_windows(start, end - timedelta(days=1)):
+    for _, ws, we in EV.month_windows(start, refund_last_day(end)):
         asked += _refund_request_month(p, ws, we)
         time.sleep(random.uniform(*GAP))
     res = _res(EV.OK if asked else EV.NONE, f"요청 {asked}개월" if asked else "환급 내역 없음(전 기간 '조회된 정보가 없습니다')")
@@ -351,6 +374,27 @@ def _eval_settled(T, q, js: str, arg=None):
             time.sleep(3)
 
 
+UNPAID = ("광고비 미납 안내", "확인")                # 광고센터 미납 안내 창(제목 · 버튼 '확인'만 · output50 ski1121 캡처) — 안내만 닫음
+
+
+def _close_unpaid(T, q) -> None:
+    """'광고비 미납 안내' 창이 보이면 그 창의 '확인'만 누름(입금·이동 버튼 없음 · T-200 ④ · output50 ski1121 '광고보고서' 클릭을 가림).
+    못 닫으면 누르지 않고 창 글자 앞부분을 로그에(뒤 단계가 원래대로 실패 · 계좌 줄이 나오기 전까지만)."""
+    title = q.get_by_text(UNPAID[0], exact=True)
+    if not (title.count() and title.first.is_visible()):
+        return
+    box = q.locator("div").filter(has_text=UNPAID[0]).filter(has=q.get_by_role("button", name=UNPAID[1], exact=True))
+    inner = box.last if box.count() else None
+    btn = inner.get_by_role("button", name=UNPAID[1], exact=True) if inner is not None else None
+    if btn is None or btn.count() != 1:
+        head = " ".join(inner.inner_text().split()).split("입금 계좌")[0][:60] if inner is not None else "창 상자 없음"
+        T.log(f"  ⚠ 광고센터 '{UNPAID[0]}' 창을 못 닫음('{UNPAID[1]}' 버튼 {0 if btn is None else btn.count()}개 · 누르지 않음): {head}")
+        return
+    btn.click()
+    time.sleep(1.5)
+    T.log(f"  광고센터 '{UNPAID[0]}' 창 닫음('{UNPAID[1]}' · 안내만)")
+
+
 def open_adcenter(T, b, label: str):
     """윙 메뉴 '광고센터' → 새 창(광고센터 로그인 유지) · 안내·동의 창은 닫기만. 반환 = 광고센터 페이지."""
     T.goto(b, API.WING_URL, label)
@@ -370,6 +414,7 @@ def open_adcenter(T, b, label: str):
             break
         T.log(f"  광고센터 안내 창 닫음: {closed}")
         time.sleep(1.5)
+    _close_unpaid(T, q)
     title = q.get_by_text("마케팅 활용 및 광고 수신", exact=True)   # 창 제목(배너 문장 안의 같은 말은 제외 — 실측 오인)
     if title.count() and title.first.is_visible():
         T.log(f"  광고센터 동의 창 닫기: {_eval_settled(T, q, _CLOSE_TITLED, '마케팅 활용 및 광고 수신')}")
@@ -400,8 +445,21 @@ def screen_note(T, page, label: str, tag: str) -> str:
         return f"원인 기록 실패({exc.__class__.__name__}: {str(exc)[:80]})"
 
 
+AD_NONE = {"/on-boarding/": "신규 광고주 안내 화면",       # 광고를 한 번도 안 한 계정(광고보고서 메뉴 없음 · output50 11계정)
+           "/user/login-failure": "메뉴 클릭 뒤 로그인 실패 화면"}   # 메뉴 클릭(자동 로그인)으로 못 들어감 = 광고 안 함(D-442 · 소유자 11-30 · D-440)
+
+
+def ad_none_reason(url: str) -> str:
+    """메뉴로 연 광고센터 주소가 '광고 안 함' 화면이면 그 이름 · 아니면 ''. '다시 로그인 하기'는 누르지 않음(D-440)."""
+    return next((v for k, v in AD_NONE.items() if k in url), "")
+
+
 def _open_adcenter(T, b, label: str):
+    """(광고센터 월별 보고서 화면, '') · 광고 안 함 화면 = (그 창, 근거 문구)(T-200 ② · D-440)."""
     q = open_adcenter(T, b, label)
+    why = ad_none_reason(q.url)
+    if why:
+        return q, f"광고 안 함 — {why}({q.url}) · 근거 {screen_note(T, q, label, '광고센터_광고안함')}"
     try:
         q.get_by_text("광고보고서", exact=True).first.click(timeout=30000)
     except PwTimeout as exc:                         # 13계정 늘 '광고보고서' 글자 없음(output49) — 화면 모양 미확인 → 다음 실행에서 원인 기록
@@ -411,12 +469,15 @@ def _open_adcenter(T, b, label: str):
     time.sleep(2)
     q.get_by_text("월별 광고비 정산내역 보고서").first.click()
     time.sleep(4)
-    return q
+    return q, ""
 
 
 def adcenter_monthly(T, b, label: str, start: date, end: date, out: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
-    q, n, skipped = _open_adcenter(T, b, label), 0, []
+    (q, none), n, skipped = _open_adcenter(T, b, label), 0, []
+    if none:                                         # 광고 안 함 = 받을 보고서 없음(완료 · 근거 = 주소·캡처)
+        q.close()
+        return _res(EV.NONE, none)
     try:
         for ym, _, _ in EV.month_windows(start, end):
             q.locator("text=/\\d{4}년 \\d{2}월/").first.click()

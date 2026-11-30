@@ -18,7 +18,7 @@
   덮어씀(T-78 S2 · D-291 ⑥ — 로켓그로스 광고 공제 예정 금액 = 줄 매출 기간 일별 청구금액 합 D-285). 정산서는 끝난 달
   파일(`{계정}_광고정산_*.json`)이 없는 달만 이 진행 중 달 파일로 청구·검산(D-436 · `settlement_statement_account._ad_bill_files`).
 - 옛 질의로 받은 달(subtotals 칸 없음) 다시 받기 = `_광고_다시받기.json`({계정: [YYYYMM]})에 적힌 달만(T-90 이 필요한 계정·달 ·
-  D-291 ⑥ · 받기 의심 목록 = settlement_fetch_check). 옛 파일은 `보관_옛질의/` 로 옮김(삭제 없음).
+  D-291 ⑥ · 받기 의심 목록 = settlement_fetch_check). 옛 파일은 새 자료를 받은 뒤에만 `보관_옛질의/` 로 옮김(삭제 없음 · 받기 실패 = 옛 파일 그대로 T-200 ⑤).
 """
 from __future__ import annotations
 
@@ -44,6 +44,7 @@ PROGRESS = "광고정산진행"           # 끝나지 않은 달 일별(매일 �
 SETTLE_FROM = "202601"              # 2025 판매 = 정산 대상 아님(D-328) → 2025 달 광고 세부 = 받지 않음(D-389)
 REFETCH = "_광고_다시받기.json"      # {계정: [YYYYMM]} — subtotals 없는 옛 달 중 다시 받을 달(T-90 필요분만 · D-291 ⑥)
 OLD_KEEP = "보관_옛질의"             # 다시 받기 전 옛 파일을 옮기는 하위 폴더(삭제 없음)
+NO_CENTER = "광고 안 함"              # 요약·`_광고.json` 칸 — 메뉴로 연 광고센터에 못 들어감 = 광고 안 함(실패 아님 D-440 · D-442)
 MAX_MONTHS = 2                  # 하루(한 번 실행) 계정당 받는 달 수 — 밀린 달은 최근 달부터 날마다 나눠서(판매 소급 하루 60일과 같은 방식·D-120)
 _CAMPAIGNS = ("query GetCampaignListInBillboard($startDate: Int!, $endDate: Int!, $reportType: ReportType!) "
               "{ getCampaignList(startDate: $startDate, endDate: $endDate, reportType: $reportType) { id name } }")
@@ -63,6 +64,16 @@ _REQUEST = ("mutation RequestReport($startDate: Int!, $endDate: Int!, $campaignI
             "$dateGroup: DateGroup!, $granularity: Granularity, $excludeIfNoClickCount: Boolean) { requestReport(data: "
             "{startDate: $startDate, endDate: $endDate, campaignIds: $campaignIds, reportType: $reportType, dateGroup: $dateGroup, "
             "granularity: $granularity, excludeIfNoClickCount: $excludeIfNoClickCount}) { id } }")
+
+
+class NoAdCenter(Exception):
+    """윙 메뉴로 연 광고센터가 로그인 실패 화면이거나 광고센터 질의가 로그인 화면(200 HTML)으로 옴 = '광고 안 함'(D-442) —
+    광고비 받기 실패가 아님(3번 셈·정산서 배치 건너뛰기 대상 아님 · 소유자 11-30 · D-440). 차단(BlockDetected·403·429)과 다름."""
+
+
+def html_login(exc: Exception) -> bool:
+    """광고센터 질의 ApiBlocked 중 200 HTML(로그인 화면) — 403·429(차단 의심)는 아님. 글자 모양 = settlement_wing_api.call 이 만든 문구."""
+    return " → 200 (text/html" in str(exc)
 
 
 def due_months(start: date, today: date) -> list[tuple[str, date, date]]:
@@ -97,8 +108,10 @@ def _ad_done(folder: Path, acct: str, ym: str, none: set) -> bool:
     return (folder / f"{acct}_광고정산_{ym}.json").exists() and (ym in none or (folder / f"{acct}_매출성장광고_{ym}.xlsx").exists())
 
 
-def _left(folder: Path, acct: str, months: list, none: set) -> int:
-    return sum(1 for ym, _f, _t in months if not ((folder / f"{acct}_밀크런_{ym}.xlsx").exists() and _ad_done(folder, acct, ym, none)))
+def _left(folder: Path, acct: str, months: list, none: set, no_center: bool = False) -> int:
+    """남은 달 — 광고 안 함(NO_CENTER) = 광고센터 쪽은 받을 것 없음(밀크런만 셈 · D-440)."""
+    return sum(1 for ym, _f, _t in months
+               if not ((folder / f"{acct}_밀크런_{ym}.xlsx").exists() and (no_center or _ad_done(folder, acct, ym, none))))
 
 
 def left_months(folder: Path, acct: str, start: date, today: date) -> int:
@@ -106,7 +119,7 @@ def left_months(folder: Path, acct: str, start: date, today: date) -> int:
     받기 없이 전 계정 다시 셈([실행 결과 종합] 남은 소급 — 로그인 못 한 계정 포함 · T-46 ⑤)."""
     state_p = Path(folder) / f"{acct}_광고.json"
     state = json.loads(state_p.read_text(encoding="utf-8")) if state_p.exists() else {}
-    return _left(Path(folder), acct, due_months(start, today), set(state.get("캠페인 없음") or []))
+    return _left(Path(folder), acct, due_months(start, today), set(state.get("캠페인 없음") or []), bool(state.get(NO_CENTER)))
 
 
 def _ymd(d: date) -> int:
@@ -178,6 +191,34 @@ def _try_months(what: str, fn, todo: list, max_months: int, fatal: tuple, fails:
     return got
 
 
+def _progress(call_, folder: Path, acct: str, start: date, today: date, fatal: tuple, out: dict) -> None:
+    """끝나지 않은 달 = 매일 덮어씀(T-78 S2) — 실패·'광고 안 함'(D-440·D-442)이면 그 자리에서 멈춤 · fatal(차단)은 올림."""
+    for ym, f, t in progress_months(start, today):
+        try:
+            d = _gql(call_, _DAILY, {"startDate": _ymd(f), "endDate": _ymd(t), "settlementDomain": "SELLER"})["getDailySettlement"]
+        except NoAdCenter as exc:
+            out[NO_CENTER] = str(exc)
+            return
+        except fatal:
+            raise
+        except Exception as exc:  # noqa: BLE001 — 진행 달만 이번 실행 멈춤 · 사유 그대로 남김(끝난 달 자료와 별개)
+            out["실패"].append(f"광고센터 진행 {ym}: {exc.__class__.__name__}: {str(exc)[:120]}")
+            return
+        p = folder / f"{acct}_{PROGRESS}_{ym}.json"
+        DS.keep_before_overwrite(p, today)                          # 매일 덮어쓰기 전 전날 일별 값(D-335)
+        p.write_text(json.dumps({"기간": [f"{f}", f"{t}"], **d}, ensure_ascii=False), encoding="utf-8")
+        out["진행 달"].append(ym)
+        out["파일"].append(p)
+
+
+def _save_state(state_p: Path, state: dict, none: set, seen: str, today: date) -> None:
+    """`_광고.json` — 캠페인 없음 달 · '광고 안 함' 사유(이번 실행에 받히면 지움 · D-440·D-442)."""
+    DS.keep_before_overwrite(state_p, today)
+    keep = {k: v for k, v in state.items() if k != NO_CENTER}
+    state_p.write_text(json.dumps({**keep, "캠페인 없음": sorted(none), **({NO_CENTER: seen} if seen else {})}, ensure_ascii=False),
+                       encoding="utf-8")
+
+
 def collect(call, get_bytes, folder: Path, acct: str, start: date, today: date, *, gap=lambda: None,
             max_months: int = MAX_MONTHS, get_report=None, fatal: tuple = ()) -> dict:
     """call(method, path, body) = 광고센터 화면 안 호출(처음 부를 때 광고센터를 열도록 호출부가 늦게 연결) ·
@@ -191,7 +232,7 @@ def collect(call, get_bytes, folder: Path, acct: str, start: date, today: date, 
     none = set(state.get("캠페인 없음") or [])
     redo = refetch_months(folder, acct)
     out: dict = {"받을 것": [], "요청": [], "기다림": [], "받음": [], "캠페인 없음": [], "실패": [], "남은 달": 0, "파일": [],
-                 "다시 받음": [], "진행 달": []}
+                 "다시 받음": [], "진행 달": [], NO_CENTER: ""}
     reports: list | None = None
 
     raw_call, raw_bytes, raw_report = call, get_bytes, get_report or get_bytes
@@ -221,13 +262,19 @@ def collect(call, get_bytes, folder: Path, acct: str, start: date, today: date, 
     def ad_month(ym: str, f: date, t: date) -> None:
         nonlocal reports
         daily = folder / f"{acct}_광고정산_{ym}.json"
-        if ym in redo:                                    # 옛 질의(subtotals 없음) → 보관 후 다시(D-291 ⑥)
-            (folder / OLD_KEEP).mkdir(exist_ok=True)
-            daily.replace(folder / OLD_KEEP / daily.name)
+        kept = folder / OLD_KEEP / daily.name
+        if ym in redo or not daily.exists():              # 옛 질의(subtotals 없음) = 새로 받은 뒤에만 보관(D-291 ⑥ · T-200 ⑤)
+            try:
+                d = _gql(call_, _DAILY, {"startDate": _ymd(f), "endDate": _ymd(t), "settlementDomain": "SELLER"})["getDailySettlement"]
+            except BaseException:
+                if not daily.exists() and kept.exists():  # 옛 코드가 먼저 옮기고 받기 실패한 달 = 옛 파일 되돌림(output50 hk66597582 05·06)
+                    kept.replace(daily)
+                raise
+            if daily.exists():
+                kept.parent.mkdir(exist_ok=True)
+                daily.replace(kept)
+                out["다시 받음"].append(ym)
             redo.discard(ym)
-            out["다시 받음"].append(ym)
-        if not daily.exists():
-            d = _gql(call_, _DAILY, {"startDate": _ymd(f), "endDate": _ymd(t), "settlementDomain": "SELLER"})["getDailySettlement"]
             daily.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
             out["파일"].append(daily)
         pa = folder / f"{acct}_매출성장광고_{ym}.xlsx"
@@ -258,22 +305,14 @@ def collect(call, get_bytes, folder: Path, acct: str, start: date, today: date, 
     ok_n: dict = {}
     for what, fn, todo in (("밀크런", milk_month, [m for m in months if not milk_p(m[0]).exists()]),
                            ("광고센터", ad_month, [m for m in months if not ad_done(m[0]) or m[0] in redo])):
-        ok_n[what] = _try_months(what, fn, todo, max_months, fatal, out["실패"])
-    ad_failed = any(x.startswith("광고센터 ") for x in out["실패"]) and not ok_n["광고센터"]
-    for ym, f, t in ([] if ad_failed else progress_months(start, today)):   # 끝나지 않은 달 = 매일 덮어씀(T-78 S2) ·
-        try:                                                                # 이번 실행 광고센터가 한 달도 못 받았으면 안 부름(D-245 · D-434)
-            d = _gql(call_, _DAILY, {"startDate": _ymd(f), "endDate": _ymd(t), "settlementDomain": "SELLER"})["getDailySettlement"]
-        except fatal:
-            raise
-        except Exception as exc:  # noqa: BLE001 — 진행 달만 이번 실행 멈춤 · 사유 그대로 남김(끝난 달 자료와 별개)
-            out["실패"].append(f"광고센터 진행 {ym}: {exc.__class__.__name__}: {str(exc)[:120]}")
-            break
-        p = folder / f"{acct}_{PROGRESS}_{ym}.json"
-        DS.keep_before_overwrite(p, today)                          # 매일 덮어쓰기 전 전날 일별 값(D-335)
-        p.write_text(json.dumps({"기간": [f"{f}", f"{t}"], **d}, ensure_ascii=False), encoding="utf-8")
-        out["진행 달"].append(ym)
-        out["파일"].append(p)
-    out["남은 달"] = _left(folder, acct, months, none)
-    DS.keep_before_overwrite(state_p, today)
-    state_p.write_text(json.dumps({**state, "캠페인 없음": sorted(none)}, ensure_ascii=False), encoding="utf-8")
+        try:
+            ok_n[what] = _try_months(what, fn, todo, max_months, (*fatal, NoAdCenter), out["실패"])
+        except NoAdCenter as exc:                         # 광고 안 함 = 실패 아님 · 이번 실행 광고센터 멈춤(D-440)
+            out[NO_CENTER], ok_n[what] = str(exc), 0
+    ad_failed = (any(x.startswith("광고센터 ") for x in out["실패"]) and not ok_n["광고센터"]) or bool(out[NO_CENTER])
+    if not ad_failed:                                     # 이번 실행 광고센터가 한 달도 못 받았으면 진행 달 안 부름(D-245 · D-434)
+        _progress(call_, folder, acct, start, today, fatal, out)
+    seen = out[NO_CENTER] or ("" if ok_n["광고센터"] or out["진행 달"] else state.get(NO_CENTER, ""))   # 한 번이라도 받으면 지움
+    out["남은 달"] = _left(folder, acct, months, none, bool(seen))
+    _save_state(state_p, state, none, seen, today)
     return out
