@@ -249,11 +249,11 @@ def _inherit_log(aid: str, managed: set, judged: dict, vp: dict, expose, on_log)
 
 def _sum_log(base: Account, made: list, extra: tuple, on_log) -> None:
     """계약 묶음 G 합 + 계약 미배정 묶음 G = 계정 G 대조 로그 · extra = (못 만든 같은 계정 계약 수, 미배정 상품 수, 미배정 G)."""
-    held_n, free_n, loose_g = extra
+    held_n, free_n, loose_g, out_g = extra
     total, whole = sum(x[3] for x in made), round(base.result["pay_m"])
     rest = f" · 못 만든 같은 계정 계약 {held_n}개" if held_n else ""
-    rest += f" · 계약 미배정 묶음 {free_n}개 상품 G {loose_g:,}(내부용 · D-445)" if free_n else ""
-    on_log(f"{base.aid} 상품군 {len(made)}개 G 합 {total:,} · 계정 G {whole:,} · 차이 {total + loose_g - whole:,}(미배정 묶음 포함){rest}")
+    rest += f" · 계약 미배정 묶음 {free_n}개 상품 G {loose_g:,}(내부용 · D-445) · 판정 '제외' 묶음 G {out_g:,}" if free_n else ""
+    on_log(f"{base.aid} 상품군 {len(made)}개 G 합 {total:,} · 계정 G {whole:,} · 차이 {total + loose_g + out_g - whole:,}(미배정·제외 묶음 포함){rest}")
 
 
 def _account(ctx, acct: str, docs: list, judged: dict, inv: dict, out_dir: Path, held, notes: list, on_log, expose=None) -> list:
@@ -290,7 +290,8 @@ def _account(ctx, acct: str, docs: list, judged: dict, inv: dict, out_dir: Path,
         book(ctx, a, dest)
         made.append((base.aid, doc, dest, round(a["pay_m"])))
     loose_g = _unassigned_book(ctx, acct, free, base, inv, plans[UNASSIGNED], out_dir) if free else 0
-    _sum_log(base, made, (len(all_docs) - len(docs), len(free), loose_g), on_log)
+    out_g = round(GroupAccount(ctx, acct, rest, base, inv, plans[None]).run()["pay_m"]) if rest and free else 0
+    _sum_log(base, made, (len(all_docs) - len(docs), len(free), loose_g, out_g), on_log)
     return made
 
 
