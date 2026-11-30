@@ -131,11 +131,17 @@ def milk_settle(st, total: float, by_date: dict, path: str) -> None:
 def _milk_unpaid(st, chk: dict, total: float, rest: list, took: float) -> None:
     """밀크런 미납(D-443) — 공제 = 쿠팡이 뺀 값(took) 그대로 · 위치 = 다른 달에 안 맞은 달 끝 뒤 공제 앞부터 · 참고 줄."""
     unpaid = total - took
-    chk["미납"] = unpaid
-    st.loc["milk"] += _upto(sorted(rest, key=lambda x: [str(k) for k in x[0]]), took)
+    locs = _upto(sorted(rest, key=lambda x: [str(k) for k in x[0]]), took)
+    st.loc["milk"] += locs
     st.milk.update(deducted=took)
-    if round(unpaid):
-        st.unpaid["milk"] = unpaid
+    chk["값"][1] = took
+    chk["공제 지급일"] = " · ".join(sorted({str(key[0]) for key, _a in locs})) or "없음"
+    if unpaid <= TOL:
+        st.j.append(f"7 밀크런 — {st.m} 밀크런 {total:,.0f}원 = 원 단위로 맞는 지급일은 없지만 다른 달에 안 맞은 달 끝 뒤 공제로 다 빠짐(오래된 청구부터 D-316 · "
+                    "그 달 최종액 회차 뒤 · 뒤 달 지급 줄 지급가능 0 · D-443)")
+        return
+    chk["미납"] = unpaid
+    st.unpaid["milk"] = unpaid
     scale(st, 7, "milk", took / total)
     st.j.append(f"7 밀크런 — {st.m} 밀크런 {total:,.0f}원 중 {unpaid:,.0f}원은 쿠팡이 지급 줄에서 못 뺌(그 달 최종액 회차 뒤 · 뒤 달 지급 줄 지급가능이 모두 0 "
                 f"= 뺄 돈이 없었음 · 뺀 {took:,.0f}원) = 밀크런 미납 → 7 밀크런에 넣지 않음(공제 = 쿠팡이 뺀 값 그대로 · 참고 줄 · D-443 · 기준일 현재 D-314 ③)")

@@ -477,7 +477,7 @@ def _ad_unpaid(st: MonthState, t: dict, unpaid: float, charged_v: float, base: f
     return max(base - unpaid, 0.0) if base > 0 else base
 
 
-UNPAID_NAMES = {"ad": "광고비", "milk": "밀크런", "cfs": "창고·배송비(물류비)"}
+UNPAID_NAMES = {"ad": "광고비", "milk": "밀크런", "cfs": "창고·배송비"}
 
 
 def unpaid_remarks(st) -> list:
