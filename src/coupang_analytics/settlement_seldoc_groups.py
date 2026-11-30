@@ -13,6 +13,7 @@ D-155 ① 원문 규칙: 상품군 실지급 = 정산서와 같은 규칙으로 
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from coupang_analytics import settlement_statement_account as AC
@@ -51,6 +52,37 @@ def unassigned(managed: set, judged: dict, docs: list) -> list:
         amt = j.get("판매금액")
         bad.append((pid, why, j.get("상품명"), amt if isinstance(amt, (int, float)) and not isinstance(amt, bool) else None))
     return bad
+
+
+INHERIT_KEYS = ("판정", "문서ID", "사유", "결정대기")
+PID_STORE = "_상품ID_전체.json"                     # {계정: {VID: 노출상품ID}}(앱 ① 누적 · contractor_sheet.PID_STORE)
+
+
+def _listings(pids, vids_of: dict, expose: dict) -> set:
+    """등록상품ID(또는 노출상품ID 번호) → 노출상품ID 들 — 그 상품 VID 의 노출상품ID + 번호 자체가 노출상품ID 면 그 번호."""
+    known = set(expose.values())
+    return {expose[v] for p in pids for v in vids_of.get(p, ()) if v in expose} | {p for p in pids if p in known}
+
+
+def inherit(managed: set, judged: dict, vp: dict, expose: dict) -> tuple[dict, list]:
+    """판정표에 없는 관리 상품 = 같은 노출상품ID 의 판정 상품이 모두 같은 판정(대상 문서ID · 확인 필요 사유 · 제외)이면 그 판정을 이어받음
+    (D-444 · D-107 같은 상품 원리) → (판정표 복사본 + 이어받은 줄, 로그 줄) · 판정이 갈리거나 같은 노출 판정이 없으면 판정 없음 그대로 · 원래 판정표 안 바꿈."""
+    vids_of: dict = {}
+    for v, p in vp.items():
+        vids_of.setdefault(p, set()).add(v)
+    out, log = dict(judged), []
+    for pid in sorted(p for p in managed if p not in judged):
+        mine = _listings([pid], vids_of, expose)
+        src = sorted(q for q in judged if q != pid and mine & _listings([q], vids_of, expose))
+        kinds = {tuple(judged[q].get(k) for k in INHERIT_KEYS) for q in src}
+        if len(kinds) != 1:
+            continue
+        j = judged[src[0]]
+        out[pid] = {**{k: j[k] for k in INHERIT_KEYS if k in j}, "문서ID": j.get("문서ID"), "상품명": None,
+                    "근거": f"같은 노출상품ID {', '.join(sorted(mine))} = 판정 상품 {', '.join(src)} 의 판정 이어받음(D-444 · 자동)"}
+        log.append(f"관리 상품 {pid} 판정 이어받음 — 노출상품ID {', '.join(sorted(mine))} · 판정 상품 {', '.join(src)} → "
+                   + (j.get("판정") or "대상") + (f" {j['문서ID']}" if j.get("문서ID") else "") + (f" ({j['사유']})" if j.get("사유") else ""))
+    return out, log
 
 
 def assign(managed: set, judged: dict, docs: list) -> dict:
@@ -201,14 +233,20 @@ def free_pids(ctx, acct: str, base: Account, inv: dict, loose: list, judged: dic
     return set() if _effect(GroupAccount(ctx, acct, pids, base, inv)) else pids
 
 
-def _account(ctx, acct: str, docs: list, judged: dict, inv: dict, out_dir: Path, held, notes: list, on_log) -> list:
-    """계정 하나 — 계정 전체 계산(관리 시작 달) → 판정표대로 상품군 → 계약마다 상품군 위탁정산서.
+def _account(ctx, acct: str, docs: list, judged: dict, inv: dict, out_dir: Path, held, notes: list, on_log, expose=None) -> list:
+    """계정 하나 — 계정 전체 계산(관리 시작 달) → 판정표대로 상품군(판정 없는 상품 = 같은 노출상품 판정 이어받기 D-444) → 계약마다 상품군 위탁정산서.
+    expose = 이 계정 {VID: 노출상품ID}(None = 자료 없음 → 이어받기 없음 · 로그 한 줄).
     held = 아직 못 만드는 같은 계정 계약(상품 배정에만 씀 · 파일 안 만듦) · 모두 계산해 맞는지 본 뒤에만 파일을 씀.
     notes = 계정을 막지 않는 확인 필요 줄(판정표 갱신 필요 · 금액 영향 0 인 못 넣은 상품)이 들어감."""
     base = _base(ctx, acct)
     vp = vid_pids(base.opt2pid, inv, ctx.periods.get(base.aid) or {})
     all_docs = list(docs) + [d for d in held if d not in docs]
     managed = managed_pids(base.result["mpids"], vp, lambda v: Account.is_mv(base, v), base.vids)
+    if expose is None:
+        on_log(f"{base.aid} 노출상품ID 자료({PID_STORE}) 없음 — 같은 노출상품 판정 이어받기 안 함(D-444)")
+    judged, got = inherit(managed, judged, vp, expose or {})
+    for line in got:
+        on_log(f"{base.aid} {line}")
     notes += stale(managed, judged, ledger_pids(ctx, base, inv, vp, managed))
     loose = unassigned(managed, judged, all_docs)
     free = free_pids(ctx, acct, base, inv, loose, judged)
@@ -257,6 +295,8 @@ def run(args: CTX.StatementArgs, jobs: list, judge: dict, out_dir: Path, held: d
     except (FileNotFoundError, SeldocInputError) as exc:
         return [], {aid: {"reason": f"상품군 정산서 입력을 못 읽음 — {exc}", "products": []} for aid in aids}, {}
     accts = {SRC.aid_of(a): a for a in ctx.accts}
+    store = Path(args.managed_output) / PID_STORE if args.managed_output else None
+    expose = json.loads(store.read_text(encoding="utf-8")) if store and store.is_file() else {}    # 없음 = 계정마다 '이어받기 안 함' 로그
     out, failed, notes = [], {}, {}
     for aid in aids:
         if AC.ended(ctx, aid):
@@ -266,7 +306,7 @@ def run(args: CTX.StatementArgs, jobs: list, judge: dict, out_dir: Path, held: d
             if aid not in accts:
                 raise SeldocInputError(f"{aid} 정산 자료 없음")
             out += _account(ctx, accts[aid], [j.contract.doc_id for j in split if j.aid == aid], _products(judge, aid),
-                            inv.get(aid) or {}, out_dir, (held or {}).get(aid, ()), notes.setdefault(aid, []), on_log)
+                            inv.get(aid) or {}, out_dir, (held or {}).get(aid, ()), notes.setdefault(aid, []), on_log, expose.get(aid))
         except Exception as exc:                                    # 계정 하나의 계산 오류 = 그 계정만 못 만듦(사유를 보고 · 삼키지 않음)
             failed[aid] = {"reason": _failed(exc), "products": getattr(exc, "items", [])}
             on_log(f"❌ {aid} 상품군 정산서 못 만듦 — {failed[aid]['reason']}")

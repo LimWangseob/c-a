@@ -890,6 +890,34 @@ def test_t189_contract_ended_seldoc() -> None:
     print("test_t189_contract_ended_seldoc OK")
 
 
+def test_t201_inherit_same_listing() -> None:
+    """T-201 ④(D-444 · D-107 원리): 판정표에 없는 관리 상품이 이미 판정된 상품과 같은 노출상품ID 면 그 판정(대상·확인 필요·제외)을 이어받음 ·
+    같은 노출의 판정이 서로 다르면 안 이어받음(판정 없음 그대로) · 이미 있는 판정은 안 바꿈 · 판정표 키가 노출상품ID 인 것도 같은 노출로 셈."""
+    from coupang_analytics import settlement_seldoc_groups as G
+    judged = {"P1": {"상품명": "스탠드", "문서ID": DOC_B1, "근거": "품목 원문"},
+              "P3": {"문서ID": None, "판정": "확인 필요", "사유": "계약 둘 · 품목 근거 없음"},
+              "P5": {"문서ID": DOC_B1}, "P6": {"문서ID": "DOC-OTHER"},
+              "P7": {"문서ID": None, "판정": "제외", "사유": "제외 유형"},
+              "E5": {"문서ID": DOC_B1, "근거": "노출상품ID 키"}}
+    vp = {"v1": "P1", "v2": "N1", "v3": "N2", "v4": "P3", "v5": "N3", "v6": "P5", "v7": "P6", "v8": "N4", "v9": "N5",
+          "v10": "N7", "v11": "P7"}
+    expose = {"v1": "E1", "v2": "E1", "v3": "E2", "v4": "E2", "v5": "E3", "v6": "E3", "v7": "E3", "v8": "E4", "v9": "E5",
+              "v10": "E7", "v11": "E7"}
+    managed = {"P1", "N1", "N2", "N3", "N4", "N5", "N7", "E1"}
+    got, log = G.inherit(managed, judged, vp, expose)
+    assert got["N1"]["문서ID"] == DOC_B1 and "E1" in got["N1"]["근거"] and "P1" in got["N1"]["근거"], got["N1"]
+    assert got["E1"]["문서ID"] == DOC_B1, "노출상품ID 가 관리 상품 번호로 나와도 같은 노출"
+    assert got["N2"]["판정"] == "확인 필요" and got["N2"]["사유"] == "계약 둘 · 품목 근거 없음" and got["N2"]["문서ID"] is None
+    assert got["N5"]["문서ID"] == DOC_B1, "판정표 키 = 노출상품ID"
+    assert got["N7"]["판정"] == "제외"
+    assert "N3" not in got and "N4" not in got, "판정이 갈리거나 같은 노출 판정이 없으면 안 이어받음"
+    assert got["P1"] is judged["P1"] and "N1" not in judged, "원래 판정표는 그대로(복사본에만 더함)"
+    assert len(log) == 5 and all("이어받음" in x for x in log), log
+    assert [x[0] for x in G.unassigned(managed, got, [DOC_B1])] == ["N2", "N3", "N4"], "이어받은 '확인 필요'는 사유와 함께 남음"
+    assert G.inherit(managed, judged, vp, {}) == (judged, []), "노출상품ID 자료 없음 = 이어받기 없음"
+    print("test_t201_inherit_same_listing OK")
+
+
 def main() -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -917,9 +945,11 @@ def main() -> int:
     test_batch_contract()
     test_groups_judge_marks()
     test_t189_contract_ended_seldoc()
-    print("✅ 셀독 정산서 시험 22종 통과(규칙·읽기·대상 계약·관리대상 계약·상품군·양식 1장·목표수익금·입구·칸 이름"
+    test_t201_inherit_same_listing()
+    print("✅ 셀독 정산서 시험 23종 통과(규칙·읽기·대상 계약·관리대상 계약·상품군·양식 1장·목표수익금·입구·칸 이름"
           "·배치 꼴·계약별 격리·상품군 격리·입력 없음 중단·이름 겹침·입력 준비·유형 판정·투자형 카드·비고·상품 단위 확인 필요"
-          "·투자형 남은 지급 근거 없음 = 정산서 안 만듦·배치 꼴 그대로·판정 제외와 판정표 갱신 필요·계약 종료 계정 D-427)")
+          "·투자형 남은 지급 근거 없음 = 정산서 안 만듦·배치 꼴 그대로·판정 제외와 판정표 갱신 필요·계약 종료 계정 D-427"
+          "·같은 노출상품 판정 이어받기 D-444)")
     return 0
 
 
