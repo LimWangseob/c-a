@@ -821,22 +821,22 @@ def test_groups_judge_marks() -> None:
     got = G.stale({"P1", "P2", "P3"}, judged, {"P3"})
     assert [(p, why.startswith("판정표 갱신 필요")) for p, why, *_ in got] == [("P1", True), ("P3", True)], got
     assert G.stale({"P1", "P3"}, judged, {"P1"}) == [], "어긋남 없음 = 줄 없음"
-    # ③ '근거 없음' + 실제 계산 0 = 안 막음 · 대장에 없음(오류 D-400 ③)·판정 없음·소유자 결정 대기·금액 있음 = 예전처럼 막음
+    # ③ '근거 없음'(확인 필요 + 사유) = 계정을 막지 않고 '계약 미배정' 묶음(판매·금액 있어도 · D-445 · 소유자 11-30 (나)) ·
+    # 대장에 없음(오류 D-400 ③)·판정 없음·소유자 결정 대기 = 예전처럼 막음(assign 에서 중단)
     judged.update({"P4": {"문서ID": None, "판정": "확인 필요", "사유": "관리대장에 있음 · 어느 계약 상품인지 근거 없음"},
                    "P5": {"문서ID": None, "판정": "확인 필요", "사유": "x", "결정대기": "y"}})
-    sales: dict = {}
-    real = G.GroupAccount, G._effect
-    G.GroupAccount, G._effect = (lambda _c, _a, pids, _b, _i: pids), (lambda pids: any(sales.get(x) for x in pids))
+
+    def unb(*pids):
+        return G.no_basis_pids(G.unassigned(set(pids), judged, [DOC_B1]), judged)
+    assert unb("P1", "P2", "P4") == {"P4"}
+    assert unb("P3") == unb("P5") == unb("P9") == unb("P1") == set()
+    assert unb("P3", "P4") == {"P4"}                                           # 다른 사유 상품(P3)은 assign 에서 그 계정을 막음
+    assert G.assign({"P1", "P2", "P4"} - unb("P1", "P2", "P4"), judged, [DOC_B1]) == {DOC_B1: {"P1"}}
     try:
-        def free(*pids):
-            return G.free_pids(None, "", None, {}, G.unassigned(set(pids), judged, [DOC_B1]), judged)
-        assert free("P1", "P2", "P4") == {"P4"}
-        assert free("P3") == free("P5") == free("P9") == free("P1") == set()
-        assert free("P3", "P4") == set()                                          # 막는 상품이 하나라도 있으면 그 계정은 그대로 막힘
-        sales["P4"] = 1
-        assert free("P4") == set()
-    finally:
-        G.GroupAccount, G._effect = real
+        G.assign({"P1", "P3"}, judged, [DOC_B1])
+        raise AssertionError("대장에 없음(오류) 상품은 막아야 함")
+    except G.ProductError:
+        pass
     print("test_groups_judge_marks OK")
 
 
