@@ -85,6 +85,7 @@ class MonthState:
         self.pend_cost: dict = {}                             # 6·7·8 상품 자료 전 금액(계정 전체 · 빼는 돈 +)
         self.pend_cost_m: dict = {}                           # 그중 관리 몫(정산서 반영 · 부호 = 정산서)
         self.ad_note = ""
+        self.ad_check: list = []                              # 광고 청구 자료 없음 = 상태 '확인 필요' 사유(D-440)
         self.ad_alloc_share: float | None = None              # 그 달 광고비 상품별 배분 중 관리 몫(D-317 ②)
         self.fast = {"계정 전체": 0.0, "관리 몫": 0.0, "지급일": []}
         self.own: Counter = Counter()                         # 위탁자 본인 차감(D-312 ② · 관리 몫 0) — 항목 → 계정 금액
@@ -406,13 +407,13 @@ def _ad_split(st: MonthState, cv: dict, b: float, tot: float, t: dict) -> None:
             t["prod_all"] -= b * c / tot
 
 
-def _ad_deducted(st: MonthState) -> tuple[float, float, float]:
+def _ad_deducted(st: MonthState, as_is: bool = False) -> tuple[float, float, float]:
     rg = []
     for key, row, r in st.lines():
         if r["채널"] != "윙":
             br = jl(r.get("adSalesOffsetYearMonthBreakdown"))
             rg += [(m, key, num(a)) for m, a in (br if isinstance(br, dict) and br else {str(row[3])[:7]: 0}).items()]
-    return ad_deducted(st, rg)
+    return ad_deducted(st, rg, as_is)
 
 
 def _ad_bill_note(st: MonthState, missing: bool) -> str:
@@ -426,11 +427,36 @@ def _ad_bill_note(st: MonthState, missing: bool) -> str:
     return ""
 
 
+NO_BILL = "광고센터 청구 자료 없음"
+
+
+def _no_bill_deducted(st: MonthState, deducted: float, base: float, wait: float) -> bool:
+    """그 달 광고센터 청구 파일(끝난 달·진행 중 달)이 없는데(호출부 판정) 쿠팡이 지급 줄에서 광고비를 뺌 = 뺀 금액 그대로 9 공통 공제(상품 표시 없음) ·
+    광고 검산 '확인 필요'(차이로 세지 않음 · 상태 '확인 필요') — 광고센터에 못 들어가는 계정(광고 안 함 의심 · 소유자 11-30 · D-440 · output50
+    hellojin 로그인 실패 화면 · 옛 = 청구 0 ↔ 공제 → 검산 실패). 뺀 광고비 없음 = '광고 없음' 그대로(False · 정산서 정상)."""
+    if abs(deducted) <= TOL:
+        return False
+    why = (f"{st.m} {NO_BILL}(광고센터 못 들어감 등) — 광고비 청구 검산 못 함 · 5 광고비 = 쿠팡이 지급 줄에서 뺀 {deducted:,.0f}원 그대로"
+           "(상품 표시 없음 · 9 공통 · D-440)")
+    st.chk.append({"검사": "광고 청구 ↔ 쿠팡이 지급 줄에서 뺀 이 달 광고비 — 청구 자료 없음(검산 못 함 · 확인 필요 · D-440)",
+                   "값": [None, deducted, wait], "차이": 0, "확인 필요": why})
+    st.ad_check.append(f"확인 필요: {why}")
+    st.j.append(st.ad_check[-1])
+    st.ad_note = f"{int(st.m[5:])}월 {NO_BILL} — 5 광고비 = 쿠팡 지급 내역에서 뺀 금액 그대로(광고센터 자료를 받으면 다시 계산 · D-440)"
+    st.common.append((f"광고비 중 쿠팡이 상품을 표시하지 않은 금액 ({NO_BILL} — 쿠팡 지급 내역에서 뺀 금액 그대로 · D-440)", deducted, "ad"))
+    st.ad = {"charged": None, "deducted": deducted, "base": base, "prod_all": 0.0, "prod_m": 0.0, "nocamp": 0.0,
+             "have_report": st.mk in st.d["ads"][2], "판단": st.ad_note}
+    return True
+
+
 def ads(st: MonthState) -> None:
     pa, bill, have = st.d["ads"]
     t = _ad_bill(st, bill, have, _ad_cost(st, pa))
     charged_v = t["charged"] * 1.1
-    deducted, base, wait = _ad_deducted(st)
+    no_file = not t["bill_m"] and not any(st.m in st.d["ad_bills"][ch] for ch in st.d["ad_bills"])   # 그 달 광고센터 파일 없음(D-440)
+    deducted, base, wait = _ad_deducted(st, no_file)
+    if no_file and _no_bill_deducted(st, deducted, base, wait):
+        return
     gap = round(charged_v - deducted - wait, 1)
     st.chk.append({"검사": "광고 청구(청구가능액×1.1) ↔ 쿠팡이 지급 줄에서 뺀 이 달 광고비(로켓그로스 adSalesOffsetYearMonthBreakdown + 윙 차감 사유) + 지급일 미정(아직 안 뺀 몫)",
                    "값": [round(charged_v, 1), deducted, wait], "차이": gap if abs(gap) > TOL else 0, "끝전(±2원 · D-281)": gap if abs(gap) <= TOL else 0})

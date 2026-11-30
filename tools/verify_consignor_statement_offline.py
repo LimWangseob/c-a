@@ -234,9 +234,9 @@ def test_ad_nocamp_d317() -> None:
 
 
 def _ad_month(m: str, bills: dict, wing: list, rg: list | None = None, charged: float = 0.0, rg_bills: dict | None = None,
-              plan: tuple = (), progress: dict | None = None) -> SimpleNamespace:
+              plan: tuple = (), progress: dict | None = None, no_file: bool = False) -> SimpleNamespace:
     """T-186 시험 자료 — 윙 줄 = (지급일, 판매 기간 시작, 차감 사유) · rg = 로켓그로스 줄 (지급일, 시작, 끝, 비율, 광고 공제 · 달 표시 = 판매 달) ·
-    charged = 그 달 광고 청구(부가세 전) · bills·rg_bills = 달별 윙·로켓그로스 청구금액."""
+    charged = 그 달 광고 청구(부가세 전) · bills·rg_bills = 달별 윙·로켓그로스 청구금액 · no_file = 그 달 광고센터 파일 자체가 없음(청구 줄도 없음 · T-200 ③)."""
     lines = []
     for day, start, why in wing:
         row = ["", "", day, start, start, "70", "예정" if day in plan else "지급 완료"]
@@ -244,10 +244,10 @@ def _ad_month(m: str, bills: dict, wing: list, rg: list | None = None, charged: 
     for day, start, end, pct_, amt in rg or []:
         row = ["", "", day, start, end, pct_, "지급 완료"]
         lines.append(((day, start, end, "로켓그로스", pct_), row, {"채널": "로켓그로스", "adSalesOffsetYearMonthBreakdown": json.dumps({start[:7]: amt} if amt else {})}))
-    st = SimpleNamespace(m=m, mk=m.replace("-", ""), d={"ads": ([], {(int(m.replace("-", "") + "15"), ""): charged}, set()),
+    st = SimpleNamespace(m=m, mk=m.replace("-", ""), d={"ads": ([], {} if no_file else {(int(m.replace("-", "") + "15"), ""): charged}, set()),
                                                         "ad_bills": {"윙": bills, "로켓그로스": rg_bills if rg_bills is not None else dict.fromkeys(bills, 0)},
                                                         "ad_progress": progress or {}},
-                         cols=defaultdict(lambda: [0.0] * 9), common=[], loc=defaultdict(list), j=[], chk=[], lines=lambda: iter(lines), ad_note="",
+                         cols=defaultdict(lambda: [0.0] * 9), common=[], loc=defaultdict(list), j=[], chk=[], lines=lambda: iter(lines), ad_note="", ad_check=[],
                          managed_vid=lambda v: ("", False), milk={"deducted": 0}, cfs={"line_fees": 0, "adjust": 0, "pending": 0, "noline": 0}, comp={"paid": 0})
     ads(st)
     return st
@@ -354,6 +354,27 @@ def test_t198_ad_progress_month() -> None:
                    plan=("2026-11-27",), progress={"2026-11": ["2026-11-01", "2026-11-26"]})
     assert st.chk[0]["차이"] == 0 and st.chk[0]["값"][1:] == [285_763, 199_309], st.chk
     assert "진행 중 달 일별 청구(2026-11-01~2026-11-26" in st.ad_note and "아직 없음" not in st.ad_note, st.ad_note
+
+
+def test_t200_ad_no_file_as_deducted() -> None:
+    """T-200 ③ · D-440: 그 달 광고센터 파일이 아예 없음(광고센터에 못 들어가는 계정 — output50 hellojin 광고센터 로그인 실패 · 정산서 이틀 안 만듦)
+    = 5 광고비 = 쿠팡이 지급 줄에서 뺀 금액 그대로(윙 줄 = 판매 달 · 로켓그로스 = 달 표시 · 9 공통 '상품 표시 없음') · 광고 검산 = 차이로 안 셈 +
+    '확인 필요'(상태 사유). 옛 = 윙 공제는 '달 못 가름'으로 빠지고 청구 0 ↔ 로켓그로스 공제 = 검산 실패 · 5 광고비 0. 뺀 광고비 없음 = 옛 그대로."""
+    from coupang_analytics.settlement_consignor_month_out import check_lists, month_status
+    ad = "상품/브랜드광고비"
+    st = _ad_month("2026-10", {}, [("2026-11-10", "2026-10-13", [(ad, 56_030)])], [("2026-11-06", "2026-10-01", "2026-10-31", "70", 66_324)],
+                   rg_bills={}, no_file=True)
+    assert st.ad["deducted"] == 122_354 and sum(a for _k, a in st.loc["ad"]) == 122_354, (st.ad, st.loc)          # 옛 = 66,324(윙 빠짐)
+    assert st.chk[-1]["차이"] == 0 and "확인 필요" in st.chk[-1] and len(st.chk) == 1, st.chk                       # 옛 = 차이 −66,324
+    assert [(n, a, k) for n, a, k in st.common if "광고센터 청구 자료 없음" in n] == [(st.common[0][0], 122_354, "ad")], st.common
+    assert st.ad_check and "122,354" in st.ad_check[0] and st.ad_check[0] in st.j and "D-440" in st.ad_note, (st.ad_check, st.ad_note)
+    assert month_status(False, check_lists(SimpleNamespace(late=[], hold=[], pend_check=[], ad_check=st.ad_check))) == "확인 필요"
+    # 파일 없음 + 쿠팡이 뺀 광고비 없음 = 옛 그대로(확인 필요 없음 · 검산 0)
+    st = _ad_month("2026-01", {}, [], [], rg_bills={}, no_file=True)
+    assert not st.ad_check and st.chk[-1]["차이"] == 0 and not [c for c in st.common if "청구 자료 없음" in c[0]], (st.ad_check, st.chk)
+    # 파일은 있는데 요약 칸만 없음(청구 줄 있음) = 옛 그대로(새 규칙 아님)
+    st = _ad_month("2026-07", {}, [], [("2026-08-20", "2026-07-06", "2026-07-12", "70", 66_324)])
+    assert st.chk[0]["차이"] == -66_324 and not st.ad_check, st.chk
 
 
 def test_t186_2025_bill_not_owed() -> None:
@@ -1605,7 +1626,7 @@ def main() -> int:
         pass
     for f in (test_run_job_abort, test_run_job_isolation_and_sheets, test_t189_contract_ended_consignor, test_d262_excluded_pending_listed, test_t198_check_notes_listed, test_inputs_pack):
         f()
-    for f in (test_cum_round, test_product_table, test_rg_kinds, test_common_fixed, test_t198_fixed_fee_month_reg, test_post_purchase, test_ad_nocamp_d317, test_t186_wing_ad_deducted, test_t186_wing_ad_carry, test_t186_ad_bills_file, test_t198_ad_progress_month, test_t186_2025_bill_not_owed, test_t186_partly_deducted, test_t186_rg_month_border, test_t179_milk_months, test_t179_ad_wait, test_t198_ad_wait_two_channels, test_t179_cfs_no_line_period, test_t179_cash_reference, test_t179_pending_rg_missing_70,
+    for f in (test_cum_round, test_product_table, test_rg_kinds, test_common_fixed, test_t198_fixed_fee_month_reg, test_post_purchase, test_ad_nocamp_d317, test_t186_wing_ad_deducted, test_t186_wing_ad_carry, test_t186_ad_bills_file, test_t198_ad_progress_month, test_t200_ad_no_file_as_deducted, test_t186_2025_bill_not_owed, test_t186_partly_deducted, test_t186_rg_month_border, test_t179_milk_months, test_t179_ad_wait, test_t198_ad_wait_two_channels, test_t179_cfs_no_line_period, test_t179_cash_reference, test_t179_pending_rg_missing_70,
               test_t175_old_forecast_record, test_new23_cross_week_flag, test_d401_remarks_and_evidence, test_d402_check_status_header, test_expect_values, test_flow_fixed, test_t125_additional_pay, test_d391_unknown_ship_same_month_wing_ratio, test_failed_checks, test_load_judge,
               test_sale_months_2025_excluded, test_render, test_fixed_render, test_product_pages, test_overflow, test_unsplittable, test_check_reject,
               test_multi_month, test_d242_change_log_tab_kept, test_d261_e1_pending_not_negative, test_d260_month_summary_page, test_d260_consignor_pdf,
