@@ -152,6 +152,7 @@ class GroupAccount(Account):
     def __init__(self, ctx, acct: str, pids: set, base: Account, inv: dict, plan: list | None = None):
         super().__init__(ctx, acct)
         self.g_pids, self.g_base, self.g_inv, self.g_plan = pids, base, inv, plan
+        self.judge_mv = lambda v: Account.is_mv(base, v)     # 정산 예정분 확인 필요 판정 = 계정 전체(묶음 합 = 계정 · T-201 nicoable −33,672)
         self.unmapped: set = set()
         self._gf = None
 

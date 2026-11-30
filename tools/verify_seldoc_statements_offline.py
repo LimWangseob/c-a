@@ -918,6 +918,46 @@ def test_t201_inherit_same_listing() -> None:
     print("test_t201_inherit_same_listing OK")
 
 
+def _pend_rg(tmp: Path, opts: dict, mine: set, judge: set | None) -> tuple:
+    """로켓그로스 정산 예정 한 주(2026-11-02~08 · 판매 70,000 · 정산대상 49,000)를 PEND.split 으로 나눈 (관리 판매, 관리 정산, 확인 필요 사유)."""
+    from types import SimpleNamespace as NS
+    from coupang_analytics import settlement_statement_pending as PEND
+    ctx = NS(basis="2026-11-30", daily={}, periods={"x1": {"M:2026-11": {"옵션": {v: {"구분": PEND.RG, "판매금액": a} for v, a in opts.items()}}}},
+             base=tmp)
+    acct = NS(ctx=ctx, aid="x1", acct="x1", files=[], is_mv=lambda v: v in mine, judge_mv=None if judge is None else (lambda v: v in judge),
+              u=[(PEND.RG, "2026-11", 70_000.0, 49_000.0, "정상", "", [("2026-11-02", "2026-11-08", 70_000.0, 49_000.0)])])
+    (x,) = PEND.split(acct)
+    return round(x[4]), round(x[5]), x[7]
+
+
+def test_t201_group_pending_sum() -> None:
+    """T-201 ④(나) nicoable 실측(묶음 합 −33,672): 로켓그로스 정산 예정분 관리 몫 '0~100% 밖 = 확인 필요'(D-269 ②)를 묶음마다 따로 판정하면
+    계정은 넣는 금액을 음수 묶음은 0 으로 둠 → 계약 묶음 + 미배정 + 제외 ≠ 계정(D-155 ① 상품군 = 같은 규칙으로 범위만 바꿔 직접 합산 · D-445 묶음 합 = 계정 G).
+    기대: 확인 필요 판정 = 계정 전체 관리로 한 번(묶음은 그 판정을 따름) · 나누는 몫 = 묶음 옵션 그대로 → 묶음 합 = 계정."""
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        # ① 계정 관리 a+b = 300−50 = 250 / 350(범위 안) · 묶음 {b} 혼자 = −50(범위 밖) → 묶음도 계정 판정을 따라 음수 몫 그대로
+        opts, acc = {"a": 300.0, "b": -50.0, "c": 100.0}, {"a", "b"}
+        whole = _pend_rg(tmp, opts, acc, None)
+        parts = [_pend_rg(tmp, opts, {v}, acc) for v in ("a", "b")]
+        assert whole[2] == "" and all(p[2] == "" for p in parts), (whole, parts)
+        assert (sum(p[0] for p in parts), sum(p[1] for p in parts)) == whole[:2] == (50_000, 35_000), (whole, parts)
+        assert parts[1][:2] == (-10_000, -7_000), parts                  # 음수 묶음 = 음수 몫(0 으로 두지 않음)
+        # ② 계정 관리 a+b = 130 / 50(260% · 범위 밖 = 확인 필요) · 묶음 {a} 혼자 = 30/50(범위 안) → 묶음도 확인 필요(계정과 같이 0)
+        opts = {"a": 30.0, "b": 100.0, "c": -80.0}
+        whole = _pend_rg(tmp, opts, acc, None)
+        parts = [_pend_rg(tmp, opts, {v}, acc) for v in ("a", "b")]
+        assert whole[2] and all(p[2] for p in parts) and all(p[:2] == (0, 0) for p in parts), (whole, parts)
+        # 묶음 계산(GroupAccount)은 계정 전체 관리 판정을 넘김 · 위탁정산서(Account)는 자기 판정(None)
+        from types import SimpleNamespace as NS
+        from coupang_analytics import settlement_seldoc_groups as G
+        from coupang_analytics.settlement_statement_deduct import Account
+        base = NS(vids={"a"}, vid_name={}, mnames=set(), marks={}, opt2pid={})            # 계정 전체 관리 = a
+        g = G.GroupAccount(NS(), "x1", {"P1"}, base, {})
+        assert Account.judge_mv is None and g.judge_mv("a") and not g.judge_mv("z"), "묶음 = 계정(base) 관리 판정 · 위탁정산서 = 자기 판정"
+    print("test_t201_group_pending_sum OK")
+
+
 def main() -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -946,10 +986,11 @@ def main() -> int:
     test_groups_judge_marks()
     test_t189_contract_ended_seldoc()
     test_t201_inherit_same_listing()
-    print("✅ 셀독 정산서 시험 23종 통과(규칙·읽기·대상 계약·관리대상 계약·상품군·양식 1장·목표수익금·입구·칸 이름"
+    test_t201_group_pending_sum()
+    print("✅ 셀독 정산서 시험 24종 통과(규칙·읽기·대상 계약·관리대상 계약·상품군·양식 1장·목표수익금·입구·칸 이름"
           "·배치 꼴·계약별 격리·상품군 격리·입력 없음 중단·이름 겹침·입력 준비·유형 판정·투자형 카드·비고·상품 단위 확인 필요"
           "·투자형 남은 지급 근거 없음 = 정산서 안 만듦·배치 꼴 그대로·판정 제외와 판정표 갱신 필요·계약 종료 계정 D-427"
-          "·같은 노출상품 판정 이어받기 D-444)")
+          "·같은 노출상품 판정 이어받기 D-444·묶음 합 = 계정(정산 예정분 확인 필요 판정 = 계정 전체))")
     return 0
 
 
