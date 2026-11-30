@@ -908,6 +908,21 @@ def collect_verify(a, b, args) -> None:
                f"조회 실패 {len(data['조회 실패'])}건" + (f"(지난 값 유지 {len(data['지난 값'])}건)" if data["지난 값"] else ""))
 
 
+def ad_call(q, method: str, path: str, body):
+    """윙 메뉴로 연 광고센터 창 안 질의 — 로그인 실패 화면 · 200 HTML(로그인 화면) = AD.NoAdCenter(광고센터 계정 없음 · 광고 안 함 의심 ·
+    실패 아님 · '다시 로그인 하기' 안 누름 · 소유자 11-30 D-440) · 차단(403·429 ApiBlocked · BlockDetected)은 그대로."""
+    from coupang_analytics import settlement_ads as AD
+    from coupang_analytics import settlement_evidence_web as EW
+    if EW.ad_none_reason(q.url) == EW.AD_NONE["/user/login-failure"]:
+        raise AD.NoAdCenter(f"메뉴로 연 광고센터 = 로그인 실패 화면({q.url})")
+    try:
+        return API.call(q, method, path, body)
+    except API.ApiBlocked as exc:
+        if AD.html_login(exc):
+            raise AD.NoAdCenter(f"광고센터 질의가 로그인 화면(HTML)으로 옴 — {str(exc)[:80]}") from exc
+        raise
+
+
 def collect_ads(a, b, args) -> None:
     """광고비 원천 월별(D-116 ③④) + 끝나지 않은 달 일별(매일 · T-78 S2) — 처음 부를 때 광고센터를 연다. 실패는 기록하고 정산은 계속(차단만 중단)."""
     from coupang_analytics import settlement_ads as AD
@@ -922,7 +937,7 @@ def collect_ads(a, b, args) -> None:
         nonlocal q
         if q is None:
             q = EW.open_adcenter(sys.modules[__name__], b, name)
-        return API.call(q, method, path, body)
+        return ad_call(q, method, path, body)
     try:
         s = AD.collect(call, lambda url: _get_bytes(b, url), VERIFY / "광고", SF._token(name, "계정명"), min(args.start, AD.FROM),
                        date.today(),
@@ -931,6 +946,9 @@ def collect_ads(a, b, args) -> None:
         for f in s.get("파일", ()):
             LOG.saved(name, f, "광고")
         LOG.remaining(name, "광고", s["남은 달"], "달")
+        if s.get(AD.NO_CENTER):
+            LOG.record(name, "광고비", RL.OK, f"광고센터 계정 없음(광고 안 함 의심 · 실패 아님 D-440) — {s[AD.NO_CENTER]} · "
+                                             "광고비 = 쿠팡 지급 내역 공제로 확정(공제 0 = 광고 없음)")
         for why in s.get("실패", ()):                              # 밀크런·광고센터 따로 실패(한쪽이 다른 쪽을 막지 않음 · D-245)
             LOG.record(name, "광고비", RL.FAIL, why)
         if s.get("실패"):
