@@ -821,22 +821,22 @@ def test_groups_judge_marks() -> None:
     got = G.stale({"P1", "P2", "P3"}, judged, {"P3"})
     assert [(p, why.startswith("판정표 갱신 필요")) for p, why, *_ in got] == [("P1", True), ("P3", True)], got
     assert G.stale({"P1", "P3"}, judged, {"P1"}) == [], "어긋남 없음 = 줄 없음"
-    # ③ '근거 없음' + 실제 계산 0 = 안 막음 · 대장에 없음(오류 D-400 ③)·판정 없음·소유자 결정 대기·금액 있음 = 예전처럼 막음
+    # ③ '근거 없음'(확인 필요 + 사유) = 계정을 막지 않고 '계약 미배정' 묶음(판매·금액 있어도 · D-445 · 소유자 11-30 (나)) ·
+    # 대장에 없음(오류 D-400 ③)·판정 없음·소유자 결정 대기 = 예전처럼 막음(assign 에서 중단)
     judged.update({"P4": {"문서ID": None, "판정": "확인 필요", "사유": "관리대장에 있음 · 어느 계약 상품인지 근거 없음"},
                    "P5": {"문서ID": None, "판정": "확인 필요", "사유": "x", "결정대기": "y"}})
-    sales: dict = {}
-    real = G.GroupAccount, G._effect
-    G.GroupAccount, G._effect = (lambda _c, _a, pids, _b, _i: pids), (lambda pids: any(sales.get(x) for x in pids))
+
+    def unb(*pids):
+        return G.no_basis_pids(G.unassigned(set(pids), judged, [DOC_B1]), judged)
+    assert unb("P1", "P2", "P4") == {"P4"}
+    assert unb("P3") == unb("P5") == unb("P9") == unb("P1") == set()
+    assert unb("P3", "P4") == {"P4"}                                           # 다른 사유 상품(P3)은 assign 에서 그 계정을 막음
+    assert G.assign({"P1", "P2", "P4"} - unb("P1", "P2", "P4"), judged, [DOC_B1]) == {DOC_B1: {"P1"}}
     try:
-        def free(*pids):
-            return G.free_pids(None, "", None, {}, G.unassigned(set(pids), judged, [DOC_B1]), judged)
-        assert free("P1", "P2", "P4") == {"P4"}
-        assert free("P3") == free("P5") == free("P9") == free("P1") == set()
-        assert free("P3", "P4") == set()                                          # 막는 상품이 하나라도 있으면 그 계정은 그대로 막힘
-        sales["P4"] = 1
-        assert free("P4") == set()
-    finally:
-        G.GroupAccount, G._effect = real
+        G.assign({"P1", "P3"}, judged, [DOC_B1])
+        raise AssertionError("대장에 없음(오류) 상품은 막아야 함")
+    except G.ProductError:
+        pass
     print("test_groups_judge_marks OK")
 
 
@@ -866,7 +866,7 @@ def test_t189_contract_ended_seldoc() -> None:
     assert res["skipped"] == [] and res["group_files"] == [], res["skipped"]                   # 계약 종료 = 확인 필요·건너뜀 아님
     assert any("da1" in x and "계약 종료(관리대장에 계정 없음)" in x for x in logs), logs
     # ② 상품군 정산서 입구(G.run)를 바로 불러도 계약 종료 계정은 계산하지 않고 실패 목록에도 안 올림
-    jobs = [SimpleNamespace(split=True, aid="da1", contract=SimpleNamespace(doc_id=x)) for x in (DOC_B1, DOC_B2)]
+    jobs = [SimpleNamespace(split=True, aid="da1", contract=SimpleNamespace(doc_id=x, amount=0)) for x in (DOC_B1, DOC_B2)]
 
     def run_groups(current: set, sc: str = "관리대장 상품") -> tuple:
         ctx = SimpleNamespace(current=current, accts=["이다라-다라커머스-da1"], periods={})
@@ -918,6 +918,95 @@ def test_t201_inherit_same_listing() -> None:
     print("test_t201_inherit_same_listing OK")
 
 
+def _pend_rg(tmp: Path, opts: dict, mine: set, judge: set | None) -> tuple:
+    """로켓그로스 정산 예정 한 주(2026-11-02~08 · 판매 70,000 · 정산대상 49,000)를 PEND.split 으로 나눈 (관리 판매, 관리 정산, 확인 필요 사유)."""
+    from types import SimpleNamespace as NS
+    from coupang_analytics import settlement_statement_pending as PEND
+    ctx = NS(basis="2026-11-30", daily={}, periods={"x1": {"M:2026-11": {"옵션": {v: {"구분": PEND.RG, "판매금액": a} for v, a in opts.items()}}}},
+             base=tmp)
+    acct = NS(ctx=ctx, aid="x1", acct="x1", files=[], is_mv=lambda v: v in mine, judge_mv=None if judge is None else (lambda v: v in judge),
+              u=[(PEND.RG, "2026-11", 70_000.0, 49_000.0, "정상", "", [("2026-11-02", "2026-11-08", 70_000.0, 49_000.0)])])
+    (x,) = PEND.split(acct)
+    return round(x[4]), round(x[5]), x[7]
+
+
+def test_t201_group_pending_sum() -> None:
+    """T-201 ④(나) nicoable 실측(묶음 합 −33,672): 로켓그로스 정산 예정분 관리 몫 '0~100% 밖 = 확인 필요'(D-269 ②)를 묶음마다 따로 판정하면
+    계정은 넣는 금액을 음수 묶음은 0 으로 둠 → 계약 묶음 + 미배정 + 제외 ≠ 계정(D-155 ① 상품군 = 같은 규칙으로 범위만 바꿔 직접 합산 · D-445 묶음 합 = 계정 G).
+    기대: 확인 필요 판정 = 계정 전체 관리로 한 번(묶음은 그 판정을 따름) · 나누는 몫 = 묶음 옵션 그대로 → 묶음 합 = 계정."""
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        # ① 계정 관리 a+b = 300−50 = 250 / 350(범위 안) · 묶음 {b} 혼자 = −50(범위 밖) → 묶음도 계정 판정을 따라 음수 몫 그대로
+        opts, acc = {"a": 300.0, "b": -50.0, "c": 100.0}, {"a", "b"}
+        whole = _pend_rg(tmp, opts, acc, None)
+        parts = [_pend_rg(tmp, opts, {v}, acc) for v in ("a", "b")]
+        assert whole[2] == "" and all(p[2] == "" for p in parts), (whole, parts)
+        assert (sum(p[0] for p in parts), sum(p[1] for p in parts)) == whole[:2] == (50_000, 35_000), (whole, parts)
+        assert parts[1][:2] == (-10_000, -7_000), parts                  # 음수 묶음 = 음수 몫(0 으로 두지 않음)
+        # ② 계정 관리 a+b = 130 / 50(260% · 범위 밖 = 확인 필요) · 묶음 {a} 혼자 = 30/50(범위 안) → 묶음도 확인 필요(계정과 같이 0)
+        opts = {"a": 30.0, "b": 100.0, "c": -80.0}
+        whole = _pend_rg(tmp, opts, acc, None)
+        parts = [_pend_rg(tmp, opts, {v}, acc) for v in ("a", "b")]
+        assert whole[2] and all(p[2] for p in parts) and all(p[:2] == (0, 0) for p in parts), (whole, parts)
+        # 묶음 계산(GroupAccount)은 계정 전체 관리 판정을 넘김 · 위탁정산서(Account)는 자기 판정(None)
+        from types import SimpleNamespace as NS
+        from coupang_analytics import settlement_seldoc_groups as G
+        from coupang_analytics.settlement_statement_deduct import Account
+        base = NS(vids={"a"}, vid_name={}, mnames=set(), marks={}, opt2pid={})            # 계정 전체 관리 = a
+        g = G.GroupAccount(NS(), "x1", {"P1"}, base, {})
+        assert Account.judge_mv is None and g.judge_mv("a") and not g.judge_mv("z"), "묶음 = 계정(base) 관리 판정 · 위탁정산서 = 자기 판정"
+    print("test_t201_group_pending_sum OK")
+
+
+def test_t201_block_contract() -> None:
+    """D-447(소유자 11-30 '넣어줘'): 근거 없는('확인 필요') 관리 상품 = 관리대장 블록 '계약금'과 계약금액이 같은 이 계정 계약이 딱 하나면 그 계약 ·
+    0개·2개 이상·빈칸 = 계약 미배정 그대로 · 판정표에 사람이 정한 판정이 먼저 · 블록 = 계약금 병합 칸(값은 맨 위 칸만) = 같은 계정 안 위 칸 이어받기."""
+    from coupang_analytics import input_list as IL
+    from coupang_analytics import match_anchor as MA
+    from coupang_analytics import pipeline_sales as PS
+    from coupang_analytics import settlement_seldoc_groups as G
+    # ① 관리대장 읽기 — 병합 블록(아래 칸 빈값) 이어받기 · 새 블록 값 · 다른 계정은 이어받지 않음 · 글자/숫자 금액 같은 꼴
+    grid = [["사업자명", "계정아이디", "상품명", "계약금"],
+            ["가나상사", "acc1", "기저귀가방 CL01", "13,195,000"], ["", "", "기저귀가방 CL02", ""],
+            ["", "", "전동물총 TTGW03", 13224500.0], ["", "", "전동물총 TTGW04", None],
+            ["다라커머스", "acc2", "샌들", ""], ["", "", "밥솥", "협의 중"]]
+    il = IL.parse_input_rows(grid)
+    got = {(a.account_id, p.name): p.contract_amount for a in il.accounts for p in a.products}
+    assert got == {("acc1", "기저귀가방 CL01"): "13195000", ("acc1", "기저귀가방 CL02"): "13195000",
+                   ("acc1", "전동물총 TTGW03"): "13224500", ("acc1", "전동물총 TTGW04"): "13224500",
+                   ("acc2", "샌들"): "", ("acc2", "밥솥"): "협의 중"}, got
+    # ② 앱 ① 매칭 결과 저장 때 {VID: 블록 계약금} 을 계정별로 남김(빈 계약금 VID 뺌 · 다른 계정 보존)
+    with tempfile.TemporaryDirectory() as d:
+        anchor = Path(d) / MA.ANCHOR_FILE
+        MA.save_ledger_amounts("acc0", {"v0": "1"}, anchor.with_name(MA.LEDGER_AMOUNT_FILE))
+        a1 = il.accounts[0]
+        tracked = [IL.Product("쿠팡명 CL01", [IL.Option("", ["v1", "v2"])], ledger_name="기저귀가방 CL01"),
+                   IL.Product("쿠팡명 TTGW03", [IL.Option("", ["v3"])], ledger_name="전동물총 TTGW03"),
+                   IL.Product("대장에 없는 이름", [IL.Option("", ["v9"])], ledger_name="없음")]
+        PS._save_match_result(a1, tracked, anchor, print)
+        saved = json.loads(anchor.with_name(MA.LEDGER_AMOUNT_FILE).read_text(encoding="utf-8"))
+        assert saved == {"acc0": {"v0": "1"}, "acc1": {"v1": "13195000", "v2": "13195000", "v3": "13224500"}}, saved
+    # ③ 판정 — 일치 1개 = 그 계약 · 0개 · 2개 이상 · 빈칸 · 블록 계약금 여럿 = 못 정함(사유)
+    vp = {"v1": "P1", "v2": "P2", "v3": "P3", "v4": "P4", "v5": "P5", "v6": "P5", "v7": "P6"}
+    amounts = {"v1": "13195000", "v2": "9", "v4": "13224500", "v5": "1", "v6": "2", "v7": "협의 중"}
+    doc_amt = {DOC_B1: 13_195_000, DOC_B2: 13_224_500, DOC_B3: 13_224_500}
+    got, miss = G.block_contracts({"P1", "P2", "P3", "P4", "P5", "P6"}, vp, amounts, doc_amt)
+    assert got == {"P1": (DOC_B1, "13195000")}, got
+    assert miss == {"P2": "관리대장 블록 계약금 9 = 같은 금액 이 계정 계약 0개", "P3": "관리대장 블록 계약금 빈칸",
+                    "P4": "관리대장 블록 계약금 13224500 = 같은 금액 이 계정 계약 2개", "P5": "관리대장 블록 계약금 여럿(1, 2)",
+                    "P6": "관리대장 블록 계약금 협의 중 = 같은 금액 이 계정 계약 0개"}, miss
+    # ④ 배정 = 근거 없는 상품만(사람 판정 P9 는 그대로) · 판정표 원본 안 바꿈 · 자료 없음 = 배정 안 함 + 로그
+    judged = {"P1": {"판정": "확인 필요", "사유": "계약 둘"}, "P9": {"문서ID": DOC_B2, "근거": "품목 원문"}}
+    log: list = []
+    left, out, why = G._by_block("da1", {"P1", "P3"}, judged, vp, amounts, doc_amt, log.append)
+    assert left == {"P3"} and out["P1"]["문서ID"] == DOC_B1 and "13,195,000" in out["P1"]["근거"] and out["P9"] is judged["P9"], out
+    assert judged["P1"].get("문서ID") is None and why == {"P3": "관리대장 블록 계약금 빈칸"} and len(log) == 1, (judged, why, log)
+    assert G.assign({"P1", "P9"}, out, [DOC_B1, DOC_B2]) == {DOC_B1: {"P1"}, DOC_B2: {"P9"}}
+    log.clear()
+    assert G._by_block("da1", {"P1"}, judged, vp, None, doc_amt, log.append) == ({"P1"}, judged, {}) and "없음" in log[0], log
+    print("test_t201_block_contract OK")
+
+
 def main() -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -946,10 +1035,12 @@ def main() -> int:
     test_groups_judge_marks()
     test_t189_contract_ended_seldoc()
     test_t201_inherit_same_listing()
-    print("✅ 셀독 정산서 시험 23종 통과(규칙·읽기·대상 계약·관리대상 계약·상품군·양식 1장·목표수익금·입구·칸 이름"
+    test_t201_group_pending_sum()
+    test_t201_block_contract()
+    print("✅ 셀독 정산서 시험 25종 통과(규칙·읽기·대상 계약·관리대상 계약·상품군·양식 1장·목표수익금·입구·칸 이름"
           "·배치 꼴·계약별 격리·상품군 격리·입력 없음 중단·이름 겹침·입력 준비·유형 판정·투자형 카드·비고·상품 단위 확인 필요"
           "·투자형 남은 지급 근거 없음 = 정산서 안 만듦·배치 꼴 그대로·판정 제외와 판정표 갱신 필요·계약 종료 계정 D-427"
-          "·같은 노출상품 판정 이어받기 D-444)")
+          "·같은 노출상품 판정 이어받기 D-444·묶음 합 = 계정(정산 예정분 확인 필요 판정 = 계정 전체)·관리대장 블록 계약금 → 계약 D-447)")
     return 0
 
 

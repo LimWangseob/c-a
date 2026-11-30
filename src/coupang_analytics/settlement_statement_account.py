@@ -249,6 +249,8 @@ def month_add(ym: str, n: int) -> str:
 class AccountBase:
     """계정 하나의 계산 상태(옛 account() 지역 변수 = 속성). 메서드 호출 순서 = 옛 코드 줄 순서."""
 
+    judge_mv = None             # 정산 예정분 '확인 필요' 판정에 쓸 관리 판정(None = 자기 is_mv · 셀독 계약 묶음 = 계정 전체 판정 · T-201)
+
     def __init__(self, ctx, acct: str):
         self.ctx, self.acct = ctx, acct
         self.aid = SRC.aid_of(acct)

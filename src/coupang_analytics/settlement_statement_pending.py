@@ -315,12 +315,14 @@ def month_weights(periods: dict, ch: str, ym: str) -> dict:
     return w
 
 
-def rg_month(periods: dict, line: tuple, is_mv) -> Split:
-    """로켓그로스 예정 (달, 판매, 정산대상) → 그 달 판매 비율로 나눈 옵션별 조각(D-269 ②) · 그 달 판매 없음·관리 몫 0~100% 밖 = 확인 필요."""
+def rg_month(periods: dict, line: tuple, is_mv, judge_mv=None) -> Split:
+    """로켓그로스 예정 (달, 판매, 정산대상) → 그 달 판매 비율로 나눈 옵션별 조각(D-269 ②) · 그 달 판매 없음·관리 몫 0~100% 밖 = 확인 필요.
+    judge_mv = 확인 필요 판정에 쓸 관리 판정(None = is_mv) — 계약 묶음(셀독 상품군)은 계정 전체 판정을 따라야 묶음 합 = 계정(D-155 ① · T-201 nicoable
+    음수 묶음 −65,610원만 0 처리 → 합 −33,672원). 옵션 판매가 음수일 수 있는 로켓그로스만 해당(윙 남은 판매는 양수만이라 부분집합도 0~100% 안)."""
     ym, s, e = line
     w = month_weights(periods, RG, ym)
     aa, mm = sum(w.values()), sum(a for v, a in w.items() if is_mv(v))
-    why = _judge(mm, aa, None)
+    why = _judge(mm if judge_mv is None else sum(a for v, a in w.items() if judge_mv(v)), aa, None)
     if why:
         return Split({}, "", why)
     return Split({v: (s * a / aa, e * a / aa) for v, a in w.items() if a}, f"{ym} 판매분석 판매 {aa:,.0f}원 중 관리 {mm:,.0f}원")
@@ -347,7 +349,7 @@ def _week_fracs(daily: dict, parts: list) -> tuple[list, str]:
     return [sum(n.values()) / tot for n, _m in nets], ""
 
 
-def rg_week(daily: dict, periods: dict, week: tuple, is_mv) -> list:
+def rg_week(daily: dict, periods: dict, week: tuple, is_mv, judge_mv=None) -> list:
     """예정 판매 주 1개 → [(달, 판매, 정산대상, 관리 판매, 관리 정산, 근거, 확인 필요 사유)] — 달 = 날짜의 달(D-266 ③) · 비율 = 그 달 판매 비율(D-269 ②)."""
     s0, e0, sales, amt = week
     parts = _month_parts(_d(s0), _d(e0))
@@ -357,7 +359,7 @@ def rg_week(daily: dict, periods: dict, week: tuple, is_mv) -> list:
     out = []
     for (a, b), f in zip(parts, fr):
         ym, ps, pe = str(a)[:7], (sales or 0) * f, amt * f
-        ms, me, how, bad = managed(rg_month(periods, (ym, ps, pe), is_mv), is_mv)
+        ms, me, how, bad = managed(rg_month(periods, (ym, ps, pe), is_mv, judge_mv), is_mv)
         out.append((ym, ps, pe, ms, me, "" if bad else f"로켓그로스 그 달 판매 비율 — 판매 주 {s0}~{e0} 중 {a}~{b} · {how}", bad))
     return [x for x in out if round(x[1]) or round(x[2])]
 
@@ -383,7 +385,7 @@ def split(acct) -> list:
         elif ch == WING:
             out.append((ch, ym, s, e, *managed(wing_one(c.base, (ym, s, e), orders, daily, acct.is_mv, basis, acct.files), acct.is_mv)))
         else:
-            out += [(ch, *x) for wk in (rest[0] if rest else []) for x in rg_week(daily, periods, wk, acct.is_mv)]
+            out += [(ch, *x) for wk in (rest[0] if rest else []) for x in rg_week(daily, periods, wk, acct.is_mv, acct.judge_mv)]
     return out
 
 
