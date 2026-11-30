@@ -44,7 +44,7 @@ PROGRESS = "광고정산진행"           # 끝나지 않은 달 일별(매일 �
 SETTLE_FROM = "202601"              # 2025 판매 = 정산 대상 아님(D-328) → 2025 달 광고 세부 = 받지 않음(D-389)
 REFETCH = "_광고_다시받기.json"      # {계정: [YYYYMM]} — subtotals 없는 옛 달 중 다시 받을 달(T-90 필요분만 · D-291 ⑥)
 OLD_KEEP = "보관_옛질의"             # 다시 받기 전 옛 파일을 옮기는 하위 폴더(삭제 없음)
-NO_CENTER = "광고센터 없음"            # 요약·`_광고.json` 칸 — 메뉴로 연 광고센터에 계정 없음(광고 안 함 의심 · 실패 아님 D-440)
+NO_CENTER = "광고 안 함"              # 요약·`_광고.json` 칸 — 메뉴로 연 광고센터에 못 들어감 = 광고 안 함(실패 아님 D-440 · D-442)
 MAX_MONTHS = 2                  # 하루(한 번 실행) 계정당 받는 달 수 — 밀린 달은 최근 달부터 날마다 나눠서(판매 소급 하루 60일과 같은 방식·D-120)
 _CAMPAIGNS = ("query GetCampaignListInBillboard($startDate: Int!, $endDate: Int!, $reportType: ReportType!) "
               "{ getCampaignList(startDate: $startDate, endDate: $endDate, reportType: $reportType) { id name } }")
@@ -67,7 +67,7 @@ _REQUEST = ("mutation RequestReport($startDate: Int!, $endDate: Int!, $campaignI
 
 
 class NoAdCenter(Exception):
-    """윙 메뉴로 연 광고센터가 로그인 실패 화면이거나 광고센터 질의가 로그인 화면(200 HTML)으로 옴 = 광고센터 계정 없음(광고 안 함 의심) —
+    """윙 메뉴로 연 광고센터가 로그인 실패 화면이거나 광고센터 질의가 로그인 화면(200 HTML)으로 옴 = '광고 안 함'(D-442) —
     광고비 받기 실패가 아님(3번 셈·정산서 배치 건너뛰기 대상 아님 · 소유자 11-30 · D-440). 차단(BlockDetected·403·429)과 다름."""
 
 
@@ -109,7 +109,7 @@ def _ad_done(folder: Path, acct: str, ym: str, none: set) -> bool:
 
 
 def _left(folder: Path, acct: str, months: list, none: set, no_center: bool = False) -> int:
-    """남은 달 — 광고센터 계정 없음(NO_CENTER) = 광고센터 쪽은 받을 것 없음(밀크런만 셈 · D-440)."""
+    """남은 달 — 광고 안 함(NO_CENTER) = 광고센터 쪽은 받을 것 없음(밀크런만 셈 · D-440)."""
     return sum(1 for ym, _f, _t in months
                if not ((folder / f"{acct}_밀크런_{ym}.xlsx").exists() and (no_center or _ad_done(folder, acct, ym, none))))
 
@@ -279,7 +279,7 @@ def collect(call, get_bytes, folder: Path, acct: str, start: date, today: date, 
                            ("광고센터", ad_month, [m for m in months if not ad_done(m[0]) or m[0] in redo])):
         try:
             ok_n[what] = _try_months(what, fn, todo, max_months, (*fatal, NoAdCenter), out["실패"])
-        except NoAdCenter as exc:                         # 광고센터 계정 없음 = 실패 아님 · 이번 실행 광고센터 멈춤(D-440)
+        except NoAdCenter as exc:                         # 광고 안 함 = 실패 아님 · 이번 실행 광고센터 멈춤(D-440)
             out[NO_CENTER], ok_n[what] = str(exc), 0
     ad_failed = (any(x.startswith("광고센터 ") for x in out["실패"]) and not ok_n["광고센터"]) or bool(out[NO_CENTER])
     for ym, f, t in ([] if ad_failed else progress_months(start, today)):   # 끝나지 않은 달 = 매일 덮어씀(T-78 S2) ·

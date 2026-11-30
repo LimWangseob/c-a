@@ -367,7 +367,7 @@ def test_t200_ad_no_file_as_deducted() -> None:
     assert st.ad["deducted"] == 122_354 and sum(a for _k, a in st.loc["ad"]) == 122_354, (st.ad, st.loc)          # 옛 = 66,324(윙 빠짐)
     assert st.chk[-1]["차이"] == 0 and "확인 필요" in st.chk[-1] and len(st.chk) == 1, st.chk                       # 옛 = 차이 −66,324
     assert [(n, a, k) for n, a, k in st.common if "광고센터 청구 자료 없음" in n] == [(st.common[0][0], 122_354, "ad")], st.common
-    assert st.ad_check and "122,354" in st.ad_check[0] and st.ad_check[0] in st.j and "D-440" in st.ad_note, (st.ad_check, st.ad_note)
+    assert st.ad_check and "122,354" in st.ad_check[0] and "광고 안 함으로 분류했지만 쿠팡이 광고비를 뺌" in st.ad_check[0] and st.ad_check[0] in st.j and "D-440" in st.ad_note, (st.ad_check, st.ad_note)
     assert month_status(False, check_lists(SimpleNamespace(late=[], hold=[], pend_check=[], ad_check=st.ad_check))) == "확인 필요"
     # 파일 없음 + 쿠팡이 뺀 광고비 없음 = 옛 그대로(확인 필요 없음 · 검산 0)
     st = _ad_month("2026-01", {}, [], [], rg_bills={}, no_file=True)

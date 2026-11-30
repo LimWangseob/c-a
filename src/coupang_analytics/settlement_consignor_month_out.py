@@ -180,7 +180,7 @@ def _check_why(st: MonthState) -> str:
     if st.hold:
         why.append(f"보류 해제 지급 줄이 있는데 해제 규칙이 정해지지 않음(위 '확인 필요' {len(st.hold)}줄) · 해제액은 더하지 않고 금액 그대로 둠")
     if st.ad_check:
-        why.append("광고센터 청구 자료가 없어 5 광고비 = 쿠팡 지급 내역에서 뺀 금액 그대로 · 광고 검산 못 함(D-440)")
+        why.append("광고 안 함으로 분류했지만 쿠팡이 광고비를 뺌 — 5 광고비 = 쿠팡 지급 내역에서 뺀 금액 그대로 · 광고비 청구 검산 못 함(D-440·D-442)")
     return " · ".join(why)
 
 

@@ -5466,14 +5466,14 @@ def p85_adcenter_onboarding_is_none():
         rec = list((Path(tmp) / "로그" / "증빙_원인기록").glob("광고센터_광고안함_kc11345_*.json"))
         assert res["결과"] == "없음" and "광고 안 함 — 신규 광고주 안내 화면" in res["내용"] and len(rec) == 1 and str(rec[0]) in res["내용"], res
         assert q.closed and res["파일"] == 0, (q.closed, res)
-        # 메뉴 클릭으로 연 광고센터 = 로그인 실패 화면(hellojin) = 같은 '광고 없음' 경로(광고 안 함 의심 · D-440 · '다시 로그인 하기' 안 누름)
+        # 메뉴 클릭으로 연 광고센터 = 로그인 실패 화면(hellojin) = 같은 '광고 안 함' 경로(D-440·D-442 · '다시 로그인 하기' 안 누름)
         q = _AdQ("https://advertising.coupang.com/user/login-failure")
         EW.time.sleep = lambda s: None
         try:
             res = EW.adcenter_monthly(T, _open_ad(q), "최수진-헬로진-hellojin", D("2026-01-01"), D("2026-11-30"), Path(tmp) / "메뉴")
         finally:
             EW.time.sleep = sleep
-        assert res["결과"] == "없음" and "광고센터 계정 없음(로그인 실패 화면)" in res["내용"] and q.closed, res
+        assert res["결과"] == "없음" and "광고 안 함 — 메뉴 클릭 뒤 로그인 실패 화면" in res["내용"] and q.closed, res
         # 광고센터 대시보드인데 '광고보고서' 없음 = 지금처럼 실패(원인 기록)
         q = _AdQ("https://advertising.coupang.com/marketing/dashboard/sales")
         EW.time.sleep = lambda s: None
@@ -5562,7 +5562,7 @@ def p88_refund_finished_months_only():
 
 
 def p89_adcenter_no_account_not_failure():
-    print("[P89] T-200 ③ 광고센터 계정 없음(메뉴로 연 광고센터 = 로그인 실패 화면 hellojin · 질의가 200 HTML hk66597582) = 광고 안 함 의심 ·"
+    print("[P89] T-200 ③ 광고 안 함(메뉴로 연 광고센터 = 로그인 실패 화면 hellojin · 질의가 200 HTML hk66597582) = '광고 안 함'(의심 아님 D-442) ·"
           " 광고비 받기 '실패' 아님(3번 셈·정산서 배치 건너뛰기 아님 · 소유자 11-30 · D-440) · 밀크런은 그대로 · 403 차단 = 그대로 실패")
     import json
     from types import SimpleNamespace
@@ -5607,7 +5607,7 @@ def p89_adcenter_no_account_not_failure():
         state["없음"] = False
         s = AD.collect(call, lambda url: b"PK", Path(d), "x-hellojin", D("2026-09-01"), D("2026-11-30"))
         assert not s[AD.NO_CENTER] and AD.NO_CENTER not in json.loads(st_p.read_text(encoding="utf-8")) and s["진행 달"] == ["202611"], s
-    ok("로그인 실패 화면·200 HTML = 광고센터 계정 없음(실패 아님 · 질의 안 함) · 403 = 차단 그대로 · 밀크런 그대로 · 받히면 표시 지움")
+    ok("로그인 실패 화면·200 HTML = 광고 안 함(실패 아님 · 질의 안 함) · 403 = 차단 그대로 · 밀크런 그대로 · 받히면 표시 지움")
 
 
 

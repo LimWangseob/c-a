@@ -446,16 +446,16 @@ def screen_note(T, page, label: str, tag: str) -> str:
 
 
 AD_NONE = {"/on-boarding/": "신규 광고주 안내 화면",       # 광고를 한 번도 안 한 계정(광고보고서 메뉴 없음 · output50 11계정)
-           "/user/login-failure": "광고센터 계정 없음(로그인 실패 화면)"}   # 메뉴 클릭(자동 로그인)으로 못 들어감 = 광고 안 함 의심(소유자 11-30 · D-440)
+           "/user/login-failure": "메뉴 클릭 뒤 로그인 실패 화면"}   # 메뉴 클릭(자동 로그인)으로 못 들어감 = 광고 안 함(D-442 · 소유자 11-30 · D-440)
 
 
 def ad_none_reason(url: str) -> str:
-    """메뉴로 연 광고센터 주소가 '광고 안 함'(의심) 화면이면 그 이름 · 아니면 ''. '다시 로그인 하기'는 누르지 않음(D-440)."""
+    """메뉴로 연 광고센터 주소가 '광고 안 함' 화면이면 그 이름 · 아니면 ''. '다시 로그인 하기'는 누르지 않음(D-440)."""
     return next((v for k, v in AD_NONE.items() if k in url), "")
 
 
 def _open_adcenter(T, b, label: str):
-    """(광고센터 월별 보고서 화면, '') · 광고 안 함(의심) 화면 = (그 창, 근거 문구)(T-200 ② · D-440)."""
+    """(광고센터 월별 보고서 화면, '') · 광고 안 함 화면 = (그 창, 근거 문구)(T-200 ② · D-440)."""
     q = open_adcenter(T, b, label)
     why = ad_none_reason(q.url)
     if why:

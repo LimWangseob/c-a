@@ -3251,7 +3251,7 @@ umpy`) · 우리 코드는 numpy 를 직접 안 씀 · 정산 바퀴 끝 '남는
 - 근거: 11-24 조사 — 완료 신호 = `settlement_download.py:1801` `write_done` 한 곳 · 24:00 미완료는 안 씀(1807-1810) · 정산서 도구 3개 = exe·앱 연결 없음(spec 진입점 3개) · 계정별 격리 없음(statements:48-58·consignor:92-99·groups:123-130) · 개발 PC 실측 위탁정산서 약 21분·셀독 공통 읽기 약 7분 · 산식 121항목 = 완료 64·미완료 35·해당 없음 22(`output\_점검_261118_정산항목체크\정산식_산식미완료_1119.md`).
 - 버린 대안: 운용 PC 18시 배치(D-204 ① 시각 — 지금 받기 회차 00:10 · 받기 끝나는 시각이 날마다 다름) · 앱 1분 타이머로 띄우기(무인 앱이 08:00 보충 뒤 종료 · 정산은 24:00까지) · 실패 계정 있으면 전부 중단 · 미완료 날에도 있는 자료로 생성 · 파일 생성까지만(발행은 사람) · 확인 필요 = 보고 파일만.
 - 영향 범위: 레인 A `statement_batch.py`·`tools/settlement_download.py`·`deploy/정산_상태확인.bat`·`ui/settlement_status_panel_qt.py`·`tools/verify_statement_batch_offline.py`·`run_checks.py` · 레인 B `statement_jobs_consignor.py`·`settlement_statements.py`·`settlement_statement_context.py`·`tools/settlement_consignor.py`·`tools/statement_inputs_pack.py`·`deploy/정산서입력_반영.bat` · 레인 C 계산 모듈 · 레인 D `statement_jobs_seldoc.py`·`settlement_seldoc_*` · 배포 spec a_settle datas 에 `tools/check_settlement_statements.py` 추가(병합 때) · 정산 탭 화면 표시 = T-171 · 위탁자 새 달 시트 자동 만들기 = T-43 OAuth 뒤.
-- 상태: ACTIVE (부분 SUPERSEDED by D-440 — ③ 광고센터 계정 없음(로그인 실패 화면·200 HTML)은 받기 실패가 아니라 건너뛰지 않음) (구현·병합 R253 — B `bffb47b`·C `a8be2c3`·D `2fe81a4`·A `8752887` · T-174 `5c085f4`·T-177 `3133c55`·산식 `e75ab0f`·`8a5e64a`·`a835727` 병합 · 세부 = D-403·D-404 · 남은 = 운용 사본 끝까지 검증(T-179) · 배포 전)
+- 상태: ACTIVE (부분 SUPERSEDED by D-440·D-442 — ③ 광고 안 함(메뉴 클릭 뒤 로그인 실패 화면·200 HTML)은 받기 실패가 아니라 건너뛰지 않음) (구현·병합 R253 — B `bffb47b`·C `a8be2c3`·D `2fe81a4`·A `8752887` · T-174 `5c085f4`·T-177 `3133c55`·산식 `e75ab0f`·`8a5e64a`·`a835727` 병합 · 세부 = D-403·D-404 · 남은 = 운용 사본 끝까지 검증(T-179) · 배포 전)
 
 ### D-400 [SELDOC_DECISIONS_4_BATCH] 셀독 정산서 결정 4건 — 투자형 카드 = 약정·지급완료 표시 · 규칙 밖 36유형 제안대로 확정 · 나머지 관리 상품 = 관리대장 기준(대장에 없으면 오류 = 확인 필요 탭) · rladygks0221 두 장 (2026-11-24, R252)
 - 결정(소유자 2026-11-24 질문 카드 원문 답):
@@ -3570,11 +3570,18 @@ umpy`) · 우리 코드는 numpy 를 직접 안 씀 · 정산 바퀴 끝 '남는
 - 근거(사실): output50 hellojin = 메뉴 클릭 뒤 `/user/login-failure`('다시 로그인 하기' · 원인 기록 `광고센터_광고보고서없음_hellojin_261130_133002.json`) · 정산 광고비 500 실패 3번 → `_완료_실패계정.json` '광고비' → 정산서 11-29·11-30 안 만듦. 사본 `쿠팡지급내역` hellojin 지급 줄 윙 0·로켓그로스 0 = 광고비 공제 0. hk66597582 = 질의 200 HTML(`실행_261130_022015.log:1830`) · 지급 내역 광고비 공제 2026-01~03 로켓그로스 1,779,210원(그 달들 광고센터 청구 파일 있음 → 지금 식 그대로) · 202511~202611 청구 파일·매출성장 보고서가 있어 광고를 한 계정임 [사실] → HTML 은 광고센터 로그인이 풀린 것일 수 있음 [추정]. 사본 51계정 중 2026 달 청구 파일 없고 공제 있는 달로 새 규칙을 타는 계정 = 없음(이미 만들던 정산서 금액 변화 0). 시험 = runtime P85(로그인 실패 화면)·P89 · consignor `test_t200_ad_no_file_as_deducted`(고치기 전 실패 → 통과).
 - 버린 대안: 광고비 실패로 두고 배치가 '광고비만 실패' 계정을 만듦(앞선 T-200 ③ 브리프 — 소유자 원문으로 대체 · 실패 분류 자체가 틀림) · 로그인 실패 화면에서 '다시 로그인 하기'·광고센터 직접 로그인(소유자 금지) · 광고비 0 으로 두고 만듦(쿠팡이 이미 뺀 돈을 더 줌).
 - 영향 범위: `tools/settlement_download.py`(`ad_call`·`collect_ads`) · `settlement_ads.py`(`NoAdCenter`·`html_login`·`광고센터 없음`) · `settlement_evidence_web.py`(`AD_NONE`·`ad_none_reason`) · `settlement_consignor_month_calc.py`·`_wingad.py`·`_out.py` · 운용 반영 = 다음 배포 zip.
-- 상태: ACTIVE
+- 상태: ACTIVE (부분 SUPERSEDED by D-442 — 분류 이름 '광고센터 계정 없음(광고 안 함 의심)' → '광고 안 함' · 규칙은 그대로)
 
 ### D-441 [EVIDENCE_AD_NONE_REFUND_DONE_MONTHS] 자동 증빙 — 광고를 한 번도 안 한 계정 광고센터 월별 보고서 = '없음'(완료) · 우대수수료 환급 요청 = 끝난 달만 (2026-11-30, R265)
 - 결정(통제 세션 T-200 ②⑥ 지시): ① 광고센터가 신규 광고주 안내 화면(주소 `/on-boarding/`)으로 열림 = 광고 안 함 → 그 단계 '없음'(근거 = 주소·화면 캡처 `정산/로그/증빙_원인기록/광고센터_광고안함_*`) · 대시보드인데 '광고보고서' 글자 없음 = 지금처럼 실패. ② 우대수수료 환급 엑셀 요청 기간 = 실행일 전날까지 끝난 달의 말일까지(진행 중 달 요청 안 함 · 그 달은 다음 달 증빙 갱신 D-363 때).
 - 근거(사실): output50 원인 기록 22장 — 11계정(novanest1284·eo1885·greatjar·dioreum25·dntjr2kr·jyi082516·zkdlsemrnjs·kc11345·kimandco·woolins·sejegop) `/on-boarding/basic` · 정산 광고 자료 `_광고.json` '캠페인 없음' 12달(표본 3계정) → 증빙 영원히 미완. 환급 7계정 받은 파일 = 1~10월뿐 · 빠진 1건 = 11월 · 매 회차 20분 다 기다리고 실패. 시험 = runtime P85·P88(고치기 전 실패 → 통과).
 - 버린 대안: 온보딩 화면도 실패 유지(완료 못 함) · 환급 받기를 개수 대신 달별 대조(진행 중 달 요청 자체가 원인).
 - 영향 범위: `settlement_evidence_web.py`(`_open_adcenter`·`adcenter_monthly`·`refund_last_day`) · 운용 반영 = 다음 배포 zip.
+- 상태: ACTIVE
+
+### D-442 [AD_NONE_LABEL_CONFIRMED] 메뉴로 연 광고센터에 못 들어감 = '광고 안 함'(의심 아님 · 확정 분류) — 로그·처리기록·증빙 결과·정산서 글자 모두 '광고 안 함' (2026-11-30, R265)
+- 결정(소유자 2026-11-30 통제 세션 원문): "메뉴를 클릭한 뒤 '로그인 실패' 화면이 나오거나 자료 대신 웹 화면이 오면, 실패가 아니라 '광고 안 함 의심'으로 분류합니다. ==> '광고 안 함 의심'--> '광고 안 함'으로 변경해줘." · D-440 의 분류 이름만 바꿈(규칙 그대로): 메뉴 클릭 뒤 로그인 실패 화면 · 광고센터 질의 200 HTML = '광고 안 함'(`settlement_ads.NO_CENTER` · `_광고.json` 칸 · 정산 로그 '광고 안 함(실패 아님)' · 증빙 '광고 안 함 — 메뉴 클릭 뒤 로그인 실패 화면'). 지급 내역 대조(D-440 ③) 그대로: 공제 0 = '광고 안 함' 그대로 · 공제 있음 = 공제액을 광고비로 쓰고 확인 필요 '광고 안 함으로 분류했지만 쿠팡이 광고비를 뺌 — 광고비 청구 검산 못 함'(정산서는 만듦).
+- 근거: 소유자 원문(위) · 시험 runtime P85·P89 · consignor `test_t200_ad_no_file_as_deducted` 글자 확인.
+- 버린 대안: '광고 안 함 의심'(소유자가 바꿈).
+- 영향 범위: 표시 글자만(`settlement_ads.py`·`settlement_evidence_web.py`·`tools/settlement_download.py`·`settlement_consignor_month_calc.py`·`_out.py`) · 금액 0.
 - 상태: ACTIVE
