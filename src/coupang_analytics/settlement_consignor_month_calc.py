@@ -87,6 +87,7 @@ class MonthState:
         self.ad_note = ""
         self.ad_check: list = []                              # 광고 청구 자료 없음 = 상태 '확인 필요' 사유(D-440)
         self.ad_alloc_share: float | None = None              # 그 달 광고비 상품별 배분 중 관리 몫(D-317 ②)
+        self.unpaid: dict = {}                                # 미납(쿠팡이 못 뺀 청구 · 공제 안 함 · 참고 줄) 분류 → 계정 금액(D-309 ① · D-443)
         self.fast = {"계정 전체": 0.0, "관리 몫": 0.0, "지급일": []}
         self.own: Counter = Counter()                         # 위탁자 본인 차감(D-312 ② · 관리 몫 0) — 항목 → 계정 금액
         self.missing: dict = {}
@@ -407,7 +408,7 @@ def _ad_split(st: MonthState, cv: dict, b: float, tot: float, t: dict) -> None:
             t["prod_all"] -= b * c / tot
 
 
-def _ad_deducted(st: MonthState, as_is: bool = False) -> tuple[float, float, float]:
+def _ad_deducted(st: MonthState, as_is: bool = False) -> tuple[float, float, float, float]:
     rg = []
     for key, row, r in st.lines():
         if r["채널"] != "윙":
@@ -449,17 +450,51 @@ def _no_bill_deducted(st: MonthState, deducted: float, base: float, wait: float)
     return True
 
 
+def _ad_check(st: MonthState, t: dict, charged_v: float, got: tuple) -> tuple[float, float]:
+    """광고 검산 줄 + 미납(D-309 ①) 반영 → (공제할 광고 청구, 날짜별 표 분모) · got = (뺀 합, 분모, 지급일 미정, 미납)."""
+    deducted, base, wait, unpaid = got
+    gap = round(charged_v - deducted - wait - unpaid, 1)
+    st.chk.append({"검사": "광고 청구(청구가능액×1.1) ↔ 쿠팡이 지급 줄에서 뺀 이 달 광고비(로켓그로스 adSalesOffsetYearMonthBreakdown + 윙 차감 사유) + 지급일 미정(아직 안 뺀 몫)"
+                   " + 미납(D-309 ① · 공제 안 함)",
+                   "값": [round(charged_v, 1), deducted, wait], "미납": round(unpaid, 1),
+                   "차이": gap if abs(gap) > TOL else 0, "끝전(±2원 · D-281)": gap if abs(gap) <= TOL else 0})
+    if unpaid > TOL and charged_v:
+        return charged_v - unpaid, _ad_unpaid(st, t, unpaid, charged_v, base)
+    return charged_v, base
+
+
+def _ad_unpaid(st: MonthState, t: dict, unpaid: float, charged_v: float, base: float) -> float:
+    """광고 미납(D-309 ①) = 쿠팡이 지급 줄에서 못 뺀 몫 → 5 광고비 상품별·공통 배분을 같은 비율로 줄임(공제 = 쿠팡 줄 값 그대로) ·
+    참고 줄(금액 0 · 위탁자 탭 비고) · 날짜별 표 분모에서도 뺌(미납 = 지급일 미정 아님) → 새 분모."""
+    k = 1 - unpaid / charged_v
+    for c in st.cols.values():
+        c[5] *= k
+    for f in ("charged", "prod_all", "prod_m", "nocamp", "miss"):
+        t[f] *= k
+    st.unpaid["ad"] = unpaid
+    st.j.append(f"5 광고비 — 광고비 미납 {unpaid:,.0f}원(계정 전체) = 쿠팡 정산에서 빠지지 않은 광고비 → 이 달 광고비 배분(상품·공통)을 "
+                f"{pct(k)} 로 줄임 · 공제 = 쿠팡이 지급 줄에서 뺀 금액 그대로(D-309 ① · 뒤 줄에서 빠지면 다음 정산서에서 다시 계산 D-314 ③)")
+    return max(base - unpaid, 0.0) if base > 0 else base
+
+
+UNPAID_NAMES = {"ad": "광고비", "milk": "밀크런", "cfs": "창고·배송비"}
+
+
+def unpaid_remarks(st) -> list:
+    """미납 참고 줄(금액 0 · 위탁자 탭 비고 · D-309 ① · D-443) — 쿠팡이 청구했지만 정산에서 못 뺀 금액은 이 정산서에 공제하지 않음."""
+    return [f"{UNPAID_NAMES[k]} 미납 {round(v):,}원 — 쿠팡 정산에서 빠지지 않은 {UNPAID_NAMES[k]}(쿠팡 청구 여부 확인 필요 · 이 정산서에 공제하지 않음)"
+            for k, v in getattr(st, "unpaid", {}).items() if round(v)]
+
+
 def ads(st: MonthState) -> None:
     pa, bill, have = st.d["ads"]
     t = _ad_bill(st, bill, have, _ad_cost(st, pa))
     charged_v = t["charged"] * 1.1
     no_file = not t["bill_m"] and not any(st.m in st.d["ad_bills"][ch] for ch in st.d["ad_bills"])   # 그 달 광고센터 파일 없음(D-440)
-    deducted, base, wait = _ad_deducted(st, no_file)
+    deducted, base, wait, unpaid = _ad_deducted(st, no_file)
     if no_file and _no_bill_deducted(st, deducted, base, wait):
         return
-    gap = round(charged_v - deducted - wait, 1)
-    st.chk.append({"검사": "광고 청구(청구가능액×1.1) ↔ 쿠팡이 지급 줄에서 뺀 이 달 광고비(로켓그로스 adSalesOffsetYearMonthBreakdown + 윙 차감 사유) + 지급일 미정(아직 안 뺀 몫)",
-                   "값": [round(charged_v, 1), deducted, wait], "차이": gap if abs(gap) > TOL else 0, "끝전(±2원 · D-281)": gap if abs(gap) <= TOL else 0})
+    charged_v, base = _ad_check(st, t, charged_v, (deducted, base, wait, unpaid))
     st.ad_note = _ad_bill_note(st, not t["bill_m"] and st.mk not in have and bool(bill))
     unattributed = charged_v - t["prod_all"] * 1.1
     # 신규-01 · D-317 ② 캠페인 없는 조정·지원금 = 그 달 옵션별 배분 합 비율(관리 배분 ÷ 전체 배분) · 줄 위치 = 9 '그 밖의 쿠팡 공제'(D-347 ①)

@@ -8,9 +8,8 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date, timedelta
 
+from coupang_analytics.settlement_consignor_month_unpaid import TOL, final_done, later_paid, no_money
 from coupang_analytics.settlement_statement_account import num
-
-TOL = 2                     # 청구 ↔ 공제 끝전 ±2원 = 다 빠진 것(D-281)
 
 
 def _take(ls: list, amt: float) -> list:
@@ -47,6 +46,16 @@ def _move(over: list, border: list, short: float) -> list:
     return moved + _take(border, short - sum(a for _key, a in moved))
 
 
+def _exact(owed: list, ls: list, got: dict) -> list:
+    """줄 금액 = 앞 달 남은 청구 합(원 단위) → 그 줄은 앞 달 몫 먼저(T-201 ③ k2min1201 2026-08 표시 줄 1,184 = 6월 153 + 7월 1,031 ·
+    밀크런 _runs 와 같은 원 단위 맞춤) → 남은 앞 달 모자람."""
+    due = sum(x[1] for x in owed)
+    hit = next((x for x in ls if due > TOL and abs(x[1] - due) < 1), None)
+    if hit:
+        _settle(owed, [hit], hit[1], got)
+    return [x for x in owed if x[1] > 0]
+
+
 def ad_months(bills: dict, lines: list, rg: bool = False) -> tuple[dict, list]:
     """지급 줄 광고 공제 → ({광고 달: [(지급 줄 key, 금액)]}, 못 가른 것 [(key, 판매 달, 금액)]) · T-186.
     bills = {달: 광고 청구금액} · lines = [(판매 달, key, 공제액)] · 광고 달 = 줄의 판매 달(달 단위 D-285 ②) · 그 달 청구를 넘는 금액 = 앞 달 모자란 몫
@@ -65,6 +74,7 @@ def ad_months(bills: dict, lines: list, rg: bool = False) -> tuple[dict, list]:
         if m not in bills:
             unknown += [(key, m, a) for key, a in ls]
             continue
+        owed = _exact(owed, ls, got)
         bill, total = bills[m], sum(a for _key, a in ls)
         mine = min(max(total, min(bill, 0)), max(bill, 0))  # 이 달 몫 = 청구액까지(청구 부호 안에서)
         extra, short = _settle(owed, ls, total - mine, got), bill - mine
@@ -98,49 +108,93 @@ def _note(st, ch: str, mine: list, unknown: list) -> None:
 
 
 def _waiting(st, ch: str, lines: list) -> bool:
-    """안 빠진 청구를 쿠팡이 앞으로 뺄 수 있음 — 뒤 달 판매 줄 중 지급 끝난 줄(= 빼지 않고 지급함)도, 청구를 아는 뒤 달의 광고 공제 줄도 없음."""
-    paid = any(str(row[3])[:7] > st.m and row[6].split(" ·")[0] == "지급 완료" and "추가지급" not in row[6]
-               for _key, row, r in st.lines() if r["채널"] == ch)
-    return not paid and not any(m > st.m and a and m in st.d["ad_bills"][ch] for m, _key, a in lines)
+    """안 빠진 청구를 쿠팡이 앞으로 뺄 수 있음 — 그 달 최종액(30%) 회차가 아직이거나, 뒤 달 판매 줄 중 지급 끝난 줄도 청구를 아는 뒤 달의
+    광고 공제 줄(지급 끝난 줄만 · 정산 예정 줄의 예상 공제는 아직 안 뺀 것 · T-201 ③)도 없음."""
+    if not final_done(st, ch):
+        return True
+    done = {key for key, row, _r in st.lines() if row[6].split(" ·")[0] == "지급 완료"}
+    return not later_paid(st, ch) and not any(m > st.m and a and m in st.d["ad_bills"][ch] and key in done for m, key, a in lines)
 
 
-def _rest_note(st, ch: str, bill: float, done: float, waiting: bool) -> None:
-    rest = bill - done
+def _state(st, ch: str, lines: list, rest: float) -> str:
+    """안 빠진 몫 → '다 빠짐' · '예정'(쿠팡이 앞으로 뺄 수 있음) · '미납'(D-309 ① 최종액 회차 뒤 · 뒤 달 지급 완료 줄이 모두 최종지급액 ≤ 0 =
+    뺄 돈이 없었음) · '확인 필요'(뒤 줄에 지급할 돈이 있었는데 안 뺌)."""
     if rest <= TOL:
-        return
-    if not waiting:
-        st.j.append(f"확인 필요: {st.m} {ch} 광고 청구 {bill:,.0f} 중 {rest:,.0f}원을 뺀 지급 줄을 못 찾음 — 뒤 달 지급이 끝났거나 광고 공제가 있지만 이 달 몫인지 "
-                    "쿠팡 표시가 없음(미납일 수 있음 D-309) · 날짜별 표 '지급일 미정'으로 둠")
-    else:
+        return "다 빠짐"
+    if _waiting(st, ch, lines):
+        return "예정"
+    return "미납" if no_money(st, ch) else "확인 필요"
+
+
+def _rest_note(st, ch: str, bill: float, done: float, state: str) -> None:
+    rest = bill - done
+    if state == "확인 필요":
+        st.j.append(f"확인 필요: {st.m} {ch} 광고 청구 {bill:,.0f} 중 {rest:,.0f}원을 뺀 지급 줄을 못 찾음 — 뒤 달 지급 줄에 지급한 돈이 있는데 "
+                    "광고 공제가 없거나 이 달 몫인지 쿠팡 표시가 없음 · 날짜별 표 '지급일 미정'으로 둠")
+    elif state == "미납":
+        st.j.append(f"5 광고비 — {st.m} {ch} 광고 청구 {bill:,.0f} 중 {rest:,.0f}원은 쿠팡이 지급 줄에서 못 뺌(그 달 최종액 회차 뒤 · 뒤 달 지급 줄 "
+                    "지급가능(최종지급액 − 재고 보상)이 모두 0 = 뺄 돈이 없었음) = 광고비 미납 → 5 광고비에 넣지 않음(공제 = 쿠팡 줄 값 그대로 · 참고 줄 · D-309 ① · 기준일 현재 D-314 ③)")
+    elif state == "예정":
         st.j.append(f"5 광고비 — {st.m} {ch} 광고 청구 {bill:,.0f} 중 {rest:,.0f}원은 쿠팡이 아직 안 뺌 → 날짜별 표 '지급일 미정'(예정)")
 
 
-def ad_deducted(st, rg_lines: list, as_is: bool = False) -> tuple[float, float, float]:
+def ad_deducted(st, rg_lines: list, as_is: bool = False) -> tuple[float, float, float, float]:
     """쿠팡이 지급 줄에서 뺀 이 달 광고비 → 위치(loc) · (뺀 합, 날짜별 표 나누는 분모 = 다 빠졌거나 청구를 모르면 뺀 합 · 안 빠진 몫이 있으면 청구액,
-    지급일 미정 = 안 빠진 몫 중 쿠팡이 앞으로 뺄 수 있는 것 · 못 뺀 채 뒤 달이 지급됨 = 0(확인 필요)).
+    지급일 미정 = 안 빠진 몫 중 쿠팡이 앞으로 뺄 수 있는 것, 미납 = 그 달 최종액 회차 뒤 뒤 달 지급 줄에 돈이 없어 못 뺀 몫(D-309 ①) ·
+    뒤 줄에 돈이 있었는데 안 뺌 = 둘 다 0(확인 필요)).
     rg_lines = 로켓그로스 줄 [(달 표시, key, 금액)] — 공제 0 인 줄도(달 경계 주 찾기) · as_is = 그 달 광고센터 파일이 아예 없음 → 윙 줄도 판매 달
     그대로(쿠팡 지급 내역 공제 그대로 · D-440)."""
     wing = [(str(row[3])[:7], key, num(x.get("금액"))) for key, row, r in st.lines() if r["채널"] == "윙"
             for x in r.get("차감 사유") or [] if "광고" in (x.get("사유") or "") and num(x.get("금액"))]
-    deducted, billed, wait = 0.0, 0.0, 0.0
+    res = [_channel(st, ch, lines, as_is) for ch, lines in (("윙", wing), ("로켓그로스", rg_lines))]
+    _trim_late(st, res)
+    deducted, billed, wait, unpaid = 0.0, 0.0, 0.0, 0.0
     known = [0.0, 0.0]                                   # 청구를 아는 판매 방식의 [청구 합, 뺀 합]
-    for ch, lines in (("윙", wing), ("로켓그로스", rg_lines)):
-        bills = st.d["ad_bills"][ch]
-        got, unknown = ad_months(bills, lines, rg=ch != "윙")
-        if as_is and st.m not in bills:                  # 광고센터 파일 없는 달 = 쿠팡 지급 내역 공제 그대로(줄의 판매 달 · D-440)
-            got[st.m] += [(key, a) for key, m, a in unknown if m == st.m]
-            unknown = [x for x in unknown if x[1] != st.m]
-        done = sum(a for _key, a in got[st.m])
-        st.loc["ad"] += got[st.m]
+    for ch, lines, bills, mine, unknown in res:
+        done = sum(a for _key, a in mine)
+        st.loc["ad"] += mine
         deducted += done
         billed += bills.get(st.m, float("nan"))          # 청구 모름 = nan → 분모는 뺀 합
-        _note(st, ch, got[st.m], unknown)
+        _note(st, ch, mine, unknown)
         if st.m in bills:
-            waiting = _waiting(st, ch, lines)
-            _rest_note(st, ch, bills[st.m], done, waiting)
-            wait += bills[st.m] - done if waiting and bills[st.m] - done > TOL else 0.0
+            state = _state(st, ch, lines, bills[st.m] - done)
+            _rest_note(st, ch, bills[st.m], done, state)
+            wait += bills[st.m] - done if state == "예정" else 0.0
+            unpaid += bills[st.m] - done if state == "미납" else 0.0
             known = [known[0] + bills[st.m], known[1] + done]
-    return deducted, billed if abs(billed - deducted) > TOL else deducted, _wait_cap(st, wait, known)
+    wait = _wait_cap(st, wait, known)
+    unpaid = min(unpaid, max(0.0, known[0] - known[1] - wait))     # 두 방식 합 기준(D-437 과 같음)
+    return deducted, billed if abs(billed - deducted) > TOL else deducted, wait, unpaid
+
+
+def _channel(st, ch: str, lines: list, as_is: bool) -> tuple:
+    """판매 방식 하나 → (판매 방식, 줄, 청구, 이 달 몫 [(key, 금액)], 못 가른 것) · as_is = 광고센터 파일 없는 달 = 쿠팡 지급 내역 공제 그대로(줄의 판매 달 · D-440)."""
+    bills = st.d["ad_bills"][ch]
+    got, unknown = ad_months(bills, lines, rg=ch != "윙")
+    if as_is and st.m not in bills:
+        got[st.m] += [(key, a) for key, m, a in unknown if m == st.m]
+        unknown = [x for x in unknown if x[1] != st.m]
+    return ch, lines, bills, got[st.m], unknown
+
+
+def _trim_late(st, res: list) -> None:
+    """두 판매 방식 합으로 이 달 청구가 이미 다 빠졌는데 뒤 판매 달 줄의 넘침을 이 달 모자란 몫으로 옮겼으면 그만큼 되돌림(T-201 ③ · D-437 과 같은 합 기준 ·
+    tellace83 2026-10 = 쿠팡이 윙 모자람을 로켓그로스 줄에서 더 뺐는데 11월 윙 넘침 11,462 를 또 10월로 옮겨 이중 배정) — 금액 영향 없음(검산·위치만)."""
+    over = sum(sum(a for _k, a in mine) - bills[st.m] for _ch, _l, bills, mine, _u in res if st.m in bills)
+    if over <= TOL:
+        return
+    cut = []
+    for _ch, _l, _b, mine, _u in res:
+        for i in range(len(mine) - 1, -1, -1):
+            key, a = mine[i]
+            if over > TOL and a > 0 and str(key[1])[:7] > st.m:
+                part = min(a, over)
+                mine[i] = (key, a - part)
+                over -= part
+                cut.append(f"{key[0]} {part:,.0f}")
+        mine[:] = [x for x in mine if x[1]]
+    if cut:
+        st.j.append(f"5 광고비 — {st.m} 두 판매 방식 합으로 청구가 이미 다 빠져 뒤 판매 달 줄의 넘침({' · '.join(cut)})은 이 달 몫으로 안 봄(T-201 · D-437 합 기준)")
 
 
 def _wait_cap(st, wait: float, known: list) -> float:
