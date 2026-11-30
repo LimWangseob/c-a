@@ -238,17 +238,19 @@ def _ad_month(m: str, bills: dict, wing: list, rg: list | None = None, charged: 
     """T-186 시험 자료 — 윙 줄 = (지급일, 판매 기간 시작, 차감 사유) · rg = 로켓그로스 줄 (지급일, 시작, 끝, 비율, 광고 공제 · 달 표시 = 판매 달) ·
     charged = 그 달 광고 청구(부가세 전) · bills·rg_bills = 달별 윙·로켓그로스 청구금액 · no_file = 그 달 광고센터 파일 자체가 없음(청구 줄도 없음 · T-200 ③)."""
     lines = []
-    for day, start, why in wing:
-        row = ["", "", day, start, start, "70", "예정" if day in plan else "지급 완료"]
-        lines.append(((day, start, start, "윙", "70"), row, {"채널": "윙", "차감 사유": [{"사유": k, "금액": v} for k, v in why]}))
-    for day, start, end, pct_, amt in rg or []:
+    for day, start, why, *more in wing:                    # more = (최종지급액(없으면 1 = 지급할 돈 있음 · T-201 미납 판정), 지급비율(없으면 70))
+        fin, pw = (more + [1, "70"][len(more):])[:2]
+        row = ["", "", day, start, start, pw, "예정" if day in plan else "지급 완료"]
+        lines.append(((day, start, start, "윙", pw), row, {"채널": "윙", "차감 사유": [{"사유": k, "금액": v} for k, v in why], "최종지급액": fin}))
+    for day, start, end, pct_, amt, *fin in rg or []:
         row = ["", "", day, start, end, pct_, "지급 완료"]
-        lines.append(((day, start, end, "로켓그로스", pct_), row, {"채널": "로켓그로스", "adSalesOffsetYearMonthBreakdown": json.dumps({start[:7]: amt} if amt else {})}))
+        lines.append(((day, start, end, "로켓그로스", pct_), row, {"채널": "로켓그로스", "adSalesOffsetYearMonthBreakdown": json.dumps({start[:7]: amt} if amt else {}),
+                                                              "최종지급액": (fin or [1])[0]}))
     st = SimpleNamespace(m=m, mk=m.replace("-", ""), d={"ads": ([], {} if no_file else {(int(m.replace("-", "") + "15"), ""): charged}, set()),
                                                         "ad_bills": {"윙": bills, "로켓그로스": rg_bills if rg_bills is not None else dict.fromkeys(bills, 0)},
                                                         "ad_progress": progress or {}},
                          cols=defaultdict(lambda: [0.0] * 9), common=[], loc=defaultdict(list), j=[], chk=[], lines=lambda: iter(lines), ad_note="", ad_check=[],
-                         managed_vid=lambda v: ("", False), milk={"deducted": 0}, cfs={"line_fees": 0, "adjust": 0, "pending": 0, "noline": 0}, comp={"paid": 0})
+                         managed_vid=lambda v: ("", False), unpaid={}, milk={"deducted": 0}, cfs={"line_fees": 0, "adjust": 0, "pending": 0, "noline": 0}, comp={"paid": 0})
     ads(st)
     return st
 
@@ -511,25 +513,53 @@ def test_t179_milk_months() -> None:
 
 
 def test_t179_ad_wait() -> None:
-    """T-179 ⑩: 광고 청구 = 뺀 것 + '지급일 미정'(쿠팡이 아직 안 뺀 몫) 이면 검산 통과 · 뒤 달 지급이 끝났는데 안 뺀 몫(theirumlab 4월 6,986)은 그대로 실패 ·
-    끝전 ±2원 = 통과(D-281) · 청구 자료 없는 달 = 실패."""
+    """T-179 ⑩: 광고 청구 = 뺀 것 + '지급일 미정'(쿠팡이 아직 안 뺀 몫) 이면 검산 통과 · 끝전 ±2원 = 통과(D-281) · 청구 자료 없는 달 = 실패
+    (뒤 달 지급이 끝났는데 안 뺀 몫 = 미납·확인 필요 갈래는 test_t201_ad_unpaid · T-201 에서 옮김)."""
     rb = {"2026-09": 1_646_910, "2026-10": 1_533_752}
     z = dict.fromkeys(rb, 0)
     st = _ad_month("2026-10", z, [], RG_0930, charged=1_533_752 / 1.1, rg_bills=rb)
     assert st.chk[0]["차이"] == 0 and st.chk[0]["값"][1:] == [1_325_039, 208_713], st.chk
-    st = _ad_month("2026-04", {"2026-04": 0}, [], [("2026-05-12", "2026-04-06", "2026-04-12", "70", 65_870), ("2026-06-12", "2026-05-04", "2026-05-10", "70", 0)],
-                   charged=72_856 / 1.1, rg_bills={"2026-04": 72_856})
-    assert round(st.chk[0]["차이"]) == 6_986 and [j for j in st.j if j.startswith("확인 필요") and "6,986" in j], (st.chk, st.j)     # 5월 줄 지급 완료 = 안 빼고 지급함
-    # 윙 10월 22,000 이 남고 11월 줄은 아직 예정(11월 청구 자료 없음) = 지급일 미정 · 11월 청구를 알면 = 확인 필요
-    ad, wing = "상품/브랜드광고비", [("2026-11-20", "2026-10-26", [("상품/브랜드광고비", 460_182)]), ("2026-11-27", "2026-11-02", [("상품/브랜드광고비", 96_936)])]
-    for bills, want in (({"2026-10": 482_182}, 0), ({"2026-10": 482_182, "2026-11": 96_936}, 22_000)):
-        lines = _ad_month("2026-10", bills, wing, charged=482_182 / 1.1, plan=("2026-11-27",))
-        assert round(lines.chk[0]["차이"]) == want, (bills, lines.chk, lines.j)
-    assert round(_ad_month("2026-10", {"2026-10": 482_182}, wing, charged=482_182 / 1.1).chk[0]["차이"]) == 22_000     # 11월 줄이 지급 완료 = 안 빼고 지급함
+    ad = "상품/브랜드광고비"
     st = _ad_month("2026-04", {"2026-04": 51_302}, [("2026-05-20", "2026-04-13", [(ad, 51_300)])], charged=51_301.7 / 1.1)
     assert st.chk[0]["차이"] == 0 and st.chk[0]["끝전(±2원 · D-281)"] == 1.7, st.chk
     st = _ad_month("2026-07", {}, [], [("2026-08-20", "2026-07-06", "2026-07-12", "70", 66_324)])
     assert st.chk[0]["차이"] == -66_324, st.chk
+
+
+def test_t201_ad_unpaid() -> None:
+    """T-201 ①·③: 광고 안 빠진 몫 4갈래 — 기대값 = output50 원문 꼴.
+    ① 미납(D-309 ①) = 그 달 최종액(30%) 회차 뒤 · 뒤 달 지급 완료 줄 최종지급액 모두 0 → 공제 = 쿠팡이 뺀 값 그대로(theirumlab 2026-04 청구 72,856 ·
+    뺀 65,870 · 미납 6,986 · 고치기 전 = 청구 전액 공제 + 검산 실패) · 참고 줄(비고) · 검산 통과.
+    뒤 줄에 지급한 돈이 있었는데 안 뺌 = 확인 필요(검산 실패 그대로) · 그 달 30% 회차 전 = 예정(guarisen2024 2026-10 22,000) ·
+    ③ 정산 예정 줄의 예상 광고 공제는 '이미 뺐다'가 아님(gyi0101 2026-10 윙 111 · 고치기 전 = 뒤 달 광고 공제 있음으로 셈 → 실패)."""
+    from coupang_analytics.settlement_consignor_month_calc import unpaid_remarks
+    apr = [("2026-05-12", "2026-04-06", "2026-04-12", "70", 48_686, 0), ("2026-06-01", "2026-04-06", "2026-04-12", "30", 17_184, 0)]
+    st = _ad_month("2026-04", {"2026-04": 0}, [], apr + [("2026-07-03", "2026-06-01", "2026-06-07", "70", 0, 0)], charged=72_856 / 1.1,
+                   rg_bills={"2026-04": 72_856})
+    assert st.chk[0]["차이"] == 0 and st.chk[0]["미납"] == 6_986 and st.chk[0]["값"][1:] == [65_870, 0], st.chk
+    assert round(st.ad["charged"]) == 65_870 and round(sum(a for n, a, c in st.common if c in ("ad", "ad:nocamp"))) == 65_870, (st.ad, st.common)
+    assert unpaid_remarks(st) == ["광고비 미납 6,986원 — 쿠팡 정산에서 빠지지 않은 광고비(쿠팡 청구 여부 확인 필요 · 이 정산서에 공제하지 않음)"], st.unpaid
+    assert _ad_dates(st, 65_870) == ({"2026-05-12": 48_686, "2026-06-01": 17_184}, 0), st.loc          # 미납 = 날짜별 표 '지급일 미정' 아님
+    # 뒤 달 줄이 돈을 지급함 = 확인 필요(검산 실패 그대로 · 금액 = 청구 전액)
+    st = _ad_month("2026-04", {"2026-04": 0}, [], apr + [("2026-07-03", "2026-06-01", "2026-06-07", "70", 0, 5_000)], charged=72_856 / 1.1,
+                   rg_bills={"2026-04": 72_856})
+    assert round(st.chk[0]["차이"]) == 6_986 and not st.unpaid and [j for j in st.j if j.startswith("확인 필요") and "6,986" in j], (st.chk, st.j)
+    # 그 달 30% 회차 아직(70% 줄만) = 예정 — 뒤 달 줄이 지급돼도(guarisen2024 2026-10 · 11-27 11월 줄 지급)
+    wing = [("2026-11-20", "2026-10-26", [(ad := "상품/브랜드광고비", 460_182)]), ("2026-11-27", "2026-11-02", [(ad, 96_936)])]
+    for bills in ({"2026-10": 482_182}, {"2026-10": 482_182, "2026-11": 96_936}):
+        st = _ad_month("2026-10", bills, wing, charged=482_182 / 1.1)
+        assert st.chk[0]["차이"] == 0 and st.chk[0]["값"][2] == 22_000 and not st.unpaid, (bills, st.chk)
+    # 30% 회차 지급 끝(뺄 돈 0) 뒤: 뒤 달 줄이 지급함 = 확인 필요 · 뒤 달 줄도 0 = 미납
+    for fin, want_gap, want_unpaid in ((96_000, 22_000, 0), (0, 0, 22_000)):
+        w30 = [wing[0], ("2026-12-01", "2026-10-31", [], 0, "30"), ("2026-11-27", "2026-11-02", [(ad, 96_936)], fin)]
+        st = _ad_month("2026-10", {"2026-10": 482_182, "2026-11": 96_936}, w30, charged=482_182 / 1.1)
+        assert round(st.chk[0]["차이"]) == want_gap and round(st.chk[0]["미납"]) == want_unpaid, (fin, st.chk)
+    # ③ 정산 예정 줄(12-04 11월 줄)의 예상 광고 공제 = 아직 안 뺀 것 → 30% 지급 끝·뒤 달 지급 완료 줄 없음 = 예정(gyi0101 2026-10 윙 111)
+    g = [("2026-11-13", "2026-10-05", [("판매자서비스이용료", 55_000)], 0), ("2026-12-01", "2026-10-31", [], 0, "30"),
+         ("2026-12-04", "2026-11-02", [(ad, 463_817)])]
+    st = _ad_month("2026-10", {"2026-10": 111, "2026-11": 463_817}, g, charged=111 / 1.1, plan=("2026-12-04",))
+    assert st.chk[0]["차이"] == 0 and st.chk[0]["값"][2] == 111 and not st.unpaid, (st.chk, st.j)
+    print("test_t201_ad_unpaid OK")
 
 
 def test_t198_ad_wait_two_channels() -> None:
@@ -544,6 +574,22 @@ def test_t198_ad_wait_two_channels() -> None:
     st = _ad_month("2026-10", {"2026-10": 538_956}, [("2026-11-06", "2026-10-26", [(ad, 475_119)])],
                    [("2026-11-06", "2026-10-01", "2026-10-31", "70", 3_757_074)], charged=4_296_030 / 1.1, rg_bills={"2026-10": 3_757_074})
     assert st.chk[0]["차이"] == 0 and st.chk[0]["값"][1:] == [4_232_193, 63_837] and not [j for j in st.j if "두 방식 합" in j], (st.chk, st.j)
+
+
+def test_t201_ad_check_order() -> None:
+    """T-201 ③ 광고 검산식(금액 그대로): k2min1201 2026-07 — 2026-08 표시 줄 1,184 = 6월 남은 153 + 7월 남은 1,031(원 단위) = 앞 달 몫
+    (고치기 전 = 8월 자기 청구 554 를 먼저 채워 7월 553.7 모자람 → 검산 실패) · tellace83 2026-10 — 두 방식 합이 이미 다 빠졌으면 11월 윙 넘침
+    11,462 를 10월로 또 안 옮김(고치기 전 뺀 합 4,307,492 > 청구 4,296,030 → −11,461.8 실패)."""
+    rb = {"2026-06": 153, "2026-07": 1_031, "2026-08": 554}
+    st = _ad_month("2026-07", dict.fromkeys(rb, 0), [], [("2026-09-14", "2026-08-03", "2026-08-09", "70", 1_184)], charged=1_031 / 1.1, rg_bills=rb)
+    assert st.chk[0]["차이"] == 0 and st.chk[0]["값"][1:] == [1_031, 0], (st.chk, st.j)
+    ad = "상품/브랜드광고비"
+    st = _ad_month("2026-10", {"2026-10": 538_956, "2026-11": 177_083},
+                   [("2026-11-06", "2026-10-26", [(ad, 475_119)]), ("2026-11-27", "2026-11-02", [(ad, 188_545)])],
+                   [("2026-11-06", "2026-10-01", "2026-10-31", "70", 3_820_911)], charged=4_296_030 / 1.1, rg_bills={"2026-10": 3_757_074, "2026-11": 0})
+    assert st.chk[0]["차이"] == 0 and st.chk[0]["값"][1:] == [4_296_030, 0], (st.chk, st.j)
+    assert not [k for k, _a in st.loc["ad"] if k[1] == "2026-11-02"], st.loc                  # 11월 줄은 10월 위치에 안 들어감
+    print("test_t201_ad_check_order OK")
 
 
 def test_t179_cfs_no_line_period() -> None:
@@ -1626,7 +1672,7 @@ def main() -> int:
         pass
     for f in (test_run_job_abort, test_run_job_isolation_and_sheets, test_t189_contract_ended_consignor, test_d262_excluded_pending_listed, test_t198_check_notes_listed, test_inputs_pack):
         f()
-    for f in (test_cum_round, test_product_table, test_rg_kinds, test_common_fixed, test_t198_fixed_fee_month_reg, test_post_purchase, test_ad_nocamp_d317, test_t186_wing_ad_deducted, test_t186_wing_ad_carry, test_t186_ad_bills_file, test_t198_ad_progress_month, test_t200_ad_no_file_as_deducted, test_t186_2025_bill_not_owed, test_t186_partly_deducted, test_t186_rg_month_border, test_t179_milk_months, test_t179_ad_wait, test_t198_ad_wait_two_channels, test_t179_cfs_no_line_period, test_t179_cash_reference, test_t179_pending_rg_missing_70,
+    for f in (test_cum_round, test_product_table, test_rg_kinds, test_common_fixed, test_t198_fixed_fee_month_reg, test_post_purchase, test_ad_nocamp_d317, test_t186_wing_ad_deducted, test_t186_wing_ad_carry, test_t186_ad_bills_file, test_t198_ad_progress_month, test_t200_ad_no_file_as_deducted, test_t186_2025_bill_not_owed, test_t186_partly_deducted, test_t186_rg_month_border, test_t179_milk_months, test_t179_ad_wait, test_t201_ad_unpaid, test_t201_ad_check_order, test_t198_ad_wait_two_channels, test_t179_cfs_no_line_period, test_t179_cash_reference, test_t179_pending_rg_missing_70,
               test_t175_old_forecast_record, test_new23_cross_week_flag, test_d401_remarks_and_evidence, test_d402_check_status_header, test_expect_values, test_flow_fixed, test_t125_additional_pay, test_d391_unknown_ship_same_month_wing_ratio, test_failed_checks, test_load_judge,
               test_sale_months_2025_excluded, test_render, test_fixed_render, test_product_pages, test_overflow, test_unsplittable, test_check_reject,
               test_multi_month, test_d242_change_log_tab_kept, test_d261_e1_pending_not_negative, test_d260_month_summary_page, test_d260_consignor_pdf,

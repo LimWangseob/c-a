@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections import Counter
 
 from coupang_analytics import settlement_statement_account as AC
-from coupang_analytics.settlement_consignor_month_calc import MonthState, cum_round, month_end, pct
+from coupang_analytics.settlement_consignor_month_calc import MonthState, cum_round, month_end, pct, unpaid_remarks
 from coupang_analytics.settlement_consignor_month_cost import BI_EXPECT, KINDS, PEND_KIND, RG_REVIEW_CAT, item_share
 from coupang_analytics.settlement_consignor_month_dep import EXTRA, FAST, GEN, NEGATIVE, RELEASE, dep_rows, deposits, flow
 from coupang_analytics.settlement_consignor_month_names import name_groups
@@ -241,7 +241,7 @@ def _judge_share(st: MonthState) -> list:
 def remarks(st: MonthState, out: dict) -> list:
     """위탁자 탭 '비고' 상자 문장(D-401 ① · PDF 에 나감) — 위탁자에게 보여도 되는 종류만(쿠팡이 준 금액·확정 산식 값).
     내부 판단·'확인 필요'·Claude 판단·추정 문장은 넣지 않음(judgments·_근거 = 내부 탭 '{n}월 근거' · D-401 ② · D-221 ② 와 같은 원칙)."""
-    out_r = []
+    out_r = unpaid_remarks(st)
     if out["pending_total"]:
         out_r.append(f"정산 예정 금액 {out['pending_total']:,}원은 쿠팡이 아직 확정하지 않은 금액(쿠팡 정산 예정)이라 쿠팡 확정 때 바뀔 수 있습니다.")
     bi = st.expect.get(BI_EXPECT) or {}
