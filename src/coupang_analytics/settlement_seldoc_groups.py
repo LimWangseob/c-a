@@ -8,7 +8,8 @@ D-155 ① 원문 규칙: 상품군 실지급 = 정산서와 같은 규칙으로 
 상품 → 계약 = 판정표(`셀독_계약상품군_판정.json` '상품' · 등록상품ID 단위 · AI 판정 · 근거 원문 · D-229). 판정 없는 관리 상품·
 등록상품을 못 찾는 관리 VID = SeldocInputError(그 계정만 못 만듦 · fallback 없음 · D-399 계정별 격리).
 통제 판단 11-24: 판정 '제외'(D-400 ② 제외 유형 품목) = 그 상품만 뺌(어느 계약에도 안 넣음) · 판정표 '근거 없음'(확인 필요 + 사유) 상품 =
-계정을 막지 않고 '계약 미배정' 묶음으로 따로 계산(내부용 파일 · 확인 필요 줄 · D-445 소유자 11-30 (나)) · 관리대장 계열 출처(D-227 · D-230)와 판정표가 어긋남 = '판정표 갱신 필요' 한 줄(배정은 판정표만 · 자동 배정 없음).
+계정을 막지 않고 '계약 미배정' 묶음으로 따로 계산(내부용 파일 · 확인 필요 줄 · D-445 소유자 11-30 (나)) — 단 관리대장 블록 계약금과 계약금액이
+같은 이 계정 계약이 딱 하나면 그 계약(D-447 · `_대장계약금.json` · 판정표에 사람이 정한 계약이 먼저) · 관리대장 계열 출처(D-227 · D-230)와 판정표가 어긋남 = '판정표 갱신 필요' 한 줄(배정은 판정표만 · 자동 배정 없음).
 계약 종료 계정(D-427 · 지금 관리대장에 계정 없음) = 위탁정산서처럼 상품군 정산서도 안 만들고 실패·확인 필요로도 안 올림(안내 로그 한 줄).
 """
 from __future__ import annotations
@@ -20,6 +21,7 @@ from coupang_analytics import settlement_statement_account as AC
 from coupang_analytics import settlement_statement_context as CTX
 from coupang_analytics import settlement_statement_scope as SCOPE
 from coupang_analytics import settlement_statement_source as SRC
+from coupang_analytics.match_anchor import LEDGER_AMOUNT_FILE
 from coupang_analytics.settlement_seldoc_source import ProductError, SeldocInputError
 from coupang_analytics.settlement_statement_book import book
 from coupang_analytics.settlement_statement_deduct import Account
@@ -225,6 +227,42 @@ def no_basis_pids(loose: list, judged: dict) -> set:
     return {x[0] for x in loose if no_basis(x[0], judged)}
 
 
+def block_contracts(pids: set, vp: dict, amounts: dict, doc_amt: dict) -> tuple[dict, dict]:
+    """근거 없는 관리 상품 → 관리대장 블록 계약금(그 상품 VID 들의 `_대장계약금.json` 값)과 계약금액이 같은 이 계정 계약이 딱 하나면 그 계약
+    (D-447 · 소유자 11-30 '넣어줘') → ({등록상품ID: (문서ID, 계약금)}, {등록상품ID: 못 정한 사유}) · 빈칸·계약금 여럿·같은 금액 계약 0개/2개 이상 = 못 정함."""
+    vids_of: dict = {}
+    for v, p in vp.items():
+        vids_of.setdefault(p, set()).add(v)
+    got, miss = {}, {}
+    for pid in sorted(pids):
+        amts = sorted({amounts[v] for v in vids_of.get(pid, ()) if amounts.get(v)})
+        if len(amts) != 1:
+            miss[pid] = "관리대장 블록 계약금 " + ("빈칸" if not amts else f"여럿({', '.join(amts)})")
+            continue
+        docs = sorted(d for d, x in doc_amt.items() if amts[0].isdigit() and x == int(amts[0]))
+        if len(docs) == 1:
+            got[pid] = (docs[0], amts[0])
+        else:
+            miss[pid] = f"관리대장 블록 계약금 {amts[0]} = 같은 금액 이 계정 계약 {len(docs)}개"
+    return got, miss
+
+
+def _by_block(aid: str, free: set, judged: dict, vp: dict, amounts, doc_amt: dict, on_log) -> tuple[set, dict, dict]:
+    """블록 계약금 배정(D-447) → (남은 미배정 상품, 판정표 복사본 + 배정, {상품: 못 정한 사유}) · amounts None = 자료 없음 로그 한 줄."""
+    if not free:
+        return free, judged, {}
+    if amounts is None:
+        on_log(f"{aid} 관리대장 계약금 자료({LEDGER_AMOUNT_FILE}) 없음 — 블록 계약금 배정 안 함(D-447)")
+        return free, judged, {}
+    got, miss = block_contracts(free, vp, amounts, doc_amt)
+    out = dict(judged)
+    for pid, (doc, amt) in got.items():
+        out[pid] = {"문서ID": doc, "상품명": (judged.get(pid) or {}).get("상품명"),
+                    "근거": f"관리대장 블록 계약금 {int(amt):,} = 계약 {doc} 계약금액(이 계정에서 하나 · D-447 · 자동)"}
+        on_log(f"{aid} 관리 상품 {pid} 계약 배정 — 관리대장 블록 계약금 {int(amt):,} = 계약 {doc[:8]} 계약금액(D-447)")
+    return free - set(got), out, miss
+
+
 UNASSIGNED = "계약미배정"                         # 계약 미배정 묶음 파일 이름 꼬리(내부용 · 셀독 정산서는 계약 문서ID 파일만 읽음)
 
 
@@ -257,9 +295,11 @@ def _sum_log(base: Account, made: list, extra: tuple, on_log) -> None:
     on_log(f"{base.aid} 상품군 {len(made)}개 G 합 {total:,} · 계정 G {whole:,} · 차이 {total + loose_g + out_g - whole:,}(미배정·제외 묶음 포함){rest}")
 
 
-def _account(ctx, acct: str, docs: list, judged: dict, inv: dict, out_dir: Path, held, notes: list, on_log, expose=None) -> list:
+def _account(ctx, acct: str, docs: list, judged: dict, inv: dict, out_dir: Path, held, notes: list, on_log, expose=None,
+             block=(None, {})) -> list:
     """계정 하나 — 계정 전체 계산(관리 시작 달) → 판정표대로 상품군(판정 없는 상품 = 같은 노출상품 판정 이어받기 D-444) → 계약마다 상품군 위탁정산서.
     expose = 이 계정 {VID: 노출상품ID}(None = 자료 없음 → 이어받기 없음 · 로그 한 줄).
+    block = (이 계정 {VID: 대장 블록 계약금} | None(자료 없음), {만들 계약 문서ID: 계약금액}) — 근거 없는 상품의 계약 배정(D-447).
     held = 아직 못 만드는 같은 계정 계약(상품 배정에만 씀 · 파일 안 만듦) · 모두 계산해 맞는지 본 뒤에만 파일을 씀.
     notes = 계정을 막지 않는 확인 필요 줄(판정표 갱신 필요 · 금액 영향 0 인 못 넣은 상품)이 들어감."""
     base = _base(ctx, acct)
@@ -269,9 +309,9 @@ def _account(ctx, acct: str, docs: list, judged: dict, inv: dict, out_dir: Path,
     judged = _inherit_log(base.aid, managed, judged, vp, expose, on_log)
     notes += stale(managed, judged, ledger_pids(ctx, base, inv, vp, managed))
     loose = unassigned(managed, judged, all_docs)
-    free = no_basis_pids(loose, judged)
-    notes += [(pid, f"{why} · 계약 미배정 묶음으로 따로 계산(계약별 정산서에서 뺌 · 내부용 · 판정표에 계약을 넣으면 다음 배치부터 그 계약 · D-445)",
-               name, amt) for pid, why, name, amt in loose if pid in free]
+    free, judged, miss = _by_block(base.aid, no_basis_pids(loose, judged), judged, vp, *block, on_log)
+    notes += [(pid, f"{why} · {miss[pid] + ' · ' if pid in miss else ''}계약 미배정 묶음으로 따로 계산(계약별 정산서에서 뺌 · 내부용 · "
+               "판정표에 계약을 넣으면 다음 배치부터 그 계약 · D-445)", name, amt) for pid, why, name, amt in loose if pid in free]
     groups = assign(managed - free, judged, all_docs)
     out_pids = sorted(p for p in managed if (judged.get(p) or {}).get("판정") == EXCLUDE)
     if out_pids:
@@ -316,8 +356,8 @@ def run(args: CTX.StatementArgs, jobs: list, judge: dict, out_dir: Path, held: d
     except (FileNotFoundError, SeldocInputError) as exc:
         return [], {aid: {"reason": f"상품군 정산서 입력을 못 읽음 — {exc}", "products": []} for aid in aids}, {}
     accts = {SRC.aid_of(a): a for a in ctx.accts}
-    store = Path(args.managed_output) / PID_STORE if args.managed_output else None
-    expose = json.loads(store.read_text(encoding="utf-8")) if store and store.is_file() else {}    # 없음 = 계정마다 '이어받기 안 함' 로그
+    expose = _store(args.managed_output, PID_STORE) or {}                     # 없음 = 계정마다 '이어받기 안 함' 로그
+    amounts = _store(args.managed_output, LEDGER_AMOUNT_FILE)                 # 없음(None) = 계정마다 '블록 계약금 배정 안 함' 로그(D-447)
     out, failed, notes = [], {}, {}
     for aid in aids:
         if AC.ended(ctx, aid):
@@ -326,12 +366,25 @@ def run(args: CTX.StatementArgs, jobs: list, judge: dict, out_dir: Path, held: d
         try:
             if aid not in accts:
                 raise SeldocInputError(f"{aid} 정산 자료 없음")
-            out += _account(ctx, accts[aid], [j.contract.doc_id for j in split if j.aid == aid], _products(judge, aid),
-                            inv.get(aid) or {}, out_dir, (held or {}).get(aid, ()), notes.setdefault(aid, []), on_log, expose.get(aid))
+            mine = [j.contract for j in split if j.aid == aid]
+            out += _account(ctx, accts[aid], [c.doc_id for c in mine], _products(judge, aid),
+                            inv.get(aid) or {}, out_dir, (held or {}).get(aid, ()), notes.setdefault(aid, []), on_log, expose.get(aid),
+                            _block(amounts, aid, mine))
         except Exception as exc:                                    # 계정 하나의 계산 오류 = 그 계정만 못 만듦(사유를 보고 · 삼키지 않음)
             failed[aid] = {"reason": _failed(exc), "products": getattr(exc, "items", [])}
             on_log(f"❌ {aid} 상품군 정산서 못 만듦 — {failed[aid]['reason']}")
     return out, failed, notes
+
+
+def _block(amounts: dict | None, aid: str, contracts: list) -> tuple:
+    """_account 의 block = (이 계정 {VID: 블록 계약금} | None(파일 없음), {만들 계약 문서ID: 계약금액}) (D-447)."""
+    return (None if amounts is None else amounts.get(aid) or {}), {c.doc_id: c.amount for c in contracts}
+
+
+def _store(folder, name: str) -> dict | None:
+    """앱 ① 누적 파일(output 폴더) 읽기 — 폴더·파일 없음 = None(호출부가 계정마다 로그)."""
+    p = Path(folder) / name if folder else None
+    return json.loads(p.read_text(encoding="utf-8")) if p and p.is_file() else None
 
 
 def _products(judge: dict, aid: str) -> dict:

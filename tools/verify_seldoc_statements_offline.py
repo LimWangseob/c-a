@@ -866,7 +866,7 @@ def test_t189_contract_ended_seldoc() -> None:
     assert res["skipped"] == [] and res["group_files"] == [], res["skipped"]                   # 계약 종료 = 확인 필요·건너뜀 아님
     assert any("da1" in x and "계약 종료(관리대장에 계정 없음)" in x for x in logs), logs
     # ② 상품군 정산서 입구(G.run)를 바로 불러도 계약 종료 계정은 계산하지 않고 실패 목록에도 안 올림
-    jobs = [SimpleNamespace(split=True, aid="da1", contract=SimpleNamespace(doc_id=x)) for x in (DOC_B1, DOC_B2)]
+    jobs = [SimpleNamespace(split=True, aid="da1", contract=SimpleNamespace(doc_id=x, amount=0)) for x in (DOC_B1, DOC_B2)]
 
     def run_groups(current: set, sc: str = "관리대장 상품") -> tuple:
         ctx = SimpleNamespace(current=current, accts=["이다라-다라커머스-da1"], periods={})
@@ -958,6 +958,55 @@ def test_t201_group_pending_sum() -> None:
     print("test_t201_group_pending_sum OK")
 
 
+def test_t201_block_contract() -> None:
+    """D-447(소유자 11-30 '넣어줘'): 근거 없는('확인 필요') 관리 상품 = 관리대장 블록 '계약금'과 계약금액이 같은 이 계정 계약이 딱 하나면 그 계약 ·
+    0개·2개 이상·빈칸 = 계약 미배정 그대로 · 판정표에 사람이 정한 판정이 먼저 · 블록 = 계약금 병합 칸(값은 맨 위 칸만) = 같은 계정 안 위 칸 이어받기."""
+    from coupang_analytics import input_list as IL
+    from coupang_analytics import match_anchor as MA
+    from coupang_analytics import pipeline_sales as PS
+    from coupang_analytics import settlement_seldoc_groups as G
+    # ① 관리대장 읽기 — 병합 블록(아래 칸 빈값) 이어받기 · 새 블록 값 · 다른 계정은 이어받지 않음 · 글자/숫자 금액 같은 꼴
+    grid = [["사업자명", "계정아이디", "상품명", "계약금"],
+            ["가나상사", "acc1", "기저귀가방 CL01", "13,195,000"], ["", "", "기저귀가방 CL02", ""],
+            ["", "", "전동물총 TTGW03", 13224500.0], ["", "", "전동물총 TTGW04", None],
+            ["다라커머스", "acc2", "샌들", ""], ["", "", "밥솥", "협의 중"]]
+    il = IL.parse_input_rows(grid)
+    got = {(a.account_id, p.name): p.contract_amount for a in il.accounts for p in a.products}
+    assert got == {("acc1", "기저귀가방 CL01"): "13195000", ("acc1", "기저귀가방 CL02"): "13195000",
+                   ("acc1", "전동물총 TTGW03"): "13224500", ("acc1", "전동물총 TTGW04"): "13224500",
+                   ("acc2", "샌들"): "", ("acc2", "밥솥"): "협의 중"}, got
+    # ② 앱 ① 매칭 결과 저장 때 {VID: 블록 계약금} 을 계정별로 남김(빈 계약금 VID 뺌 · 다른 계정 보존)
+    with tempfile.TemporaryDirectory() as d:
+        anchor = Path(d) / MA.ANCHOR_FILE
+        MA.save_ledger_amounts("acc0", {"v0": "1"}, anchor.with_name(MA.LEDGER_AMOUNT_FILE))
+        a1 = il.accounts[0]
+        tracked = [IL.Product("쿠팡명 CL01", [IL.Option("", ["v1", "v2"])], ledger_name="기저귀가방 CL01"),
+                   IL.Product("쿠팡명 TTGW03", [IL.Option("", ["v3"])], ledger_name="전동물총 TTGW03"),
+                   IL.Product("대장에 없는 이름", [IL.Option("", ["v9"])], ledger_name="없음")]
+        PS._save_match_result(a1, tracked, anchor, print)
+        saved = json.loads(anchor.with_name(MA.LEDGER_AMOUNT_FILE).read_text(encoding="utf-8"))
+        assert saved == {"acc0": {"v0": "1"}, "acc1": {"v1": "13195000", "v2": "13195000", "v3": "13224500"}}, saved
+    # ③ 판정 — 일치 1개 = 그 계약 · 0개 · 2개 이상 · 빈칸 · 블록 계약금 여럿 = 못 정함(사유)
+    vp = {"v1": "P1", "v2": "P2", "v3": "P3", "v4": "P4", "v5": "P5", "v6": "P5", "v7": "P6"}
+    amounts = {"v1": "13195000", "v2": "9", "v4": "13224500", "v5": "1", "v6": "2", "v7": "협의 중"}
+    doc_amt = {DOC_B1: 13_195_000, DOC_B2: 13_224_500, DOC_B3: 13_224_500}
+    got, miss = G.block_contracts({"P1", "P2", "P3", "P4", "P5", "P6"}, vp, amounts, doc_amt)
+    assert got == {"P1": (DOC_B1, "13195000")}, got
+    assert miss == {"P2": "관리대장 블록 계약금 9 = 같은 금액 이 계정 계약 0개", "P3": "관리대장 블록 계약금 빈칸",
+                    "P4": "관리대장 블록 계약금 13224500 = 같은 금액 이 계정 계약 2개", "P5": "관리대장 블록 계약금 여럿(1, 2)",
+                    "P6": "관리대장 블록 계약금 협의 중 = 같은 금액 이 계정 계약 0개"}, miss
+    # ④ 배정 = 근거 없는 상품만(사람 판정 P9 는 그대로) · 판정표 원본 안 바꿈 · 자료 없음 = 배정 안 함 + 로그
+    judged = {"P1": {"판정": "확인 필요", "사유": "계약 둘"}, "P9": {"문서ID": DOC_B2, "근거": "품목 원문"}}
+    log: list = []
+    left, out, why = G._by_block("da1", {"P1", "P3"}, judged, vp, amounts, doc_amt, log.append)
+    assert left == {"P3"} and out["P1"]["문서ID"] == DOC_B1 and "13,195,000" in out["P1"]["근거"] and out["P9"] is judged["P9"], out
+    assert judged["P1"].get("문서ID") is None and why == {"P3": "관리대장 블록 계약금 빈칸"} and len(log) == 1, (judged, why, log)
+    assert G.assign({"P1", "P9"}, out, [DOC_B1, DOC_B2]) == {DOC_B1: {"P1"}, DOC_B2: {"P9"}}
+    log.clear()
+    assert G._by_block("da1", {"P1"}, judged, vp, None, doc_amt, log.append) == ({"P1"}, judged, {}) and "없음" in log[0], log
+    print("test_t201_block_contract OK")
+
+
 def main() -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -987,10 +1036,11 @@ def main() -> int:
     test_t189_contract_ended_seldoc()
     test_t201_inherit_same_listing()
     test_t201_group_pending_sum()
-    print("✅ 셀독 정산서 시험 24종 통과(규칙·읽기·대상 계약·관리대상 계약·상품군·양식 1장·목표수익금·입구·칸 이름"
+    test_t201_block_contract()
+    print("✅ 셀독 정산서 시험 25종 통과(규칙·읽기·대상 계약·관리대상 계약·상품군·양식 1장·목표수익금·입구·칸 이름"
           "·배치 꼴·계약별 격리·상품군 격리·입력 없음 중단·이름 겹침·입력 준비·유형 판정·투자형 카드·비고·상품 단위 확인 필요"
           "·투자형 남은 지급 근거 없음 = 정산서 안 만듦·배치 꼴 그대로·판정 제외와 판정표 갱신 필요·계약 종료 계정 D-427"
-          "·같은 노출상품 판정 이어받기 D-444·묶음 합 = 계정(정산 예정분 확인 필요 판정 = 계정 전체))")
+          "·같은 노출상품 판정 이어받기 D-444·묶음 합 = 계정(정산 예정분 확인 필요 판정 = 계정 전체)·관리대장 블록 계약금 → 계약 D-447)")
     return 0
 
 

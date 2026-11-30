@@ -40,6 +40,7 @@ class Product:
     ledger_name: str = ""           # 추적 상품이 대응하는 **관리대장 상품명**(매칭 후 name=쿠팡명이 되므로 대장 키 보존·D-009)
     ledger_text: str = ""           # 관리대장 상품명 칸 **전체 문구**(여러 줄=한 줄로·괄호 전부). name=첫 줄(블록 기준). ① 매칭 근거
     exposed_name: str = ""          # 쿠팡 **노출상품명**(판매분석 productName·현행) — 결과 블록 이름(상품명 현행화·D-013). 모르면 ""
+    contract_amount: str = ""       # 관리대장 블록 '계약금'(같은 계정 안 위쪽 칸 이어받기 = 병합 블록 · 원 단위 글자) — 셀독 계약 배정 근거(D-447)
 
     @property
     def display_title(self) -> str:
@@ -145,6 +146,7 @@ def _column_index(header: list[str]) -> dict[str, int]:
                          ("mkt_end", config.IN_ALIASES_MKT_END),
                          ("mkt_mon", config.IN_ALIASES_MKT_MON),
                          ("status", config.IN_ALIASES_STATUS),
+                         ("contract_amt", ("계약금",)),
                          ("inb_reqdate", config.IN_ALIASES_INB_REQDATE),
                          ("inb_reqqty", config.IN_ALIASES_INB_REQQTY),
                          ("inb_workqty", config.IN_ALIASES_INB_WORKQTY),
@@ -184,6 +186,17 @@ def _inbound_summary(row, idx: dict) -> str:
 
 def _cell(row, i):
     return row[i] if (i is not None and len(row) > i) else None
+
+
+def _amount_text(v) -> str:
+    """계약금 칸 → 원 단위 정수 글자('13,195,000'·13195000.0 → '13195000') · 빈칸 = '' · 숫자가 아니면 원문 한 줄(금액 대조에서 안 맞음 = 미배정)."""
+    if v is None or isinstance(v, bool):
+        return ""
+    if isinstance(v, (int, float)):
+        return str(int(round(v)))
+    s = _one_line(v)
+    t = s.replace(",", "").replace("원", "").replace(" ", "")
+    return str(int(float(t))) if re.fullmatch(r"\d+(\.0+)?", t) else s
 
 
 def _norm_date(v) -> str:
@@ -397,12 +410,15 @@ def _parse_grid(rows: list, *, strike_fn=None, emit_strike_warning: bool = False
             st.current_rep = rep
         if acct:
             _handle_account_row(st, acct, biz, status_disc, _struck_cell(row_no, i_acct))
+            st.block_amt = ""                   # 계약금 블록 = 계정 안에서만 이어받음(D-447)
+        st.block_amt = _amount_text(_cell(row, idx.get("contract_amt"))) or st.block_amt   # 병합 칸 = 맨 위 칸에만 값
         if st.acct_cancelled:                   # 제외된 계정 아래 행은 전부 건너뜀
             continue
         if prod:
             _handle_product_row(st, prod, acct, row, row_no, idx, status_disc, _struck_cell(row_no, i_prod))
             if st.current_prod is not None:
                 st.current_prod.ledger_text = full
+                st.current_prod.contract_amount = st.block_amt
     _finalize(st.current_prod)
 
     if emit_strike_warning:   # 파일인데 취소선을 못 읽었음을 알림(수동 확인 유도). 값 파싱은 정상.
@@ -422,6 +438,7 @@ class _ParseState:
         self.struck: list[str] = []           # 제외(취소선/상태/판매중지)된 계정·상품
         self.ledger_ids: set = set()          # 관리대장에 줄이 존재하는 모든 계정ID(판매중지/취소선 포함)
         self.current_rep = ""
+        self.block_amt = ""                   # 지금 계약금 블록 값(D-447)
         self.current_acct: Account | None = None
         self.current_prod: Product | None = None
         self.acct_cancelled = False           # 현재 계정 해지/삭제 → 아래 상품 전부 제외

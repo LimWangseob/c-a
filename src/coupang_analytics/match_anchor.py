@@ -16,6 +16,7 @@ from pathlib import Path
 
 ANCHOR_FILE = "_매칭고정.json"
 MATCH_RESULT_FILE = "_매칭결과.json"   # ① 매칭 결과 전부(대장 줄 → VID) — 그로스 재고 역기록용(2026-10-12)
+LEDGER_AMOUNT_FILE = "_대장계약금.json"   # {계정ID: {VID: 관리대장 블록 계약금}} — 셀독 계약 배정 근거(D-447 · ① 매칭 결과와 같이 계정별 교체)
 
 
 def anchor_path(out_dir: str | Path | None = None) -> Path:
@@ -65,6 +66,11 @@ def save_match_result(account_id: str, mapping: dict[str, list[str]], path: Path
     """① 매칭 결과 **전부**(고정 여부 무관 — AI 낮은 확신·규칙 대체 포함) {대장명키: [VID…]} 를 계정별로 교체 저장.
     관리대장 그로스 재고 역기록이 대장 줄 → VID 블록을 찾는 데 쓴다(이름 유사도 대신 AI 매칭 결과·2026-10-12)."""
     _save_account(account_id, mapping, path or match_result_path())
+
+
+def save_ledger_amounts(account_id: str, amounts: dict[str, str], path: Path) -> None:
+    """그 계정 {VID: 관리대장 블록 계약금}(빈 계약금 VID 는 뺌) 을 계정별로 교체 저장 — 지금 대장 기준(D-447)."""
+    _save_account(account_id, {v: a for v, a in amounts.items() if a}, path)
 
 
 def load_match_results(path: Path | None = None) -> dict[str, dict[str, list[str]]]:
