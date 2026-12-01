@@ -1,13 +1,13 @@
 ## 진입점 (최신 먼저)
 - ⭐⭐[2026-10-11 HQ(D:\commerce-hq)가 R0 기능 전부+정산 이관·새로 구축 — R0=운영 유지·전환 후 은퇴(D-035·D-036) · 현행 D-144: '치명 수정만'·HQ 알림 의무 적용 안 함](project-hq-split-261011.md)
 - ⭐⭐**현재 핸드오프 SSOT = repo `STATE.md`**(2026-10-08 session-kit 전역 전환부터). 아래 handoff-* 메모리는 **아카이브**(recall만·새로 만들지 않음). 세션 종료=`/session-close`.
-- [기록용: 구현 Wave1 통합 2026-10-06](handoff-session-261006.md) — 도메인 전용 세션 정책·master 통합·게이트15
-- [⭐화면 시안 2026-10-06: 메뉴 v3.3 대13·중84·정의서137칸](handoff-design-mockup-261006.md) · [시안 승격1(공용위젯+홈추이)](impl-home-trend-widgets-261006.md)
+- [기록용: 구현 Wave1 통합 2026-10-06](handoff-session-261006.md) — 도메인 전용 세션 정책·master 통합·게이트15 · [⭐화면 시안 2026-10-06: 메뉴 v3.3 대13·중84·정의서137칸](handoff-design-mockup-261006.md) · [시안 승격1(공용위젯+홈추이)](impl-home-trend-widgets-261006.md)
 - 구현 Wave1 1단계(전부 master 병합·남은=UI·config키·2·3단계): [D8흡수원장3종](impl-d8-absorb-ledger-261005.md) · [D10 CS트래커](impl-d10-cs-tracker-261005.md) · [D2 소싱](impl-d2-sourcing-261006.md) · [통합앱 셸](impl-integrated-app-shell-261005.md)
 - [도메인 설계10+멀티플랫폼 2026-10-05](domain-design-elaboration-261005.md) — SSOT=designs/PLATFORM_INTEGRATION·SETTLEMENT_MODEL·DOMAIN_D2~D10·UI_SCREENS
 - 이전 진입점(기록): [10-05](handoff-session-261005.md)·[10-04 설정URL분열](handoff-session-261004.md)·[09-30 H_ui](handoff-hui-ui-fixes-260930.md)·[운영대장4파일](handoff-operation-data-model-261001.md)·[아키텍처4계층](handoff-architecture-parallel-260928.md)·[도메인분리](handoff-domain-design-260928.md)
 
 ## 사업·범위·결정
+- [⛔별건: 신규 셀독 관리 현황 표 9·10월 역산→11월 추정 = DECISIONS·STATE와 섞지 않음(12-01)](project-seldoc-monthly-sales-reverse-separate.md) — 담당=별도 세션 셀독 매출 현황(내부 보고용)·일괄 정리 제외(핀은 소유자가 직접)
 - [정산 공지방 377명↔계약자 대조 — 11-04 재확인: 옛 '아님 21'은 틀림→아님 7·나머지 재대조 안 함](project-openchat-member-contract-match.md)
 - [⭐⭐사업 맥락: 커머스 판로·위탁관리·사업4종·채권자 370명/300억](business-context-consignment-creditors.md) · [앱 범위: 주문배송=샵마인·우리=등록+관리+통계+CS(D10)](app-scope-no-orders-shopmine.md)
 - [디자인 컨셉(보라)·통합앱 적용](decision-design-concept-261003.md) · [저장소=구글시트+규칙4](decision-storage-gsheet-4rules.md) · [입출력 정의서137칸](io-definition-spec.md)
