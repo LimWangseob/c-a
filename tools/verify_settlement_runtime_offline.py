@@ -5324,7 +5324,7 @@ class _BiPage:
 
 def p84_bi_notices_all_closed():
     print("[P84] T-200 ① 판매분석 BI 공지가 여러 개 겹쳐 뜸(output50 공지 3종 · 4계정 R264 뒤에도 '엑셀 다운로드' 막힘) = 보이는 공지를"
-          " 모두 닫은 뒤 클릭 · 6번 닫아도 남음 = 오류 · 공지 아닌 덮개 = 3번째 막힘에 화면 캡처(정체 미확인 16계정)")
+          " 모두 닫은 뒤 클릭 · 6번 닫아도 남음 = 로그+원인 기록 1번(처리기 안 오류 안 올림) · 공지 아닌 덮개 = 3번째 막힘에 화면 캡처(정체 미확인 16계정)")
     from coupang_analytics import collector as C
     from coupang_analytics import settlement_evidence_web as EW
 
@@ -5350,11 +5350,11 @@ def p84_bi_notices_all_closed():
             assert sum("공지 창 닫음" in m for m in pg.logs) == 3 and not any("받기 실패" in m for m in pg.logs), pg.logs
             pg = _BiPage(n=1, sticky=True)
             T = type("T", (), {"log": staticmethod(pg.logs.append), "BASE": Path(tmp)})
-            try:
-                EW._sales_one(T, type("B", (), {"page": pg})(), D("2026-01-01"), D("2026-01-31"), "기간별 판매", "기간별판매", out)
-                raise AssertionError("안 닫히는 공지 = 실패여야 함")
-            except RuntimeError as exc:
-                assert f"{EW.BI_MAX}번 닫아도 남음" in str(exc), exc
+            expect(RuntimeError, lambda: EW._sales_one(T, type("B", (), {"page": pg})(), D("2026-01-01"), D("2026-01-31"),
+                                                       "기간별 판매", "기간별판매", out), "안 닫히는 공지 = 받기 실패")
+            # 처리기 안에서는 오류를 올리지 않음(올리면 처리기만 되풀이·오류 번짐 — 로컬 Chrome 실측) = 로그 + 원인 기록 계정당 1번
+            assert sum(f"{EW.BI_MAX}번 닫아도 남음" in m and "원인 기록" in m for m in pg.logs) == 1, pg.logs
+            assert len(list((Path(tmp) / "로그" / "증빙_원인기록").glob("판매분석_공지_증빙_휴라엘_*.json"))) == 1
             pg = _BiPage(blocked=True)
             T = type("T", (), {"log": staticmethod(pg.logs.append), "BASE": Path(tmp)})
             expect(RuntimeError, lambda: EW._sales_one(T, type("B", (), {"page": pg})(), D("2026-01-01"), D("2026-01-31"),
@@ -5363,7 +5363,7 @@ def p84_bi_notices_all_closed():
             assert len(rec) == 1 and sum("원인 기록" in m for m in pg.logs) == 1, (rec, pg.logs)     # 3번째 막힘에만 1번
     finally:
         C.download_report, EW.time.sleep = olds
-    ok("겹친 공지 3개 = 모두 닫고 받음 · 안 닫히는 공지 = 상한 뒤 오류 · 공지 아닌 덮개 = 3번째에 화면 캡처 1번")
+    ok("겹친 공지 3개 = 모두 닫고 받음 · 안 닫히는 공지 = 상한 뒤 로그+원인 기록 1번 · 공지 아닌 덮개 = 3번째에 화면 캡처 1번")
 
 
 class _AdQ:
