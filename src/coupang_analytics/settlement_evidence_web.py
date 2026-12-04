@@ -126,12 +126,106 @@ def _overlay_note(page) -> str:
         return f"덮개 읽기 실패({exc.__class__.__name__})"
 
 
-def _sales_one(T, b, ws: date, we: date, menu: str, tag: str, out: Path) -> Path:
+# ── 덮개 위 광고 권유 상자 X 닫기(D-450 · 소유자 12-04 "(나)로 진행해줘") ──────────────────────────
+# output54 덮개 캡처 67개: 클릭을 막는 덮개(`_overlay_1lrpb_1`) 위에 밝게 뜬 것 = 왼쪽 위 보라색 광고 권유 상자("…를 키워보세요!")뿐 ·
+# 유료 안내 말풍선(7/67)은 덮개 아래(어둡게 덮임) → 누를 대상 아님. JS 는 '덮개 위 상자'와 그 안 누를 수 있는 것을 모으기만 하고
+# (click 칸을 주면 그 1개만 누름), 무엇을 누를지는 파이썬 `_promo_x` 가 정한다(가짜 화면 시험으로 판정 고정).
+OVERLAY_SEL = "[class*=_overlay_]"
+PROMO_NG = ("광고로 노출 늘리기", "30일 동안 무료로 확인하기", "무료", "체험", "구독", "결제", "신청", "가입")   # 이 글자가 든 것은 절대 안 누름
+PROMO_X_MARK = ("×", "✕", "✖", "X", "x")
+PROMO_SKIP = tuple(BI_POPUP["표지"]) + tuple(m for m, _ in SALES_MENUS)   # BI 공지(→ '확인' 닫기)·우리가 연 다운로드 메뉴 = 대상 아님
+_PROMO_SCAN = """(arg) => { const W = innerWidth, H = innerHeight;
+  const clean = s => (s || '').replace(/\\s+/g, ' ').trim();
+  const cls = e => String((e.className && e.className.baseVal !== undefined) ? e.className.baseVal : (e.className || ''));
+  const rect = e => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; };
+  const ov = [...document.querySelectorAll('[class*=_overlay_]')].find(e => { const r = e.getBoundingClientRect();
+    return r.width >= W * 0.5 && r.height >= H * 0.5; });
+  if (!ov) return [];
+  const onTop = e => { const r = e.getBoundingClientRect();
+    const x0 = Math.max(r.left, 0), x1 = Math.min(r.right, W), y0 = Math.max(r.top, 0), y1 = Math.min(r.bottom, H);
+    if (x1 - x0 < 4 || y1 - y0 < 4) return false;
+    const hit = document.elementFromPoint((x0 + x1) / 2, (y0 + y1) / 2);
+    return !!hit && e.contains(hit); };
+  const set = [...document.querySelectorAll('div,section,aside,dialog,[role=dialog]')].filter(e => { const r = e.getBoundingClientRect();
+    return e !== ov && !e.contains(ov) && r.width > 60 && r.width < 800 && r.height > 30 && r.height < 600 && onTop(e); });
+  const boxes = set.filter(e => !set.includes(e.parentElement) && !set.some(o => o !== e && o.contains(e)));
+  return boxes.map((box, bi) => { const seen = [];
+    for (const e of box.querySelectorAll('button,a,[role=button],[aria-label],[title],[class*=close],[class*=Close]')) {
+      const c = e.closest('button,a,[role=button]') || e; const r = c.getBoundingClientRect();
+      if (box.contains(c) && r.width > 0 && r.height > 0 && !seen.includes(c)) seen.push(c); }
+    const items = seen.map(c => ({글: clean(c.innerText), aria: c.getAttribute('aria-label') || '', title: c.getAttribute('title') || '',
+      class: [c, ...c.querySelectorAll('*')].map(cls).join(' ').slice(0, 200), 버튼: c.matches('button,[role=button]'), 위치: rect(c)}));
+    if (arg && arg.click && arg.click[0] === bi && seen[arg.click[1]]) {
+      seen[arg.click[1]].dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, view: window})); items[arg.click[1]].눌림 = true; }
+    return {글: clean(box.innerText).slice(0, 300), 위치: rect(box), 누를것: items}; }); }"""
+
+
+def _promo_x(box: dict) -> list[int]:
+    """상자 안 X(닫기) 후보 번호 — 금지 글자(PROMO_NG)가 든 것은 빼고, 접근성 이름·title·class 에 '닫기'/'close' · 글자가 × 표시 ·
+    글자 없는 버튼(아이콘) 중 하나라도 맞으면 후보. 누르는 것은 후보가 정확히 1개일 때만(호출부)."""
+    out = []
+    for i, c in enumerate(box.get("누를것") or []):
+        words = " ".join((c.get("글", ""), c.get("aria", ""), c.get("title", "")))
+        if any(w in words for w in PROMO_NG):
+            continue
+        named = any(w in f"{words} {c.get('class', '')}".lower() for w in ("닫기", "close"))
+        if named or c.get("글") in PROMO_X_MARK or (not c.get("글") and c.get("버튼")):
+            out.append(i)
+    return out
+
+
+def _promo_note(T, page, label: str, boxes: list) -> str:
+    """X 0개·2개 이상 = 원인 기록 보강 — 화면 맨 위로 올린 캡처 + json 에 덮개 위 상자들(전체 글자·버튼 글자·aria-label·위치)."""
+    try:
+        page.evaluate("() => window.scrollTo(0, 0)")
+    except PwError:
+        pass                                          # 못 올려도 그 화면 그대로 기록(캡처 자체는 screen_note 가 판정)
+    path = screen_note(T, page, label, "판매분석_덮개위상자")
+    p = Path(path)
+    if p.suffix == ".json" and p.exists():
+        rec = json.loads(p.read_text(encoding="utf-8"))
+        rec["덮개 위 상자"] = boxes
+        p.write_text(json.dumps(rec, ensure_ascii=False, indent=1), encoding="utf-8")
+    return path
+
+
+def _close_promo(T, page, label: str, noted: set) -> None:
+    """덮개가 보이면 클릭 직전에(D-450): 덮개 위 상자(BI 공지·다운로드 메뉴 빼고)가 정확히 1개 · 그 안 X 후보가 정확히 1개일 때만
+    그 X 를 누름. 덮개 위 상자 없음 = 막는 상자 아님(그대로 진행). 그 밖 = 누르지 않고 로그 + 원인 기록(계정당 1번)만 —
+    처리기 안에서 오류를 올리면 Playwright 가 클릭을 실패시키지 않고 처리기만 되풀이해 다음 호출로 오류가 번지므로(로컬 실측
+    12-04) 올리지 않는다. 클릭은 덮개에 막혀 기존 '받기 실패 3번' 으로 끝난다."""
+    scan = page.evaluate(_PROMO_SCAN, {}) or []
+    idx = [i for i, x in enumerate(scan) if not any(s in x.get("글", "") for s in PROMO_SKIP)]   # JS 번호(거르기 전) 유지
+    boxes = [scan[i] for i in idx]
+    if not boxes:
+        return
+    xs = [_promo_x(x) for x in boxes]
+    if len(boxes) == 1 and len(xs[0]) == 1:
+        want = boxes[0]["누를것"][xs[0][0]]
+        got = page.evaluate(_PROMO_SCAN, {"click": [idx[0], xs[0][0]]}) or []
+        hit = [c for x in got for c in x.get("누를것", []) if c.get("눌림")]
+        if len(hit) == 1 and all(hit[0].get(k) == want.get(k) for k in ("글", "aria", "title", "class")):
+            T.log(f"  판매분석 덮개 위 상자 X 누름(D-450 · {want} · '광고로 노출 늘리기'·무료체험 안 누름): {boxes[0]['글'][:60]}")
+            time.sleep(1)
+            return
+        why = f"X 누르는 사이 화면 바뀜(눌림 {hit})"
+    else:
+        why = f"덮개 위 상자 {len(boxes)}개 · X 후보 {[len(x) for x in xs]}개"
+    if label in noted:
+        return
+    noted.add(label)
+    T.log(f"  ⚠ 판매분석 {why} — 누르지 않음(D-450) · 원인 기록 {_promo_note(T, page, label, boxes)}")
+
+
+def _sales_one(T, b, ws: date, we: date, menu: str, tag: str, out: Path, noted: set | None = None) -> Path:
     from . import collector as C
     last = None
     page = b.page
+    noted = set() if noted is None else noted
     notice = page.get_by_text(BI_POPUP["표지"][0])
     page.add_locator_handler(notice, lambda *_: _close_bi_notice(T, page))   # 공지가 보이면 클릭 직전에 닫음(collector 는 안 고침 D-233)
+    cover = page.locator(OVERLAY_SEL)                 # 덮개가 보이면 클릭 직전에 그 위 광고 권유 상자 X(D-450) · 막지 않는 덮개는 그대로 진행
+    page.add_locator_handler(cover, lambda *_: _close_promo(T, page, out.parent.name, noted), no_wait_after=True)
     try:
         for attempt in range(1, 4):                   # 메뉴 미노출·다운로드 지연 = 화면 다시 열어 최대 3번(실측)
             try:
@@ -149,16 +243,17 @@ def _sales_one(T, b, ws: date, we: date, menu: str, tag: str, out: Path) -> Path
                 time.sleep(random.uniform(*GAP))
     finally:
         page.remove_locator_handler(notice)
+        page.remove_locator_handler(cover)
     raise RuntimeError(f"판매분석 {ws}~{we} {menu} 3번 실패: {last}")
 
 
 def sales_originals(T, b, start: date, end: date, out: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
-    bad, n = [], 0
+    bad, n, noted = [], 0, set()                   # noted = 덮개 위 상자 원인 기록 계정당 1번(D-450)
     for _, ws, we in EV.month_windows(start, end):
-        daily = _sales_one(T, b, ws, we, *SALES_MENUS[0], out)
+        daily = _sales_one(T, b, ws, we, *SALES_MENUS[0], out, noted)
         time.sleep(random.uniform(*GAP))
-        items = _sales_one(T, b, ws, we, *SALES_MENUS[1], out)
+        items = _sales_one(T, b, ws, we, *SALES_MENUS[1], out, noted)
         n += 2
         dr, ir = _rows(daily), _rows(items)
         if len(dr) == 1 and len(ir) == 1:              # 두 파일 모두 머리글뿐 = 그 달 활동 없음

@@ -5063,7 +5063,7 @@ def p81_evidence_popup_and_wallet_pages():
         def get_by_text(self, t, exact=False):
             return _EvLoc(self, f"글자:{t}", n=1 if (t != beta or self.popup) else 0)
 
-        def add_locator_handler(self, loc, fn):
+        def add_locator_handler(self, loc, fn, **kw):
             self.handlers[loc.name] = fn
 
         def remove_locator_handler(self, loc):
@@ -5124,7 +5124,7 @@ def p81_evidence_popup_and_wallet_pages():
         try:
             dst = EW._sales_one(T, b, D("2026-01-01"), D("2026-01-31"), "기간별 판매", "기간별판매", Path(tmp))
             assert dst.exists() and pg.clicked == ["공지상자>button:확인"], pg.clicked   # 옛 코드 = 3번 막힘 → RuntimeError
-            assert pg.removed == [f"글자:{beta}"] and any("공지 창 닫음" in m for m in pg.logs), (pg.removed, pg.logs)
+            assert pg.removed == [f"글자:{beta}", EW.OVERLAY_SEL] and any("공지 창 닫음" in m for m in pg.logs), (pg.removed, pg.logs)
             # 처리기가 못 닫는 다른 덮개 = 3번 실패 · 덮개 글자가 기록에 남음(원인 확인용)
             C.download_report = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("<div class=x> intercepts pointer events"))
             pg2 = Page(popup=False)
@@ -5263,7 +5263,7 @@ class _BiPage:
     def get_by_text(self, t, exact=False):
         return t
 
-    def add_locator_handler(self, loc, fn):
+    def add_locator_handler(self, loc, fn, **kw):
         self.handlers[loc] = fn
 
     def remove_locator_handler(self, loc):
@@ -5273,6 +5273,8 @@ class _BiPage:
         return f"{role}:{name}"
 
     def locator(self, sel):
+        if sel == "[class*=_overlay_]":             # 덮개 처리기 등록용(D-450 · 이 가짜는 덮개 위 상자 없음)
+            return sel
         assert sel == "div", sel
         pg = self
 
@@ -5611,6 +5613,110 @@ def p89_adcenter_no_account_not_failure():
 
 
 
+class _PromoPage:
+    """판매분석 덮개 위 광고 권유 상자 가짜(D-450) — boxes = 덮개 위 상자들(JS _PROMO_SCAN 이 돌려주는 모양) · real = 진짜 X (상자 번호,
+    누를것 번호) · 화면을 다시 열 때마다 덮개+상자가 다시 뜸(X 를 누르면 그 시도에서 사라짐)."""
+    url = "https://wing.coupang.com/tenants/business-insight/sales-analysis"
+
+    def __init__(self, boxes, real=None):
+        self.boxes, self.real, self.blocked = boxes, real, False
+        self.clicked, self.handlers, self.logs, self.scrolled = [], {}, [], 0
+
+    def reload(self):
+        self.blocked = True
+
+    def get_by_text(self, t, exact=False):
+        return t
+
+    def locator(self, sel):
+        return sel
+
+    def add_locator_handler(self, loc, fn, **kw):
+        self.handlers[loc] = (fn, kw)
+
+    def remove_locator_handler(self, loc):
+        self.handlers.pop(loc, None)
+
+    def evaluate(self, js, arg=None):
+        import copy
+        from coupang_analytics import settlement_evidence_web as EW
+        if js == EW._MENU_TEXTS:
+            return ["판매분석"]
+        if "scrollTo" in str(js):
+            self.scrolled += 1
+            return None
+        if js == EW._PROMO_SCAN:
+            got = copy.deepcopy(self.boxes) if self.blocked else []
+            if arg and arg.get("click") and self.blocked:
+                bi, ci = arg["click"]
+                got[bi]["누를것"][ci]["눌림"] = True
+                self.clicked.append((bi, ci))
+                self.blocked = tuple(arg["click"]) != self.real
+            return got
+        return ["_overlay_1lrpb_1 | 쿠팡 윙"] if js == EW._OVERLAY_TEXT else None
+
+    def screenshot(self, path):
+        Path(path).write_bytes(b"png")
+
+
+def _promo_box(*items):
+    return {"글": "매출을 키워보세요! 광고로 노출 늘리기", "위치": [-40, -20, 200, 110],
+            "누를것": [dict({"글": "", "aria": "", "title": "", "class": "", "버튼": True, "위치": [0, 0, 20, 20]}, **i) for i in items]}
+
+
+def p90_promo_box_x_only():
+    print("[P90] T-202 D-450 판매분석 덮개 위 보라색 광고 권유 상자(output54 67캡처 · 말풍선 7/67 은 덮개 아래) = 그 상자 안 X 가 정확히 1개일 때만"
+          " 누름 · '광고로 노출 늘리기'·'30일 동안 무료로 확인하기' 안 누름 · X 0개·2개 = 안 누르고 원인 기록(맨 위 캡처+상자 글자) 계정당 1번")
+    import json
+    from coupang_analytics import collector as C
+    from coupang_analytics import settlement_evidence_web as EW
+    ad = {"글": "광고로 노출 늘리기", "버튼": True, "class": "btn-close-cta"}       # 금지 글자 = class 에 close 가 있어도 안 누름
+    trial = {"글": "30일 동안 무료로 확인하기", "aria": "닫기"}
+    icon = {"class": " icon-close"}
+    assert EW._promo_x(_promo_box(ad, icon)) == [1] and EW._promo_x(_promo_box(ad, trial)) == []
+    assert EW._promo_x(_promo_box({"글": "×", "버튼": False})) == [0] and EW._promo_x(_promo_box({"aria": "Close"}, {"글": "i"})) == [0]
+    menu = {"글": "기간별 판매 상품별 판매", "위치": [0, 0, 100, 60], "누를것": [dict(icon, 글="", aria="", title="", 버튼=True)]}
+
+    def fake_download(page, f, t, out_dir, log, menu):  # Playwright 처럼: 화면 열기 → 덮개 보이면 처리기 → 남아 있으면 클릭 막힘
+        page.reload()
+        fn, kw = page.handlers[EW.OVERLAY_SEL]
+        assert kw.get("no_wait_after") is True, kw              # 막지 않는 덮개에서 처리기 뒤 기다리다 멈추지 않게
+        fn()
+        if page.blocked:
+            raise RuntimeError('<div class="_overlay_1lrpb_1"></div> intercepts pointer events')
+        got = Path(out_dir) / "x" / "a.xlsx"
+        got.parent.mkdir(parents=True, exist_ok=True)
+        got.write_bytes(b"x")
+        return got
+    olds = (C.download_report, EW.time.sleep)
+    C.download_report, EW.time.sleep = fake_download, (lambda s: None)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "증빙_휴라엘_쿠팡원본" / "판매분석"
+            pg = _PromoPage([menu, _promo_box(ad, icon)], real=(1, 1))   # 다운로드 메뉴 상자는 대상 아님(번호는 거르기 전 그대로)
+            T = type("T", (), {"log": staticmethod(pg.logs.append), "BASE": Path(tmp)})
+            dst = EW._sales_one(T, type("B", (), {"page": pg})(), D("2026-01-01"), D("2026-01-31"), "기간별 판매", "기간별판매", out)
+            assert dst.exists() and pg.clicked == [(1, 1)], pg.clicked           # 옛 코드 = 덮개 3번 막힘 → 실패
+            assert sum("덮개 위 상자 X 누름" in m for m in pg.logs) == 1 and not pg.handlers, (pg.logs, pg.handlers)
+            for k, items in enumerate(((ad, trial), (ad, icon, {"aria": "닫기"}))):   # X 0개(금지 버튼만) · X 2개 = 안 누름
+                out = Path(tmp) / f"증빙_계정{k}_쿠팡원본" / "판매분석"
+                pg = _PromoPage([_promo_box(*items)])
+                T = type("T", (), {"log": staticmethod(pg.logs.append), "BASE": Path(tmp)})
+                noted: set = set()
+                for menu_ in EW.SALES_MENUS:                                    # 같은 계정 두 번 받기 = 원인 기록 1번
+                    expect(RuntimeError, lambda: EW._sales_one(T, type("B", (), {"page": pg})(), D("2026-01-01"), D("2026-01-31"),
+                                                               *menu_, out, noted), "덮개 3번 = 실패")
+                assert pg.clicked == [] and pg.scrolled == 1 and sum("누르지 않음(D-450)" in m for m in pg.logs) == 1, pg.logs
+            recs = sorted((Path(tmp) / "로그" / "증빙_원인기록").glob("판매분석_덮개위상자_*.json"))
+            assert len(recs) == 2, recs
+            rec = json.loads(recs[-1].read_text(encoding="utf-8"))
+            assert rec["덮개 위 상자"][0]["글"].startswith("매출을 키워보세요") and len(rec["덮개 위 상자"][0]["누를것"]) == 3, rec
+            assert recs[-1].with_suffix(".png").exists()
+    finally:
+        C.download_report, EW.time.sleep = olds
+    ok("덮개 위 상자 X 1개 = 그것만 누르고 받음(메뉴 상자 건너뜀) · 금지 버튼만·X 2개 = 안 누름 + 맨 위 캡처·상자 글자 기록 계정당 1번")
+
+
 def main():
     import settlement_download as TD
     TD._start_statements = lambda cycle, args: None   # 시험이 실제 정산서 배치(구글시트 쓰기 포함)를 띄우지 않게(D-399 · 띄우기 시험 = verify_statement_batch_offline)
@@ -5695,6 +5801,7 @@ def main():
     p87_ads_refetch_keeps_old_until_new()
     p88_refund_finished_months_only()
     p89_adcenter_no_account_not_failure()
+    p90_promo_box_x_only()
     print("정산 런타임 오프라인 검증 통과")
 
 

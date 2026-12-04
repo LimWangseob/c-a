@@ -2347,6 +2347,41 @@ def t1_exposed_name_wing_modify():
     _ok("판매 없는 상품 노출명 = 윙 상품수정 displayProductName(등록상품당 GET 1회)·실패 상품만 ❌")
 
 
+def t1_exposed_name_noname_capture():
+    print("[노출명] D-449 1단계 — 상품수정 화면 200 인데 노출상품명 못 읽음 = 응답 원본 1개를 원인 기록(output/_raw) · 비200 은 안 남김")
+    import gzip as _gz
+    from coupang_analytics import collector as COL
+    from coupang_analytics.pipeline_sales import _dump_raw
+    # 실측(output54 run_log_261204_001006): '상품수정 화면 노출상품명 조회 실패(status=200)' 13번 — 응답 모양 미확인(원본 없음)
+    ok_html = '<script>var appData = {"displayProductName": "디프 허리 보호대"};</script>'
+    new_html = ('<meta name="_csrf" content="CSRF-SECRET"><script>var appData = {"productNameV2": "바뀐 칸", '
+                '"csrfToken": "TOKEN-SECRET"};</script>')
+
+    class _Page:
+        def evaluate(self, js, url):
+            v = url.rsplit("=", 1)[-1]
+            return {"a": {"status": 200, "body": ok_html}, "d": {"status": 500, "body": "err"}}.get(v, {"status": 200, "body": new_html})
+    logs: list = []
+    COL.reset_raw()
+    got = COL.fetch_display_names(_Page(), ["a", "b", "c", "d"], logs.append)
+    assert got == {"a": "디프 허리 보호대"}, got                                  # 읽는 법은 그대로(1단계)
+    kept = COL.raw_dumps().get(COL.NONAME_API, [])
+    assert len(kept) == 1, f"계정·회차당 1개여야: {len(kept)}"                     # b·c 둘 다 못 읽어도 첫 1개만
+    rec = json.loads(kept[0])
+    assert rec["vendorInventoryId"] == "b" and "modify?vendorInventoryId=b" in rec["주소"] and rec["시각"], rec
+    assert '"productNameV2": "바뀐 칸"' in rec["응답"] and "SECRET" not in rec["응답"], rec["응답"]   # 원본 그대로 · 토큰 값만 가림
+    assert sum("조회 실패(status=200)" in m for m in logs) == 2 and sum("원인 기록" in m for m in logs) == 1, logs
+    d = Path(tempfile.mkdtemp())
+    _dump_raw("acctN", lambda m: None, out_dir=str(d))
+    f = d / "_raw" / f"acctN_{COL.NONAME_API}_p1.json.gz"
+    assert json.loads(_gz.open(f, "rt", encoding="utf-8").read()) == rec, "output/_raw 에 같은 원본 저장"
+    COL.reset_raw()                                                               # 다음 계정 = 다시 1개
+    COL.fetch_display_names(_Page(), ["d"], logs.append)
+    assert COL.NONAME_API not in COL.raw_dumps(), "비200(500) = 원본 안 남김"
+    COL.reset_raw()
+    _ok("노출명 못 읽은 200 응답 = 원본 1개(첫 실패·토큰 값 가림) → output/_raw/{계정}_modify_page_noname_p1.json.gz · 비200 안 남김")
+
+
 def t1_no_vidless_blocks():
     print("[35] VID 없는 블록 금지(D-008) — 색상 괄호 오매칭 차단·미매칭 블록 미생성·VID 없는 잔재 정리")
     from coupang_analytics.input_list import Option, Product
@@ -2671,6 +2706,7 @@ def main():
     t1_login_pw_candidates()
     t1_exposed_name_current()
     t1_exposed_name_wing_modify()
+    t1_exposed_name_noname_capture()
     t1_no_vidless_blocks()
     t1_vidless_uncollected()
     t1_gsheet_fail_stops()
