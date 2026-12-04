@@ -96,26 +96,37 @@ def _bi_boxes(page):
     return box.filter(has=page.get_by_role("button", name=BI_POPUP["닫기"], exact=True)).filter(visible=True)
 
 
-def _close_bi_notice(T, page) -> None:
+def _close_bi_notice(T, page, label: str = "", noted: set | None = None) -> None:
     """BI 공지 팝업 = 표지 글자 둘 다 든 가장 안쪽 상자의 '확인'만 누름('다시 보지 않기' 안 누름 · T-198 ② · output49 22계정
     '엑셀 다운로드' 클릭을 `_overlay_1lrpb_1` 이 막음) · 보이는 공지를 모두 닫을 때까지 하나씩(T-200 ① · output50 공지 3종이 겹쳐 떠
-    1개만 닫혀 4계정 계속 막힘). 처음부터 상자 없음·버튼이 1개가 아님·BI_MAX 번 뒤에도 남음 = 누르지 않고 오류(화면 구조 확인 필요)."""
+    1개만 닫혀 4계정 계속 막힘). 처음부터 상자 없음·버튼이 1개가 아님·BI_MAX 번 뒤에도 남음 = 누르지 않고 로그 + 원인 기록(계정당 1번)만 —
+    처리기 안에서 오류를 올리면 Playwright 가 클릭을 실패시키지 않고 처리기만 되풀이해 다음 호출로 오류가 번지므로(로컬 Chrome 실측
+    12-04 · D-450 과 같은 방식) 올리지 않는다. 클릭은 공지에 막혀 기존 '받기 실패 3번' 으로 끝난다."""
     for k in range(BI_MAX):
         box = _bi_boxes(page)
         if not box.count():
             if k:
                 return
-            raise RuntimeError(f"판매분석 공지 창 {list(BI_POPUP['표지'])} 에 '{BI_POPUP['닫기']}' 버튼 상자 없음 — 화면 구조 확인 필요")
+            why = f"{list(BI_POPUP['표지'])} 에 '{BI_POPUP['닫기']}' 버튼 상자 없음"
+            break
         inner = box.last                              # 문서 순서상 마지막 = 가장 안쪽 상자
         btn = inner.get_by_role("button", name=BI_POPUP["닫기"], exact=True)
         if btn.count() != 1:
-            raise RuntimeError(f"판매분석 공지 창 '{BI_POPUP['닫기']}' 버튼 {btn.count()}개 — 누르지 않음(화면 구조 확인 필요)")
+            why = f"'{BI_POPUP['닫기']}' 버튼 {btn.count()}개"
+            break
         head = " ".join(inner.inner_text().split())[:80]
         btn.click()
         time.sleep(1)                                 # 닫히는 동안 같은 상자를 다시 세지 않게
         T.log(f"  판매분석 공지 창 닫음({k + 1}번째 · '{BI_POPUP['닫기']}' · '다시 보지 않기' 안 누름): {head}")
-    if _bi_boxes(page).count():
-        raise RuntimeError(f"판매분석 공지 창 {BI_MAX}번 닫아도 남음 — 화면 구조 확인 필요")
+    else:
+        if not _bi_boxes(page).count():
+            return
+        why = f"{BI_MAX}번 닫아도 남음"
+    noted = set() if noted is None else noted
+    if ("BI", label) in noted:
+        return
+    noted.add(("BI", label))
+    T.log(f"  ⚠ 판매분석 공지 창 {why} — 누르지 않음(화면 구조 확인 필요) · 원인 기록 {screen_note(T, page, label, '판매분석_공지')}")
 
 
 def _overlay_note(page) -> str:
@@ -223,7 +234,7 @@ def _sales_one(T, b, ws: date, we: date, menu: str, tag: str, out: Path, noted: 
     page = b.page
     noted = set() if noted is None else noted
     notice = page.get_by_text(BI_POPUP["표지"][0])
-    page.add_locator_handler(notice, lambda *_: _close_bi_notice(T, page))   # 공지가 보이면 클릭 직전에 닫음(collector 는 안 고침 D-233)
+    page.add_locator_handler(notice, lambda *_: _close_bi_notice(T, page, out.parent.name, noted))   # 공지가 보이면 클릭 직전에 닫음(collector 는 안 고침 D-233)
     cover = page.locator(OVERLAY_SEL)                 # 덮개가 보이면 클릭 직전에 그 위 광고 권유 상자 X(D-450) · 막지 않는 덮개는 그대로 진행
     page.add_locator_handler(cover, lambda *_: _close_promo(T, page, out.parent.name, noted), no_wait_after=True)
     try:
