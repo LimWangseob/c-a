@@ -17,7 +17,7 @@ import re
 import shutil
 import time
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from playwright.sync_api import TimeoutError as PWTimeout
@@ -585,9 +585,30 @@ def fetch_display_names(page, vendor_inventory_ids, log=None) -> dict[str, str]:
         name = parse_display_name(res.get("body", "")) if res.get("status") == 200 else ""
         if name:
             out[vinv] = name
-        else:
-            log(f"  [노출명] ⚠ 상품수정 화면 노출상품명 조회 실패(status={res.get('status')}) vendorInventoryId={vinv}")
+            continue
+        log(f"  [노출명] ⚠ 상품수정 화면 노출상품명 조회 실패(status={res.get('status')}) vendorInventoryId={vinv}")
+        if res.get("status") == 200:
+            _keep_noname_body(vinv, res.get("body", ""), log)
     return out
+
+
+NONAME_API = "modify_page_noname"     # 노출명 못 읽은 상품수정 화면 응답 원본(D-449 1단계) — 응답 원문 보관 이름(_dump_raw 파일 이름)
+_SECRET_RE = re.compile(r'("[^"]*(?:password|passwd|pwd|token|secret|csrf|xsrf)[^"]*"\s*:\s*)"(?:[^"\\]|\\.)*"', re.I)
+_SECRET_META_RE = re.compile(r'(<meta[^>]*name="[^"]*(?:csrf|xsrf|token)[^"]*"[^>]*content=)"[^"]*"', re.I)
+
+
+def _keep_noname_body(vinv: str, body: str, log) -> None:
+    """status 200 인데 노출상품명을 못 읽은 응답 원본을 원인 기록으로 남김(D-449 1단계 · 읽는 법은 다음 output 을 보고 고침).
+    계정·회차당 1개(계정 수집 시작 `reset_raw` 뒤 첫 실패만) · 저장 = 응답 원문 보관과 같은 곳(`_dump_raw` →
+    output/_raw/{계정}_modify_page_noname_p1.json.gz) · 비밀번호·토큰 이름 칸 값은 가림."""
+    if NONAME_API in _RAW:
+        return
+    body = _SECRET_META_RE.sub(r'\1"***"', _SECRET_RE.sub(r'\1"***"', body or ""))
+    _raw_add(NONAME_API, json.dumps({"기록": "노출명 못 읽음(status 200) 응답 원본 D-449", "시각": datetime.now().isoformat(timespec="seconds"),
+                                     "vendorInventoryId": vinv, "주소": _VI_MODIFY_URL.format(vinv=vinv), "응답": body},
+                                    ensure_ascii=False))
+    if NONAME_API in _RAW:
+        log(f"  [노출명] 원인 기록: 응답 원본 1개 보관(vendorInventoryId={vinv}) → output/_raw/{{계정}}_{NONAME_API}_p1.json.gz")
 
 
 def fetch_product_ids(page, vendor_inventory_ids, log=None) -> dict[str, str]:
