@@ -87,6 +87,18 @@ def parse_int(v, where: str = "") -> int:
     return int(d)
 
 
+def parse_dec(v, where: str = "") -> Decimal:
+    """'98.82'·'1,234' → Decimal(소수 허용 — 윙 배송비 줄 금액 D-453). 빈칸·글자·무한대 = SettlementParseError."""
+    s = _s(v).replace(",", "").replace(" ", "")
+    try:
+        d = Decimal(s)
+    except InvalidOperation as exc:
+        raise SettlementParseError(f"{where} 숫자 변환 실패: {v!r}") from exc
+    if not d.is_finite():
+        raise SettlementParseError(f"{where} 숫자 변환 실패: {v!r}")
+    return d
+
+
 def parse_pct(v, where: str = "") -> Decimal:
     """'7.55%'·'7.55'·'1.10000000000000008881' → Decimal 소수 2자리(사사오입). 실패 = SettlementParseError."""
     s = _s(v).replace(",", "").rstrip("%").strip()

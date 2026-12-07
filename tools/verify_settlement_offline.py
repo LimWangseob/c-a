@@ -674,6 +674,28 @@ def p11_review_event_report():
     ok("PPIR 빈 리포트 0원·상품 줄 0 · 실제 견본 = 할인적용금액 합(주기·칸 대조) · 빈 리포트+공제 = 확인 필요 아님(D-324 ④) · 리포트 합 ≠ 공제 → 확인 필요")
 
 
+def p12_wing_ship_decimal():
+    print("[P12] 윙 배송비 줄 소수 금액(D-453) — 주문 합 원 단위면 받음(합 그대로) · 주문 합 소수·상품 줄 소수 = 오류")
+    from coupang_analytics import settlement_files as SF
+    kw = {"account": "A", "period_start": D("2026-11-09"), "period_end": D("2026-11-15")}
+
+    def grid(add_fee=13.18, add_settle=386.82, prod_fee=3192):      # 실측 모양: 배송비 수수료 112 를 기본·추가로 소수 분할
+        return [WING_HDR,
+                _wing_row("5001", "77", "보냉백", "95467404277", 26870, 1, 0, prod_fee, 23678, conf="2026-11-11"),
+                _wing_row("5001", "", "", "<기본배송료>", 0, 0, 0, 98.82, 2901.18, sales=3000),
+                _wing_row("5001", "", "", "<추가배송료>", 0, 0, 0, add_fee, add_settle, sales=400),
+                _wing_row("5002", "88", "압축포장기", "95425233537", 1600, 1, 0, 190, 1410, conf="2026-11-11")]
+    w = SF.parse_wing_detail(grid(), **kw)
+    assert all(isinstance(getattr(r, f), int) for r in w.rows for f in ("sales", "fee", "settle")), [vars(r) for r in w.rows]
+    assert [r.fee for r in w.rows] == [3192, 99, 13, 190] and [r.settle for r in w.rows] == [23678, 2901, 387, 1410]
+    assert sum(r.fee for r in w.rows[:3]) == 3192 + 112 and sum(r.settle for r in w.rows[:3]) == 23678 + 3288   # 주문 합 그대로
+    assert (w.warnings, w.dropped_zero, w.settle_total) == ([], 0, 23678 + 3288 + 1410), w.warnings
+    expect(SF.SettlementParseError, lambda: SF.parse_wing_detail(grid(add_fee=13.17, add_settle=386.83), **kw),
+           "주문 합 수수료 111.99 = 원 단위 아님")
+    expect(SF.SettlementParseError, lambda: SF.parse_wing_detail(grid(prod_fee=3192.5), **kw), "상품 줄 소수")
+    ok("배송비 줄 98.82·13.18 → 99·13(주문 합 112·3,288 그대로·정수) · 주문 합 소수 = 오류 · 상품 줄 소수 = 오류")
+
+
 def main():
     g1_payout_dates()
     g2_amounts()
@@ -689,6 +711,7 @@ def main():
     p9_settle_stats()
     p10_settle_dup_rows()
     p11_review_event_report()
+    p12_wing_ship_decimal()
     print("정산 계산 모듈 오프라인 검증 통과(골든 payout 9·amount 2·불변식 4행/3식 100%)")
 
 

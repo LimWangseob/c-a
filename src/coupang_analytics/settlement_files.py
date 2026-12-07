@@ -15,10 +15,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from . import settlement_confirmed_read as CONFIRMED
-from .settlement_parse import SettlementParseError, parse_date, parse_id, parse_int
+from .settlement_parse import SettlementParseError, parse_date, parse_dec, parse_id, parse_int
 
 CH_WING = "윙"
 CH_RG = "로켓그로스"
@@ -35,6 +36,7 @@ _RG_COLS = {"order_id": "주문ID", "product_id": "등록상품 ID", "product_na
             "settle": "정산대상액", "recognized": "매출인식일", "kind": "거래유형", "cycle_end": "정산주기(종료일)"}
 _SHIP_MARK = re.compile(r"<[^<>]{1,20}배송료>")   # 실측: 주문마다 <기본배송료>·<추가배송료> 줄(대개 0원)
 _MONEY = ("unit_price", "qty", "refund_qty", "gross", "sales", "coupon", "fee", "fee_vat", "myshop", "settle")
+_SHIP_FRAC = ("sales", "coupon", "fee", "myshop", "settle")   # 윙 배송비 줄만 소수 허용(D-453 · 실측 98.82·2901.18)
 
 
 @dataclass
@@ -95,17 +97,22 @@ def _header(rows: list, must: tuple, where: str) -> tuple[int, dict]:
     raise SettlementParseError(f"{where} 머리글({must[0]}·{must[1]})을 상단 5행에서 찾지 못함")
 
 
-def _values(raw: list, cols: dict, idx: dict, r: int, where: str) -> dict:
+def _values(raw: list, cols: dict, idx: dict, r: int, where: str, frac: tuple = ()) -> dict:
     oid = cols.get("option_id")
     ship = bool(oid and idx[oid] < len(raw) and _SHIP_MARK.fullmatch(str(raw[idx[oid]] or "").strip()))
-    return {f: _cell(f, raw[idx[h]] if idx[h] < len(raw) else None, ship, f"{where} {r}행 '{h}'")
+    return {f: _cell(f, raw[idx[h]] if idx[h] < len(raw) else None, ship, f"{where} {r}행 '{h}'", frac)
             for f, h in cols.items()}
 
 
-def _cell(f: str, v, ship: bool, where: str):
+def _cell(f: str, v, ship: bool, where: str, frac: tuple = ()):
     blank = not str(v or "").strip()
     if f in _MONEY:
-        return 0 if ship and blank else parse_int(v, where)   # 배송비 줄의 빈 금액칸 = 0(실측 2025-11~2026-01 파일)
+        if ship and blank:
+            return 0                                # 배송비 줄의 빈 금액칸 = 0(실측 2025-11~2026-01 파일)
+        if ship and f in frac:                      # 배송비 줄 소수 금액 = 받고 주문 합으로 대조(D-453)
+            d = parse_dec(v, where)
+            return int(d) if d == d.to_integral_value() else d
+        return parse_int(v, where)
     if f == "option_id" and _SHIP_MARK.fullmatch(str(v or "").strip()):
         return str(v).strip()                       # 윙 배송비 줄 표시값(<기본배송료>·<추가배송료>) — ID 아님
     if f in ("option_id", "product_id", "order_id"):
@@ -120,10 +127,10 @@ def parse_wing_detail(rows: list, *, account: str, period_start: date, period_en
     """윙 주문 상세 격자 → SettleFile. 0원 보조줄(상품명 없음·수량·금액 0) 제외, 구매자명은 읽지 않음."""
     out = SettleFile(CH_WING, account, period_start, period_end)
     hrow, idx = _header(rows, tuple(_WING_COLS.values()), "윙 정산 파일")
-    for r, raw in enumerate(rows[hrow + 1:], start=hrow + 2):
-        if not any(str(c or "").strip() for c in raw):
-            continue
-        v = _values(list(raw), _WING_COLS, idx, r, "윙 정산 파일")
+    items = [(r, _values(list(raw), _WING_COLS, idx, r, "윙 정산 파일", _SHIP_FRAC))
+             for r, raw in enumerate(rows[hrow + 1:], start=hrow + 2) if any(str(c or "").strip() for c in raw)]
+    _settle_ship_fractions(items)
+    for r, v in items:
         if not v["product_name"] and not any(v[k] for k in ("qty", "sales", "fee", "settle")):
             out.dropped_zero += 1
             continue
@@ -133,6 +140,28 @@ def parse_wing_detail(rows: list, *, account: str, period_start: date, period_en
                                   v["sales"], v["coupon"], v["fee"], v["settle"], v["recognized"], v["kind"],
                                   v["due"]))
     return out
+
+
+def _settle_ship_fractions(items: list) -> None:
+    """D-453: 윙 배송비 줄 소수 금액(쿠팡이 한 주문 배송비 수수료를 기본·추가 배송료로 나눠 적음) → 그 주문의 칸별 합이
+    원 단위면 주문 안 누계를 사사오입한 차이로 줄마다 정수(주문 합 그대로·줄마다 1원 미만 차이) · 원 단위 아니면 오류."""
+    odd = dict.fromkeys(v["order_id"] for _, v in items if any(isinstance(v[f], Decimal) for f in _SHIP_FRAC))
+    for oid in odd:
+        rows = [(r, v) for r, v in items if v["order_id"] == oid]
+        for f in _SHIP_FRAC:
+            _round_running(rows, f, oid)
+
+
+def _round_running(rows: list, f: str, oid: str) -> None:
+    total = sum((Decimal(v[f]) for _, v in rows), Decimal(0))
+    if total != total.to_integral_value():
+        raise SettlementParseError(f"윙 정산 파일 주문 {oid} '{_WING_COLS[f]}' 합 {total} 이 원 단위가 아님"
+                                   f"({', '.join(str(r) for r, _ in rows)}행 · 배송비 줄 소수 D-453)")
+    run, prev = Decimal(0), 0
+    for _, v in rows:
+        run += Decimal(v[f])
+        now = int(run.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+        v[f], prev = now - prev, now
 
 
 def _check_wing(v: dict, r: int, out: SettleFile) -> None:
