@@ -1,4 +1,4 @@
-"""샵마인 서버에서 쿠팡 위탁 계정 '현재 비밀번호'를 하루 1회 받아 관리대장(구글시트)과 대조·갱신(D-195).
+"""샵마인 서버에서 쿠팡 위탁 계정 '현재 비밀번호'를 실행 시작마다 1번 받아 관리대장(구글시트)과 대조·갱신(D-195·D-455).
 
 배경: 사장님은 계정 비밀번호를 ①구글 관리대장과 ②샵마인 서버 양쪽에 이중 관리하는데, 담당 직원이 샵마인만 고쳐
 관리대장 값이 어긋난다. 샵마인에 저장된 값 = 실제 쿠팡에 로그인되는 **현재 비밀번호**(진실 소스)이므로, 샵마인에서
@@ -13,7 +13,7 @@ http 접속하므로 스크립트도 같은 방식(ProxyHandler({}))으로 서�
 - 샵마인 로그인 자격은 이 PC credstore(DPAPI·사용자 전용)에 `__shopmine_login__` 로 저장. git·공유 금지.
   입력은 사용자가 직접 — 앱 **설정 탭 '샵마인 로그인 입력'**(D-389) 또는 CLI `tools/shopmine_sync.py setup`(getpass).
   둘 다 `make_login`→`store_login` 같은 함수 · 설정 밖에서 비번을 받거나 입력하지 않는다.
-- 호출은 하루 1회 저빈도(앱이 평소 하는 수준). 본인 계정·본인 데이터. 샵마인 약관상 비공식 접근 제한 가능성(1회 안내함).
+- 호출은 실행 시작마다 1번(앱 실행·정산 회차 · 하루 2~4번 수준 D-455) 저빈도. 본인 계정·본인 데이터. 샵마인 약관상 비공식 접근 제한 가능성(1회 안내함).
 - 관리대장 = 마스터(D-134). 쓰기는 비밀번호 열의 해당 계정 행에 RAW(값 그대로)로, 샵마인 현재값이 **비어 있지 않을
   때만**(빈 값으로 덮지 않음) · 샵마인에만 있는 계정은 행을 자동 추가하지 않고 리포트만 한다(대장은 상품별 구조).
 
@@ -66,21 +66,19 @@ ST_SM_EMPTY = "샵마인 비번 없음"
 ST_SM_REFUSED = "샵마인값=24시간 안 쿠팡 거부값(대장 안 덮음)"   # T-160 안전장치 ②
 ST_LED_PROVEN = "대장값=지난 로그인 성공값(대장 안 덮음)"      # D-389 안전장치 ⑤ — 쿠팡에서 맞다고 확인된 값을 지키기
 
-# 앱 하루 1회 훅 판정(T-160 안전장치 ① — 자격 없음을 조용히 건너뛰지 않음)
+# 실행 시작 훅 판정(D-455 — 자격 없음·거부를 조용히 건너뛰지 않음 · 매 실행 ❌)
 GATE_RUN = "run"
-GATE_DONE = "done_today"
-GATE_NOCRED_LOG = "nocred_log"
-GATE_NOCRED_QUIET = "nocred_quiet"
-GATE_REJECTED_LOG = "rejected_log"     # 저장된 자격을 샵마인이 거부 — 다시 입력할 때까지 로그인 안 함(잠금 방지)
-NOCRED_MSG = "[샵마인] 자격 없음 — 동기화 안 함(앱 설정 탭 '샵마인 로그인 입력'에 한 번 입력하면 매일 자동)"
-REJECTED_MSG = ("[샵마인] 저장된 로그인 정보를 샵마인이 거부함 — 동기화 안 함(샵마인 계정 잠금 방지로 다시 시도하지 않음 · "
-                "앱 설정 탭 '샵마인 로그인 입력'에서 다시 입력)")
-NOTICE_MSG = {GATE_NOCRED_LOG: NOCRED_MSG, GATE_REJECTED_LOG: REJECTED_MSG}
-REJECTED_FLAG = "LoginRejected"        # 로그인 블록 안 표식(값 아님) — 거부된 자격으로 매일 다시 로그인하지 않게
-# 앱 상태 키(QSettings·config.json) — 마지막 동기화일 · 자격 알림일 · 첫 대조 리포트일(첫날 = 리포트만 D-389)
-K_LAST_SYNC = "shopmine/last_sync_date"
-K_NOTICE = "shopmine/nocred_log_date"
-K_FIRST_REPORT = "shopmine/first_report_date"
+GATE_NOCRED = "nocred"
+GATE_REJECTED = "rejected"             # 저장된 자격을 샵마인이 거부 — 다시 입력할 때까지 로그인 안 함(잠금 방지)
+_KEEP_GOING = "판매수집·순위·정산은 계속"
+NOCRED_MSG = ("[샵마인] ❌ 자격 없음 — 비밀번호 동기화 못 함 · 앱 설정 탭 → '샵마인 로그인 입력'에 샵마인 로그인을 "
+              f"한 번 입력하세요({_KEEP_GOING})")
+REJECTED_MSG = ("[샵마인] ❌ 저장된 로그인 정보를 샵마인이 거부함 — 비밀번호 동기화 못 함(샵마인 계정 잠금 방지로 다시 시도하지 "
+                f"않음) · 앱 설정 탭 → '샵마인 로그인 입력'에서 다시 입력하세요({_KEEP_GOING})")
+FAIL_MSG = ("[샵마인] ❌ 비밀번호 동기화 실패({why}) — 다음 실행 시작 때 다시 · 샵마인 로그인이 바뀌었으면 앱 설정 탭 → "
+            f"'샵마인 로그인 입력'에서 다시 입력하세요({_KEEP_GOING})")
+NOTICE_MSG = {GATE_NOCRED: NOCRED_MSG, GATE_REJECTED: REJECTED_MSG}
+REJECTED_FLAG = "LoginRejected"        # 로그인 블록 안 표식(값 아님) — 거부된 자격으로 다시 로그인하지 않게
 
 
 class ShopmineError(Exception):
@@ -128,15 +126,12 @@ def mark_rejected(store) -> None:
         store_login(dict(creds, **{REJECTED_FLAG: True}), store)
 
 
-def daily_gate(store, today: str, last_sync: str, nocred_logged: str) -> str:
-    """앱 훅(하루 1회)의 할 일 — 자격 없음 / 거부된 자격이면 **하루 1번 로그**(NOTICE_MSG · 그날 이미 알렸으면 조용히) ·
-    오늘 이미 동기화했으면 안 함 · 아니면 실행. last_sync·nocred_logged = 마지막 날짜(YYYY-MM-DD · 없으면 '')."""
+def run_gate(store) -> str:
+    """실행 시작 훅의 할 일(D-455) — 자격 없음 = GATE_NOCRED · 거부된 자격 = GATE_REJECTED(둘 다 매 실행 ❌) · 아니면 실행."""
     creds = load_login(store)
-    if creds is None or creds.get(REJECTED_FLAG):
-        if nocred_logged == today:
-            return GATE_NOCRED_QUIET
-        return GATE_NOCRED_LOG if creds is None else GATE_REJECTED_LOG
-    return GATE_DONE if last_sync == today else GATE_RUN
+    if creds is None:
+        return GATE_NOCRED
+    return GATE_REJECTED if creds.get(REJECTED_FLAG) else GATE_RUN
 
 
 # ─────────────────────────────────────────────── HTTP(서버 순회)
@@ -478,7 +473,7 @@ def _gsheet_client(url: str, store):
 def run_daily_sync(url: str, sheet: str, rows: list, *, store, client=None, fetch=None,
                    log=print, now: datetime | None = None, out_dir: str = REPORT_DIR,
                    apply: bool = True, refused=None, proven=None, on_applied=None) -> dict:
-    """하루 1회 동기화 본체 — 샵마인 현재 비번 수신 → 관리대장 대조 → 리포트 + 불일치 자동 갱신.
+    """동기화 본체(실행 시작마다 1번 D-455) — 샵마인 현재 비번 수신 → 관리대장 대조 → 리포트 + 불일치 자동 갱신.
 
     fetch: 테스트/주입용 `fetch(store, log) -> {계정ID: 비번}`(None 이면 실 서버). client: 구글시트 클라이언트
     (None 이면 url 로 생성). apply=False 면 **대조·리포트만** 하고 관리대장·credstore 에 쓰지 않는다(미리보기·dry-run —
@@ -515,25 +510,27 @@ def run_daily_sync(url: str, sheet: str, rows: list, *, store, client=None, fetc
     return {"accounts": len(classified), "updated": len(plan), "cells": n_cell, "report": str(report)}
 
 
-def app_daily_hook(url: str, sheet: str, rows: list, *, store, today: str, get_state, set_state, log,
-                   on_applied=None, **sync_kw) -> str:
-    """앱 훅 본체(관리대장 읽은 직후 · 하루 1회 · D-389) — 소유자 추가 작업 없이 도는 순서:
-    ① 자격 없음/거부된 자격 = 그날 1번 안내(NOTICE_MSG) 뒤 끝 ② 오늘 이미 함 = 끝 ③ **첫 동기화 날 = 대조 리포트만**
-    (관리대장 안 고침 — 그날 쿠팡 로그인이 '성공값' 기억을 남겨 다음 날 안전장치 ⑤가 맞는 대장 값을 지킬 수 있게) ·
-    ④ 다음 날부터 = 자동 반영(안전장치 ②⑤). get_state/set_state = 앱 상태(QSettings·config.json) 읽기/쓰기.
-    sync_kw = 시험 주입(fetch·client·now·out_dir·refused·proven). 반환 = daily_gate 결과. 실패는 예외로 올림(앱이 비치명 처리)."""
-    gate = daily_gate(store, today, get_state(K_LAST_SYNC), get_state(K_NOTICE))
-    if gate in NOTICE_MSG:
-        log(NOTICE_MSG[gate])
-        set_state(K_NOTICE, today)
+def run_start_hook(url: str, sheet: str, rows: list, *, store, log, on_applied=None, **sync_kw) -> str:
+    """실행 시작 훅 본체(D-455 — 앱 관리대장 읽기·정산 회차 시작마다 1번) — 소유자 추가 작업 없이 도는 순서:
+    ① 자격 없음/거부된 자격 = ❌ 안내(거부된 자격은 다시 입력 전까지 로그인 안 함 — 샵마인 계정 잠금 방지)
+    ② 자격 있음 = 첫 동기화 날부터 바로 대조·관리대장 반영(안전장치 ② 24시간 안 거부값 · ⑤ 지난 로그인 성공값은 안 덮음).
+    반환 = '' (동기화 함) 또는 ❌ 안내 문구(이미 로그에 씀 — 호출부가 실행 결과 종합 오류·화면 안내로 올림).
+    실패(서버·시트·예외)도 문구로 돌려준다 — 실행은 멈추지 않되 조용히 넘기지 않게(D-455 ③).
+    sync_kw = 시험 주입(fetch·client·now·out_dir·refused·proven)."""
+    gate = run_gate(store)
     if gate != GATE_RUN:
-        return gate
-    first = get_state(K_FIRST_REPORT)
-    apply = bool(first) and first != today
-    log("[샵마인] 서버에서 현재 비밀번호를 받아 관리대장과 대조 중…(하루 1회·값은 화면에 안 보임)" + (
-        "" if apply else " · 첫 동기화 = 오늘은 대조 리포트만(관리대장 안 고침) · 다음 날부터 자동 반영"))
-    run_daily_sync(url, sheet, rows, store=store, log=log, apply=apply, on_applied=on_applied, **sync_kw)
-    if not first:
-        set_state(K_FIRST_REPORT, today)
-    set_state(K_LAST_SYNC, today)
-    return gate
+        log(NOTICE_MSG[gate])
+        return NOTICE_MSG[gate]
+    log("[샵마인] 서버에서 현재 비밀번호를 받아 관리대장과 대조·반영 중…(실행 시작마다 1번·값은 화면에 안 보임)")
+    try:
+        out = run_daily_sync(url, sheet, rows, store=store, log=log, on_applied=on_applied, **sync_kw)
+    except ShopmineLoginRejected:
+        msg = REJECTED_MSG
+    except Exception as exc:                         # noqa: BLE001  못 함 = ❌ 문구로 올림(실행은 계속 D-455 ③)
+        msg = FAIL_MSG.format(why=f"{exc.__class__.__name__}: {str(exc)[:200]}")
+    else:
+        if out.get("skipped") != "no_pw_col":
+            return ""
+        msg = FAIL_MSG.format(why="관리대장에서 비밀번호 열을 찾지 못함")
+    log(msg)
+    return msg

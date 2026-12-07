@@ -3,10 +3,11 @@
 덮는 범위: ①DPAPI 왕복(store_login/load_login·평문 비노출) ②응답 필드 탐색(인증키·레코드 리스트·필드명·비번 추출)
 ③관리대장 비번 열 탐지·열 문자 ④대조 분류(같음/다름/샵마인에만/대장에만/빈 비번) ⑤갱신 계획(빈 값 제외·여러 줄 통일)
 ⑥되쓰기(구글시트 셀·credstore 갱신·값2 비움) ⑦end-to-end(리포트에 비번 값 없음·요약 숫자). 비번 평문은 어디에도 안 남는다.
-T-160 안전장치: 자격 없음 하루 1번 로그 · 샵마인 값 = 24시간 안 쿠팡 거부값이면 대장 안 덮음 · 리포트 '샵마인=대장' 값1/값2 ·
+T-160 안전장치(D-455 로 바뀜 — 자격 없음 = 매 실행 ❌) · 샵마인 값 = 24시간 안 쿠팡 거부값이면 대장 안 덮음 · 리포트 '샵마인=대장' 값1/값2 ·
 되쓴 뒤 비밀번호 후보 다시 반영(on_applied) · 앱 훅 연결.
 D-389(소유자 2026-11-23 '내가 별도 작업 없이 진행되도록 수정해줘'): 설정 탭 입력 = make_login(CLI 와 같은 함수·D-196 기본값) ·
-discover 자동(필드 대소문자·0건·없음) · 샵마인 로그인 거부 = 표시 후 매일 재시도 안 함 · 첫날 = 대조 리포트만 · 다음 날 자동 반영 ·
+discover 자동(필드 대소문자·0건·없음) · 샵마인 로그인 거부 = 표시 후 다시 입력 전까지 재시도 안 함 ·
+D-455: 첫 동기화 날부터 반영 · 실행 시작마다 1번(앱 대장 읽기·정산 회차) · 못 함 = ❌(앱 종합·빨간 안내·정산 회차 종합) ·
 ⑤ 대장 값 = 지난 로그인 성공값이고 샵마인 값은 아니면 대장 안 덮음 · 설정 탭 화면(비번 칸 가림·값 미노출).
 
     python tools/verify_shopmine_sync_offline.py
@@ -258,18 +259,17 @@ def test_no_pw_col_skips():
     ok("비번 열 없으면 대조 건너뜀(쓰기 없음)")
 
 
-def test_daily_gate_nocred_logs_once():
-    # ⑤ 자격 없음 = 조용히 건너뛰지 않고 그날 1번 로그(운용 PC 0회를 몰랐던 원인 — T-160 ①)
+def test_run_gate_nocred_every_run():
+    # D-455 ③ 자격 없음 = 조용히 넘기지 않고 매 실행 ❌(11-23~12-07 로그 한 줄이라 2주간 안 보였음 — 그날 두 번째 조용히 폐지)
     with tempfile.TemporaryDirectory() as d:
         store = CredStore(Path(d) / "creds.json")
-        assert sm.daily_gate(store, "2026-11-23", "", "") == sm.GATE_NOCRED_LOG, "자격 없음 첫 확인 = 로그"
-        assert sm.daily_gate(store, "2026-11-23", "", "2026-11-23") == sm.GATE_NOCRED_QUIET, "그날 두 번째부터 조용히"
-        assert sm.daily_gate(store, "2026-11-24", "", "2026-11-23") == sm.GATE_NOCRED_LOG, "다음 날 다시 1번"
+        assert sm.run_gate(store) == sm.GATE_NOCRED and sm.run_gate(store) == sm.GATE_NOCRED, "자격 없음 = 매 실행"
         sm.store_login({"CompanyId": "co1", "UserPassword": SECRET}, store)
-        assert sm.daily_gate(store, "2026-11-23", "", "2026-11-23") == sm.GATE_RUN, "자격 있으면 실행"
-        assert sm.daily_gate(store, "2026-11-23", "2026-11-23", "") == sm.GATE_DONE, "오늘 이미 함 = 안 함"
-    assert "설정 탭" in sm.NOCRED_MSG and "샵마인 로그인 입력" in sm.NOCRED_MSG and "setup" not in sm.NOCRED_MSG, sm.NOCRED_MSG
-    ok("자격 없음 — 하루 1번 로그(그날 두 번째 조용히·다음 날 다시) · 자격 있으면 실행 · 오늘 이미 함 = 안 함")
+        assert sm.run_gate(store) == sm.GATE_RUN, "자격 있으면 실행(오늘 이미 함 게이트 없음 — 실행마다 1번)"
+    for m in (sm.NOCRED_MSG, sm.REJECTED_MSG, sm.FAIL_MSG):
+        assert "❌" in m and "설정 탭 → '샵마인 로그인 입력'" in m and "setup" not in m, m
+        assert "판매수집·순위·정산은 계속" in m, m
+    ok("자격 없음 — 매 실행 ❌(조용한 날 없음) · 자격 있으면 실행 · 안내 = ❌·설정 탭 → '샵마인 로그인 입력'·수집 계속")
 
 
 def test_refused_value_not_written():
@@ -331,9 +331,14 @@ def test_on_applied_reapplies_candidates():
         assert got == [], "미리보기(쓰기 없음)는 다시 반영 안 부름"
     src = (ROOT / "ui" / "app_qt.py").read_text(encoding="utf-8")
     body = src[src.index("def _maybe_shopmine_sync"):src.index("def _maybe_account_suspend")]
-    assert "shopmine_sync.app_daily_hook(" in body, "앱 훅 = app_daily_hook(하루 1번 자격 안내·첫날 리포트만 D-389)"
+    assert "shopmine_sync.run_start_hook(" in body, "앱 훅 = run_start_hook(실행 시작마다 1번 · 첫날부터 반영 D-455)"
     assert "on_applied=" in body and "_apply_pw_candidates(" in body, "앱 훅 = 되쓴 뒤 후보 다시 반영"
-    assert "load_login(self.creds_store) is None" not in body, "옛 '조용히 건너뜀' 분기 없음"
+    assert "run_result.PREP_ERRORS[:] = [msg] if msg else []" in body, "못 함 = 실행 결과 종합 오류(D-455 ③)"
+    assert "self.shopmine_alert.setVisible(bool(msg))" in body, "못 함 = 화면 위 빨간 안내 · 되면 숨김"
+    assert "load_login(self.creds_store) is None" not in body and "except Exception" not in body, "조용히 건너뜀 분기 없음"
+    load = src[src.index("def _apply_input_gsheet"):src.index("def _maybe_shopmine_sync")]
+    assert "self._maybe_shopmine_sync(url, title, rows)" in load, "관리대장 읽을 때마다(= 실행 시작마다) 부름"
+    assert "self.shopmine_alert = QtWidgets.QLabel()" in src and "#b91c1c" in src, "빨간 안내 띠"
     ok("되쓴 뒤 후보 다시 반영 — 한 값으로 통일된 후보 · 원 격자 불변 · 미리보기는 안 부름 · 앱 훅 연결")
 
 
@@ -385,17 +390,15 @@ def test_login_rejected_marks_and_stops():
             okk, msg = sm.check_login(store, logs.append)
             assert not okk and "거부" in msg and SECRET not in msg, msg
             assert sm.load_login(store)[sm.REJECTED_FLAG] is True, "거부 표시"
-            assert sm.daily_gate(store, "2026-11-24", "", "") == sm.GATE_REJECTED_LOG, "거부 = 그날 1번 안내"
-            assert sm.daily_gate(store, "2026-11-24", "", "2026-11-24") == sm.GATE_NOCRED_QUIET, "그날 두 번째 조용히"
-            assert "설정 탭" in sm.REJECTED_MSG and sm.NOTICE_MSG[sm.GATE_REJECTED_LOG] == sm.REJECTED_MSG
+            assert sm.run_gate(store) == sm.GATE_REJECTED, "거부 = 매 실행 ❌"
+            assert "설정 탭" in sm.REJECTED_MSG and sm.NOTICE_MSG[sm.GATE_REJECTED] == sm.REJECTED_MSG
             n_before = len(calls)
-            st = {}
-            gate = sm.app_daily_hook("URL", "S", LEDGER_ROWS, store=store, today="2026-11-24",
-                                     get_state=lambda k: st.get(k, ""), set_state=st.__setitem__, log=logs.append)
-            assert gate == sm.GATE_REJECTED_LOG and len(calls) == n_before, "거부된 자격으로 다시 로그인하지 않음(잠금 방지)"
-            assert logs[-1] == sm.REJECTED_MSG, logs
+            for _ in range(2):                                                    # 실행 두 번 = 둘 다 ❌ · 로그인 0
+                msg = sm.run_start_hook("URL", "S", LEDGER_ROWS, store=store, log=logs.append)
+                assert msg == sm.REJECTED_MSG and logs[-1] == sm.REJECTED_MSG, (msg, logs)
+            assert len(calls) == n_before, "거부된 자격으로 다시 로그인하지 않음(잠금 방지)"
             sm.store_login(sm.make_login("co1", "u1", "other"), store)          # 다시 입력 = 표시 풀림
-            assert sm.daily_gate(store, "2026-11-24", "", "2026-11-24") == sm.GATE_RUN
+            assert sm.run_gate(store) == sm.GATE_RUN
             sm.post_failover, calls = _fake_server(recs=[{"marketid": "shopA", "marketpassword": "newA"},
                                                          {"marketid": "shopC", "marketpassword": "cpw"}])
             okk, msg = sm.check_login(store, logs.append)
@@ -405,7 +408,7 @@ def test_login_rejected_marks_and_stops():
             sm.post_failover = real
         for v in (SECRET, "other", "newA", "cpw"):
             assert not any(v in m for m in logs), f"로그에 값 '{v}' 노출"
-    ok("샵마인 로그인 거부 — 표시·하루 1번 안내·재로그인 0 · 다시 입력하면 풀림 · 연결 확인 = 건수·필드명 저장 · 값 미노출")
+    ok("샵마인 로그인 거부 — 표시·매 실행 ❌·재로그인 0 · 다시 입력하면 풀림 · 연결 확인 = 건수·필드명 저장 · 값 미노출")
 
 
 def test_proven_guard():
@@ -437,34 +440,108 @@ def test_proven_guard():
     ok("⑤ 대장 성공값 보호 — 샵마인 옛값이면 대장 유지·⚠·리포트 · 샵마인=성공값이면 통일 · 성공값이 거부되면 해제")
 
 
-def test_app_daily_hook_first_day_preview():
+def test_run_start_hook_each_run():
+    # D-455 ①② 첫 동기화 날부터 대장 반영 · 실행 시작마다 1번(하루 1회 게이트 없음) ③ 못 함 = ❌ 문구 반환(예외로 안 멈춤)
     with tempfile.TemporaryDirectory() as d:
-        store, st, logs = CredStore(Path(d) / "c.json"), {}, []
-        kw = dict(store=store, get_state=lambda k: st.get(k, ""), set_state=st.__setitem__, log=logs.append)
-        assert sm.app_daily_hook("URL", "Sheet1", LEDGER_ROWS, today="2026-11-24", **kw) == sm.GATE_NOCRED_LOG
-        assert logs == [sm.NOCRED_MSG] and st == {sm.K_NOTICE: "2026-11-24"}, (logs, st)
-        sm.app_daily_hook("URL", "Sheet1", LEDGER_ROWS, today="2026-11-24", **kw)
-        assert logs == [sm.NOCRED_MSG], "그날 두 번째 조용히"
+        store, logs, fetched = CredStore(Path(d) / "c.json"), [], []
+        for _ in range(2):                                                   # 자격 없음 = 실행마다 ❌(조용한 날 없음)
+            assert sm.run_start_hook("URL", "Sheet1", LEDGER_ROWS, store=store, log=logs.append) == sm.NOCRED_MSG
+        assert logs == [sm.NOCRED_MSG, sm.NOCRED_MSG], logs
         sm.store_login(sm.make_login("co1", "u1", SECRET), store)
-        sync = dict(fetch=lambda s_, log: dict(SHOPMINE), out_dir=str(Path(d) / "rep"),
-                    refused=lambda a, p: False, proven=lambda a, p: False)
+
+        def fetch(s_, log):
+            fetched.append(1)
+            return dict(SHOPMINE)
+        sync = dict(fetch=fetch, out_dir=str(Path(d) / "rep"), refused=lambda a, p: False, proven=lambda a, p: False)
         cl1, got = FakeClient(), []
-        sm.app_daily_hook("URL", "Sheet1", LEDGER_ROWS, today="2026-11-24", client=cl1,
-                          now=datetime(2026, 11, 24, 18), on_applied=got.append, **sync, **kw)
-        assert cl1.writes == [] and cl1.backups == [] and got == [], "첫날 = 대조 리포트만(대장·백업 0)"
-        assert st[sm.K_FIRST_REPORT] == "2026-11-24" and st[sm.K_LAST_SYNC] == "2026-11-24", st
-        assert any("첫 동기화" in m and "리포트만" in m for m in logs) and any("미리보기" in m for m in logs), logs
-        assert list((Path(d) / "rep").glob("대조_*.csv")), "첫날 리포트 생성"
-        assert sm.app_daily_hook("URL", "Sheet1", LEDGER_ROWS, today="2026-11-24", client=cl1, **sync, **kw) \
-            == sm.GATE_DONE
-        cl2 = FakeClient()
-        sm.app_daily_hook("URL", "Sheet1", LEDGER_ROWS, today="2026-11-25", client=cl2,
-                          now=datetime(2026, 11, 25, 18), on_applied=got.append, **sync, **kw)
-        assert len(cl2.writes) == 4 and len(cl2.backups) == 1 and len(got) == 1, "다음 날 = 자동 반영(백업 먼저)"
-        assert st[sm.K_FIRST_REPORT] == "2026-11-24" and st[sm.K_LAST_SYNC] == "2026-11-25", st
+        msg = sm.run_start_hook("URL", "Sheet1", LEDGER_ROWS, store=store, log=logs.append, client=cl1,
+                                now=datetime(2026, 12, 7, 0, 10), on_applied=got.append, **sync)
+        assert msg == "" and len(cl1.writes) == 4 and len(cl1.backups) == 1 and len(got) == 1, \
+            ("첫 동기화 날 = 바로 대장 반영(백업 먼저 · 리포트만 아님)", msg, cl1.writes)
+        assert cl1.backups[0][2] == 0 and store.get_password("shopA") == "newA", "백업 → 되쓰기 · credstore 도 갱신"
+        assert any("실행 시작마다 1번" in m for m in logs) and not any("리포트만" in m for m in logs), logs
+        assert list((Path(d) / "rep").glob("대조_*.csv")), "대조 리포트 생성"
+        cl2 = FakeClient()                                                   # 같은 날 다음 실행 = 다시 1번
+        assert sm.run_start_hook("URL", "Sheet1", LEDGER_ROWS, store=store, log=logs.append, client=cl2,
+                                 now=datetime(2026, 12, 7, 18, 0), **sync) == ""
+        assert len(fetched) == 2 and len(cl2.writes) == 4, ("같은 날이어도 실행 시작마다 1번", fetched, cl2.writes)
+
+        def boom(exc):
+            def f(s_, log):
+                raise exc
+            return f
+        cases = ((sm.ShopmineError("샵마인 서버 전부 실패 — 마지막 오류 x"), "서버 전부 실패"),
+                 (sm.ShopmineLoginRejected("거부"), sm.REJECTED_MSG), (RuntimeError("뜻밖"), "RuntimeError: 뜻밖"))
+        for exc, want in cases:                                              # 못 함 = ❌ 문구(실행은 안 멈춤)
+            cl = FakeClient()
+            msg = sm.run_start_hook("URL", "Sheet1", LEDGER_ROWS, store=store, log=logs.append, client=cl,
+                                    **dict(sync, fetch=boom(exc)))
+            assert "❌" in msg and want in msg and logs[-1] == msg and cl.writes == [], (exc, msg)
+        msg = sm.run_start_hook("URL", "Sheet1", [["계정아이디", "상품명"], ["shopA", "p"]], store=store,
+                                log=logs.append, client=FakeClient(), **sync)
+        assert "❌" in msg and "비밀번호 열" in msg, msg
         assert not any(v in m for m in logs for v in SM_VALUES + [SECRET]), "로그에 값 없음"
     assert sm.REPORT_DIR == "output/샵마인동기화"
-    ok("앱 훅 — 자격 없음 하루 1번 · 첫날 대조 리포트만(쓰기·백업 0) · 같은 날 다시 안 함 · 다음 날 자동 반영")
+    ok("실행 시작 훅 — 자격 없음 매 실행 ❌ · 첫날부터 반영(백업 먼저) · 같은 날도 실행마다 1번 · "
+       "서버 실패·거부·예외·비번 열 없음 = ❌ 문구(멈추지 않음) · 값 미노출")
+
+
+def test_run_summary_counts_shopmine_error():
+    # D-455 ③ 앱: 대장 읽을 때 난 샵마인 ❌ = 이 실행 [실행 결과 종합] 오류 집계(판정 = 확인 필요 · 수집은 계속)
+    from coupang_analytics import run_result as RR
+    for prep, judge, nerr in (([sm.NOCRED_MSG], "일부 실패 --> 확인 필요", 1), ([], "정상 완료", 0)):
+        lines: list = []
+        RR.PREP_ERRORS[:] = prep
+        try:
+            with RR.RunSummary(lines.append, ["acc1"], should_stop=lambda: False, rank={}) as log:
+                log("① 판매수집 진행")
+        finally:
+            RR.PREP_ERRORS.clear()
+        assert f"판정: {judge}" in lines and lines[-1].startswith(f"==> {judge}") and f"오류 {nerr} ·" in lines[-1], lines
+        assert (sm.NOCRED_MSG in "\n".join(lines)) == bool(prep), lines
+    ok("실행 결과 종합 — 샵마인 ❌ = '준비' 오류 1건·판정 확인 필요 · 동기화 됨 = 정상 완료")
+
+
+def test_settlement_cycle_once():
+    # D-455 ② 정산 회차 시작 = 비밀번호 저장·원장 반영 전에 1번 · 바뀐 대장 값을 넘김 · 회차 안 2번 안 돎 · 못 함 = 회차 종합 오류
+    import inspect
+    import os
+    sys.path.insert(0, str(ROOT / "tools"))
+    import settlement_download as TD
+    from coupang_analytics import settlement_runlog as RL
+    pre = inspect.getsource(TD._ledger_presync)
+    assert pre.index("_shopmine_sync(store, input_url, ledger)") < pre.index("_save_ledger_passwords(") \
+        < pre.index("RG.run_sync("), "샵마인 → 대장 비밀번호 저장 → 원장 반영 순서"
+    assert "CYCLE.rows += _shopmine_rows()" in inspect.getsource(TD._cycle_close)
+    real = (sm.fetch_shopmine_passwords, sm._gsheet_client, TD.log)
+    calls, logs, cl, old_cwd = [], [], FakeClient(), os.getcwd()
+    with tempfile.TemporaryDirectory() as d:
+        os.chdir(d)                                                          # 리포트 = 임시 폴더 output/(운용 폴더 미접촉)
+        store = CredStore(Path(d) / "c.json")
+        sm.store_login(sm.make_login("co1", "u1", SECRET), store)
+        ledger = ("Sheet1", [list(r) for r in LEDGER_ROWS], [[False] * 5 for _ in LEDGER_ROWS])
+        try:
+            sm.fetch_shopmine_passwords = lambda s_, log: (calls.append(1), dict(SHOPMINE))[1]
+            sm._gsheet_client = lambda url, s_: cl
+            TD.log = logs.append
+            TD.SHOPMINE_RESULT.clear()
+            out = TD._shopmine_sync(store, "URL", ledger)
+            assert out[0] == "Sheet1" and out[2] is ledger[2] and [r[3] for r in out[1][1:3]] == ["newA", "newA"], out[1]
+            assert len(cl.writes) == 4 and TD.SHOPMINE_RESULT == [""] and TD._shopmine_rows() == []
+            assert TD._shopmine_sync(store, "URL", ledger) is ledger and len(calls) == 1, "회차 안 2번 안 돎"
+            TD.SHOPMINE_RESULT.clear()                                       # 새 회차 · 서버 실패
+            sm.fetch_shopmine_passwords = lambda s_, log: (_ for _ in ()).throw(sm.ShopmineError("서버 전부 실패"))
+            assert TD._shopmine_sync(store, "URL", ledger) is ledger, "못 해도 정산은 그 대장으로 계속"
+            rows = TD._shopmine_rows()
+            assert len(rows) == 1 and rows[0]["결과"] == RL.FAIL and rows[0]["계정"] == "샵마인", rows
+            assert RL.verdict(rows) == "일부 실패 --> 확인 필요", "회차 종합 = 오류 집계(연속 실패 중단 아님)"
+            assert any("❌" in m and "서버 전부 실패" in m for m in logs), logs
+        finally:
+            sm.fetch_shopmine_passwords, sm._gsheet_client, TD.log = real
+            TD.SHOPMINE_RESULT.clear()
+            os.chdir(old_cwd)
+        assert not any(v in str(m) for m in logs for v in SM_VALUES + [SECRET]), "로그에 값 없음"
+    ok("정산 회차 — 비밀번호 저장·원장 반영 전 1번 · 바뀐 대장 값 넘김 · 회차 안 1번 · 못 함 = ❌·회차 종합 오류(정산 계속)")
 
 
 def test_settings_tab_ui():
@@ -535,7 +612,7 @@ def main():
     test_login_strips_fields()
     test_dry_run_no_write()
     test_no_pw_col_skips()
-    test_daily_gate_nocred_logs_once()
+    test_run_gate_nocred_every_run()
     test_refused_value_not_written()
     test_report_which_ledger_value()
     test_on_applied_reapplies_candidates()
@@ -543,7 +620,9 @@ def main():
     test_resolve_fields()
     test_login_rejected_marks_and_stops()
     test_proven_guard()
-    test_app_daily_hook_first_day_preview()
+    test_run_start_hook_each_run()
+    test_run_summary_counts_shopmine_error()
+    test_settlement_cycle_once()
     test_settings_tab_ui()
     print("통과 — 실 API·실 자격 없이 결정적. 비번 평문 비노출 확인.")
 

@@ -3694,6 +3694,7 @@ def p69_ledger_presync():
         credstore.CredStore = lambda *a, **k: st["store"]
         TD.log = lines.append
         os.chdir(tmpdir.name)
+        TD.SHOPMINE_RESULT.clear()             # D-455 샵마인 동기화 = 회차 1번(가짜 저장소에 자격 없음 = ❌ · 정산은 계속)
         TD._ledger_presync()
         assert st["reads"] == 1, ("관리대장 읽기 = 1번(원장 반영·비밀번호 같은 rows)", st["reads"])
         (url, store, got, kw), = st["syncs"]
@@ -3723,8 +3724,10 @@ def p69_ledger_presync():
         cfg["settlement/account_source"], st["syncs"], st["store"] = "file", [], Store()
         TD._ledger_presync()
         assert st["syncs"] == [] and st["store"].d.get("acc1") == "pw-one", "옛 계정 파일 출처 = 비밀번호만 저장(원장 반영 없음)"
+        assert sum("[샵마인] ❌ 자격 없음" in str(m) for m in lines) == 1, ("샵마인 동기화 = 회차 1번(바퀴 재시도 때 다시 안 함)", lines)
     finally:
         appconfig.get, IL.read_ledger_rows, gsheet_api.GSheetClient, RG.run_sync, credstore.CredStore, TD.log = olds
+        TD.SHOPMINE_RESULT.clear()
         os.chdir(old_cwd)
         tmpdir.cleanup()
     # watch 회차: 첫 바퀴 계정 읽기 전 1회 · 실패 = 그 바퀴 안 돌고 5분 뒤 다시 · 성공 뒤 바퀴들은 다시 안 함
