@@ -3685,4 +3685,4 @@ umpy`) · 우리 코드는 numpy 를 직접 안 씀 · 정산 바퀴 끝 '남는
 - 근거: D-454 · 운용 PC 에 지난 로그인 성공값 기록(`_로그인실패.json` ok_fp) 46계정이 이미 있어 첫날 리포트만(D-388 — 성공값 기억을 남기려던 것)이 필요 없음(사실) · 자격 없음 안내가 로그 한 줄이라 11-23~12-07 2주간 안 보였음(사실).
 - 버린 대안: 첫날 리포트 유지 · 하루 1회 유지 · 동기화 실패 때 실행 중단(수집·정산까지 멈춰 손해).
 - 영향 범위: `src/coupang_analytics/shopmine_sync.py`(app_daily_hook·daily_gate) · `ui/app_qt.py`(_maybe_shopmine_sync·실행 요약·안내) · 정산 회차 시작 경로 · `tools/verify_shopmine_sync_offline.py`.
-- 상태: ACTIVE
+- 상태: ACTIVE (구현 = 브랜치 커밋 `456b71f` · 병합 R268 `d2677f3`)
