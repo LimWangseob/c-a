@@ -192,6 +192,7 @@ def _ledger_presync() -> None:
         ledger = IL.read_ledger_rows(input_url, store=store)
     except Exception as exc:   # 링크·권한·인터넷 — 이유를 그대로 남기고 그 바퀴 중단
         raise LedgerSyncError(f"관리대장 읽기 실패 — {exc.__class__.__name__}: {str(exc)[:150]}") from exc
+    ledger = _shopmine_sync(store, input_url, ledger)   # D-455 ② 비밀번호 저장·원장 반영보다 먼저(바뀐 대장 값으로 둘 다)
     _save_ledger_passwords(store, IL.parse_password_candidates(ledger[1]))
     if (appconfig.get("settlement/account_source", "") or "registry").strip() == "file":
         log("  [원장] 정산 계정 출처 = 계정 파일 — 원장 반영 안 함(비밀번호만 저장)")
@@ -205,6 +206,32 @@ def _ledger_presync() -> None:
                     judge=_rename_judge(store))
     except Exception as exc:   # 잠금 대기 초과·계정 급감 보호·시트 오류 등 — 반영 안 된 원장으로 정산하지 않음
         raise LedgerSyncError(f"관리대장 → 원장 반영 실패 — {exc.__class__.__name__}: {str(exc)[:150]}") from exc
+
+
+SHOPMINE_RESULT: list[str] = []   # D-455 회차 샵마인 동기화 결과 — [] 아직 안 함 · [''] 함 · ['❌ …'] 못 함(watch 1프로세스 = 1회차)
+
+
+def _shopmine_sync(store, url: str, ledger: tuple) -> tuple:
+    """D-455 ② — 정산 회차 시작 때 샵마인 비밀번호 동기화 1번(앱과 같은 shopmine_sync.run_start_hook · 첫날부터 대장 반영 ·
+    안전장치 ②⑤ 그대로). 대장을 고쳤으면 고친 값 격자로 돌려줘 뒤의 비밀번호 저장·원장 반영이 새 값을 쓴다.
+    회차당 1번(대장 반영 실패로 바퀴를 다시 해도 다시 안 함) · 못 함 = ❌ 로그 + 회차 [실행 결과 종합] 오류 · 정산은 계속(D-455 ③)."""
+    if SHOPMINE_RESULT:
+        return ledger
+    from coupang_analytics import shopmine_sync as SM
+    box = [ledger]
+    SHOPMINE_RESULT.append(SM.run_start_hook(
+        url, ledger[0], ledger[1], store=store, log=log,
+        on_applied=lambda rows: box.__setitem__(0, (ledger[0], rows, *ledger[2:]))))
+    return box[0]
+
+
+def _shopmine_rows() -> list[dict]:
+    """회차 종합 재료 — 샵마인 동기화 못 함 = 실패 1줄(계정 칸 '샵마인' · 판정 = 일부 실패 --> 확인 필요 · D-455 ③)."""
+    err = SHOPMINE_RESULT[0] if SHOPMINE_RESULT else ""
+    if not err:
+        return []
+    return [dict(dict.fromkeys(RL.FIELDS, ""), 시각=f"{datetime.now():%Y-%m-%d %H:%M:%S}", 계정="샵마인",
+                 단계="비밀번호 동기화(D-455)", 결과=RL.FAIL, 사유=err[:200])]
 
 
 def _save_ledger_passwords(store, cands: dict) -> None:
@@ -1681,6 +1708,7 @@ def _cycle_close(status: str, reason: str, *, stopped: bool = False) -> None:
     if not CYCLE.passes:
         LOG.heartbeat(status, reason)
         return
+    CYCLE.rows += _shopmine_rows()            # 샵마인 비밀번호 동기화 못 함 = 회차 오류(D-455 ③ · 정산은 계속함)
     lines = RL.result_block(CYCLE, pending=_pending_jobs(), suspended=_suspended_pending(), stopped=stopped, note=reason,
                             title=f"실행 결과 종합 — 이번 회차 {CYCLE.passes}바퀴")
     lines[-1:-1] = [MEMLOG.summary(), *(TRIES.summary_lines() if TRIES else [])]   # D-346 ④ 최고 메모리 · D-373 더 시도 안 한 항목

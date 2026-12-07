@@ -247,6 +247,12 @@ class App(RegistryPanelMixin, StockPanelMixin, ProxyPanelMixin, SettlementStatus
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         root.addWidget(self._header())
+        self.shopmine_alert = QtWidgets.QLabel()   # 샵마인 비밀번호 동기화 못 함 = 화면 위 빨간 안내(D-455 ③ · 되면 숨김)
+        self.shopmine_alert.setWordWrap(True)
+        self.shopmine_alert.setStyleSheet("color:#b91c1c; background:#FEE2E2; border:1px solid #FCA5A5;"
+                                          "font-weight:700; padding:8px 14px;")
+        self.shopmine_alert.setVisible(False)
+        root.addWidget(self.shopmine_alert)
         self.tabs = QtWidgets.QTabWidget()
         # 탭 ↔ 진행 로그를 위아래 나눔막대(splitter)로 — 고정 높이(예전 360px)는 설정·정산 탭 하단을 잘랐다.
         # 로그가 숨으면 탭이 전체 높이를 쓰고, 로그가 보이면 처음 한 번 탭 ~400px·로그 나머지(사용자가 끌어 조절).
@@ -1300,7 +1306,7 @@ class App(RegistryPanelMixin, StockPanelMixin, ProxyPanelMixin, SettlementStatus
             self.log(f"[입력] ⚠ 체험단 시트 읽기 실패 — 체험단 시작일은 지난 값 유지({exc.__class__.__name__}): {exc}")
         self._set_input_list(il, f"[구글시트] {title}")
         self._apply_pw_candidates(parse_password_candidates(rows))
-        self._maybe_shopmine_sync(url, title, rows)   # 하루 1회 샵마인 서버 현재 비번 대조·갱신(D-195·비치명)
+        self._maybe_shopmine_sync(url, title, rows)   # 대장 읽을 때마다 샵마인 현재 비번 대조·반영(D-195·D-455 · 못 하면 ❌·실행 계속)
         self._maybe_account_suspend(url, title, rows, strike_grid)   # 정지 계정 대장 취소선 표기(D-199·비치명)
         if not persist:
             return True
@@ -1311,20 +1317,18 @@ class App(RegistryPanelMixin, StockPanelMixin, ProxyPanelMixin, SettlementStatus
         return True
 
     def _maybe_shopmine_sync(self, url: str, sheet: str, rows: list) -> None:
-        """하루 1회 샵마인 서버에서 쿠팡 위탁 계정 '현재 비밀번호'를 받아 관리대장과 대조·갱신(D-195).
+        """관리대장을 읽을 때마다(= 실행 시작마다 1번 · 무인 00:10·사람 실행·06:00·08:00) 샵마인 서버에서 쿠팡 위탁 계정
+        '현재 비밀번호'를 받아 관리대장과 대조·반영(D-195·D-455 — 첫 동기화 날부터 반영 · 안전장치 ②⑤ 그대로).
 
-        담당자가 샵마인만 고쳐 어긋난 대장 비번을 샵마인 현재값(진실 소스)으로 맞춘다. 순서 = `shopmine_sync.app_daily_hook`
-        (자격 없음/거부 = 하루 1번 안내 · 오늘 이미 함 = 안 함 · **첫날 = 대조 리포트만 · 다음 날부터 자동 반영** D-389).
-        대장을 고쳤으면 비밀번호 후보를 그 자리에서 다시 반영(T-160 ④). 실패는 **비치명** — 로그만 남기고
-        ①②③·정산은 그대로 진행한다(보조 기능이 그날 수집을 막지 않게). 자격 저장 = 설정 탭 '샵마인 로그인 입력'."""
-        try:
-            st = QtCore.QSettings("coupang-analytics", "ui")
-            shopmine_sync.app_daily_hook(
-                url, sheet, rows, store=self.creds_store, today=datetime.now().strftime("%Y-%m-%d"),
-                get_state=lambda k: st.value(k, "", type=str), set_state=_cfg_save_shared, log=self.log,
-                on_applied=lambda new_rows: self._apply_pw_candidates(parse_password_candidates(new_rows)))
-        except Exception as exc:                         # noqa: BLE001  보조 기능 — 사유만 남기고 본 실행 계속
-            self.log(f"[샵마인] 동기화 건너뜀(비치명·{exc.__class__.__name__}): {exc}")
+        담당자가 샵마인만 고쳐 어긋난 대장 비번을 샵마인 현재값(진실 소스)으로 맞춘다. 대장을 고쳤으면 비밀번호 후보를
+        그 자리에서 다시 반영(T-160 ④). 못 함(자격 없음·거부·서버 실패·예외) = ❌ 로그 + 이 실행 [실행 결과 종합] 오류 +
+        화면 위 빨간 안내 — ①②③·정산은 계속(D-455 ③). 자격 저장 = 설정 탭 '샵마인 로그인 입력'."""
+        msg = shopmine_sync.run_start_hook(
+            url, sheet, rows, store=self.creds_store, log=self.log,
+            on_applied=lambda new_rows: self._apply_pw_candidates(parse_password_candidates(new_rows)))
+        run_result.PREP_ERRORS[:] = [msg] if msg else []
+        self.shopmine_alert.setText("❌ 샵마인 " + msg.removeprefix("[샵마인] ❌ ") if msg else "")
+        self.shopmine_alert.setVisible(bool(msg))
 
     def _maybe_account_suspend(self, url: str, sheet: str, rows: list, strike_grid: list) -> None:
         """로그인 때 감지해 둔 정지(승인 반려) 계정을 관리대장 계정아이디 취소선으로 표기(D-199·비치명).

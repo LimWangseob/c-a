@@ -26,6 +26,9 @@ TITLE = "===== [실행 결과 종합] ====="
 HALTED = "도중 오류로 멈춤"   # 실행을 멈춘 예외가 난 단계(T-29 — 옛 = '함'·'수집 성공 ?/N')
 CLOSED = "사람이 창을 닫아 멈춤"   # 실행 도중 앱 창을 닫음(T-47 — 옛 = 로그가 그냥 끊김)
 ACTIVE: list = []   # 지금 도는 RunSummary — 앱 창이 닫힐 때 종합을 바로 남김(close_now · T-47)
+# 실행 시작 전(관리대장 읽을 때) 생긴 '❌' 줄 — 샵마인 비밀번호 동기화 못 함(D-455 ③). 앱이 대장 읽을 때마다 갈아 쓰고
+# RunSummary 가 시작 때 '준비' 단계 오류로 넣는다(실행은 계속 · 판정 = 일부 실패 --> 확인 필요).
+PREP_ERRORS: list[str] = []
 
 
 def is_error(stage: str, msg: str) -> bool:
@@ -81,7 +84,9 @@ class RunSummary:
 
     def __enter__(self) -> RunSummary:
         LAST_SALES.clear()
-        ML.APP.reset()                        # 그날 최고·⚠ 횟수 = 이번 실행 것만(앱은 상시 가동)
+        if PREP_ERRORS:                       # 실행 시작 때 대장 읽으며 난 ❌(샵마인 동기화 D-455) = 이 실행 오류
+            self.errors.setdefault(PREP, []).extend(PREP_ERRORS)
+        ML.APP.reset()                       # 그날 최고·⚠ 횟수 = 이번 실행 것만(앱은 상시 가동)
         ACTIVE.append(self)
         return self
 
@@ -225,4 +230,4 @@ def _unmatched_tail(items: list[str]) -> str:
     return f"{UNMATCHED} {len(items)} · " if items else ""
 
 
-__all__ = ["ACTIVE", "LAST_SALES", "RunSummary", "is_error", "verdict"]
+__all__ = ["ACTIVE", "LAST_SALES", "PREP_ERRORS", "RunSummary", "is_error", "verdict"]
