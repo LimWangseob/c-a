@@ -16,6 +16,8 @@ http 접속하므로 스크립트도 같은 방식(ProxyHandler({}))으로 서�
 - 호출은 실행 시작마다 1번(앱 실행·정산 회차 · 하루 2~4번 수준 D-455) 저빈도. 본인 계정·본인 데이터. 샵마인 약관상 비공식 접근 제한 가능성(1회 안내함).
 - 관리대장 = 마스터(D-134). 쓰기는 비밀번호 열의 해당 계정 행에 RAW(값 그대로)로, 샵마인 현재값이 **비어 있지 않을
   때만**(빈 값으로 덮지 않음) · 샵마인에만 있는 계정은 행을 자동 추가하지 않고 리포트만 한다(대장은 상품별 구조).
+- 샵마인에만 있는 계정 중 정산 계정(셀독원장·정산전용계정 시트)은 원장 비밀번호 칸·정산 로그인 후보를 같은 규칙으로 갱신(D-456 ·
+  shopmine_registry).
 
 게이트: `tools/verify_shopmine_sync_offline.py`(DPAPI 왕복·필드 탐색·대조 분류·되쓰기·credstore 갱신 — 실 API·실
 자격 없이 결정적). 실서버 discover/sync 는 사용자 자격으로 1회 확인(tools/shopmine_sync.py).
@@ -65,6 +67,12 @@ ST_LED_ONLY = "대장에만(샵마인 없음)"
 ST_SM_EMPTY = "샵마인 비번 없음"
 ST_SM_REFUSED = "샵마인값=24시간 안 쿠팡 거부값(대장 안 덮음)"   # T-160 안전장치 ②
 ST_LED_PROVEN = "대장값=지난 로그인 성공값(대장 안 덮음)"      # D-389 안전장치 ⑤ — 쿠팡에서 맞다고 확인된 값을 지키기
+# 관리대장에 없는 정산 계정(원장·정산전용계정 시트 · D-456)
+ST_REG_MATCH = "같음(원장)"
+ST_REG_DIFF = "다름→원장갱신"
+ST_REG_REFUSED = "샵마인값=24시간 안 쿠팡 거부값(원장 안 덮음)"
+ST_REG_PROVEN = "원장값=지난 로그인 성공값(원장 안 덮음)"
+_REG_KEPT = {ST_SM_REFUSED: ST_REG_REFUSED, ST_LED_PROVEN: ST_REG_PROVEN}
 
 # 실행 시작 훅 판정(D-455 — 자격 없음·거부를 조용히 건너뛰지 않음 · 매 실행 ❌)
 GATE_RUN = "run"
@@ -375,6 +383,23 @@ def classify(shopmine: dict[str, str], ledger_cands: dict[str, list], refused=No
     return out
 
 
+def classify_registry(shopmine: dict[str, str], reg_values: dict[str, set], refused=None,
+                      proven=None) -> dict[str, str]:
+    """관리대장에 없는 정산 계정 대조(D-456) — 관리대장과 같은 규칙. reg_values = {계정ID: 정산 로그인이 넣을 수 있는 값들
+    (원장 칸 + 이 PC 로그인 후보 값1)}. 샵마인 값 빔 = 안 씀 · 전부 현재값 = 같음 · 안전장치 ②⑤ = 안 덮음 · 아니면 원장갱신."""
+    out: dict[str, str] = {}
+    for aid, vals in reg_values.items():
+        sm = (shopmine.get(aid) or "").strip()
+        if not sm:
+            out[aid] = ST_SM_EMPTY
+        elif vals == {sm}:
+            out[aid] = ST_REG_MATCH
+        else:
+            kept = _kept_status(aid, sm, vals, refused, proven)
+            out[aid] = _REG_KEPT[kept] if kept else ST_REG_DIFF
+    return out
+
+
 def updates_to_apply(shopmine: dict[str, str], ledger_cands: dict[str, list],
                      refused=None, proven=None) -> list[tuple[str, str, list[int]]]:
     """갱신할 계정 목록 [(계정ID, 샵마인현재값, 되쓸 대장 행들)] = classify 가 '다름→대장갱신'으로 본 계정 — 대장에 있고 ·
@@ -472,7 +497,8 @@ def _gsheet_client(url: str, store):
 
 def run_daily_sync(url: str, sheet: str, rows: list, *, store, client=None, fetch=None,
                    log=print, now: datetime | None = None, out_dir: str = REPORT_DIR,
-                   apply: bool = True, refused=None, proven=None, on_applied=None) -> dict:
+                   apply: bool = True, refused=None, proven=None, on_applied=None,
+                   registry_url: str = "", registry_client=None) -> dict:
     """동기화 본체(실행 시작마다 1번 D-455) — 샵마인 현재 비번 수신 → 관리대장 대조 → 리포트 + 불일치 자동 갱신.
 
     fetch: 테스트/주입용 `fetch(store, log) -> {계정ID: 비번}`(None 이면 실 서버). client: 구글시트 클라이언트
@@ -481,7 +507,9 @@ def run_daily_sync(url: str, sheet: str, rows: list, *, store, client=None, fetc
     T-160 안전장치: refused(계정ID, 값)(기본 = 쿠팡 로그인 24시간 거부 지문 login_today.refused_today)가 참인 샵마인 값은
     대장을 덮지 않고 ⚠ 로그 · 리포트에 샵마인 값 = 대장 값1/값2/다름 · on_applied(되쓴 뒤 값 격자) = 앱이 비밀번호 후보를
     그 자리에서 다시 반영(되쓴 게 있을 때만 부름). D-389 ⑤: proven(계정ID, 값)(기본 = 지난 자동입력 로그인 성공값
-    login_today.proven_ok) — 대장에 성공값이 있고 샵마인 값이 그 값이 아니면 대장을 덮지 않고 ⚠ 로그."""
+    login_today.proven_ok) — 대장에 성공값이 있고 샵마인 값이 그 값이 아니면 대장을 덮지 않고 ⚠ 로그.
+    D-456: registry_url(원장 링크)이 있으면 '샵마인에만(대장 없음)' 계정 중 정산 계정의 원장 비밀번호 칸·정산 로그인 후보도
+    같은 규칙으로 갱신(관리대장 반영 뒤 · 원장 단계가 실패해도 관리대장 반영·리포트는 남기고 끝에 ShopmineError)."""
     now = now or datetime.now()
     if refused is None or proven is None:
         from . import login_today
@@ -493,7 +521,6 @@ def run_daily_sync(url: str, sheet: str, rows: list, *, store, client=None, fetc
         log("[샵마인] 관리대장에서 비밀번호 열을 찾지 못해 대조 건너뜀")
         return {"skipped": "no_pw_col"}
     classified = classify(shopmine, cands, refused, proven)
-    report = write_report(classified, out_dir, now, ledger_value_label(shopmine, cands))
     for aid, st in classified:
         if st in _KEPT_LOG:
             log(f"[샵마인] ⚠ {aid}: {_KEPT_LOG[st]} — 관리대장을 덮지 않음(샵마인 값을 확인해 주세요)")
@@ -505,9 +532,47 @@ def run_daily_sync(url: str, sheet: str, rows: list, *, store, client=None, fetc
         n_cell = apply_updates(cl, sheet, pw_col, plan, store, log)
         if on_applied is not None:
             on_applied(rows_with_plan(rows, plan))
-    note = "" if apply else f"  ※ 미리보기(dry-run) — 관리대장에 쓰지 않음(갱신 예정 {len(plan)}건)"
-    log(_summary_line(classified, n_cell, report) + note)
-    return {"accounts": len(classified), "updated": len(plan), "cells": n_cell, "report": str(report)}
+    reg_st, reg_cells, reg_err = _registry_step(registry_url, registry_client, shopmine, classified, store=store,
+                                                now=now, log=log, apply=apply, refused=refused, proven=proven)
+    classified = [(aid, reg_st.get(aid, st)) for aid, st in classified]
+    report = write_report(classified, out_dir, now, ledger_value_label(shopmine, cands))
+    reg_plan = sum(st == ST_REG_DIFF for st in reg_st.values())
+    log(_summary_line(classified, n_cell, report) + _summary_note(registry_url, reg_cells, apply, len(plan), reg_plan))
+    if reg_err:
+        raise ShopmineError(f"원장(관리대장에 없는 정산 계정) 비밀번호 반영 실패 — {reg_err} · 관리대장 반영은 끝남")
+    return {"accounts": len(classified), "updated": len(plan), "cells": n_cell, "report": str(report),
+            "reg_updated": reg_plan, "reg_cells": reg_cells}
+
+
+def _summary_note(registry_url: str, reg_cells: int, apply: bool, n_plan: int, reg_plan: int) -> str:
+    note = f" · 원장 갱신 {reg_cells}칸" if registry_url else ""
+    if not apply:
+        note += f"  ※ 미리보기(dry-run) — 관리대장·원장에 쓰지 않음(갱신 예정 대장 {n_plan}건 · 원장 {reg_plan}건)"
+    return note
+
+
+def _registry_step(registry_url: str, registry_client, shopmine: dict, classified: list, *, store, now, log,
+                   apply: bool, refused, proven) -> tuple[dict, int, str]:
+    """D-456 — '샵마인에만(대장 없음)' 계정을 원장(정산 계정)과 대조·반영 → (상태, 바꾼 원장 칸 수, 실패 사유|'').
+    원장 링크 없음·대상 없음 = 아무것도 안 함. 실패는 사유로 돌려준다(관리대장 반영·리포트는 이미 함)."""
+    aids = [aid for aid, st in classified if st == ST_SM_ONLY]
+    if not (registry_url and aids):
+        return {}, 0, ""
+    from . import shopmine_registry
+    from .registry_core import RegistryIntegrityError
+    try:
+        status, n = shopmine_registry.sync_registry(
+            registry_client or _gsheet_client(registry_url, store), shopmine, aids, store=store, now=now, log=log,
+            apply=apply, refused=refused, proven=proven)
+    except RegistryIntegrityError:                   # 세부 문구에 원장 비밀번호 값이 들어갈 수 있음 — 값 없이 알림
+        return {}, 0, "원장 무결성 오류(원장 값과 이력이 어긋남 — 원장에 쓰지 않음 · 다음 원장 반영 로그 확인)"
+    except Exception as exc:                         # noqa: BLE001  ❌ 문구로 올림(호출부 D-455 ③)
+        return {}, 0, f"{exc.__class__.__name__}: {str(exc)[:200]}"
+    for aid, st in sorted(status.items()):
+        if st in (ST_REG_REFUSED, ST_REG_PROVEN):
+            log(f"[샵마인] ⚠ {aid}: {_KEPT_LOG[ST_SM_REFUSED if st == ST_REG_REFUSED else ST_LED_PROVEN]} — "
+                "원장을 덮지 않음(샵마인 값을 확인해 주세요)")
+    return status, n, ""
 
 
 def run_start_hook(url: str, sheet: str, rows: list, *, store, log, on_applied=None, **sync_kw) -> str:

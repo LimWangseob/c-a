@@ -217,11 +217,12 @@ def _shopmine_sync(store, url: str, ledger: tuple) -> tuple:
     회차당 1번(대장 반영 실패로 바퀴를 다시 해도 다시 안 함) · 못 함 = ❌ 로그 + 회차 [실행 결과 종합] 오류 · 정산은 계속(D-455 ③)."""
     if SHOPMINE_RESULT:
         return ledger
-    from coupang_analytics import shopmine_sync as SM
+    from coupang_analytics import appconfig, shopmine_sync as SM
     box = [ledger]
     SHOPMINE_RESULT.append(SM.run_start_hook(
         url, ledger[0], ledger[1], store=store, log=log,
-        on_applied=lambda rows: box.__setitem__(0, (ledger[0], rows, *ledger[2:]))))
+        on_applied=lambda rows: box.__setitem__(0, (ledger[0], rows, *ledger[2:])),
+        registry_url=appconfig.get("registry/url", "").strip()))   # D-456 관리대장에 없는 정산 계정 = 원장 비밀번호 칸
     return box[0]
 
 
