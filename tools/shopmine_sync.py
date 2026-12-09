@@ -75,7 +75,8 @@ def cmd_sync(a) -> None:
     sheet, rows, _ = read_ledger_rows(url, store=store)
     mode = "대조·리포트만(미리보기·쓰지 않음)" if a.dry_run else "대조·갱신"
     print(f"관리대장 '{sheet}' {len(rows)}행 읽음. 샵마인 서버에서 현재 비번 받아 {mode}…")
-    out = sm.run_daily_sync(url, sheet, rows, store=store, log=print, apply=not a.dry_run)
+    out = sm.run_daily_sync(url, sheet, rows, store=store, log=print, apply=not a.dry_run,
+                            registry_url=appconfig.get("registry/url", "").strip())   # D-456 정산 전용 계정 = 원장
     print(f"완료: {out}")
 
 

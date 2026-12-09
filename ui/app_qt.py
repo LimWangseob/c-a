@@ -1323,9 +1323,11 @@ class App(RegistryPanelMixin, StockPanelMixin, ProxyPanelMixin, SettlementStatus
         담당자가 샵마인만 고쳐 어긋난 대장 비번을 샵마인 현재값(진실 소스)으로 맞춘다. 대장을 고쳤으면 비밀번호 후보를
         그 자리에서 다시 반영(T-160 ④). 못 함(자격 없음·거부·서버 실패·예외) = ❌ 로그 + 이 실행 [실행 결과 종합] 오류 +
         화면 위 빨간 안내 — ①②③·정산은 계속(D-455 ③). 자격 저장 = 설정 탭 '샵마인 로그인 입력'."""
+        reg_url = QtCore.QSettings("coupang-analytics", "ui").value(registry_ui.KEY_URL, "", type=str).strip()
         msg = shopmine_sync.run_start_hook(
             url, sheet, rows, store=self.creds_store, log=self.log,
-            on_applied=lambda new_rows: self._apply_pw_candidates(parse_password_candidates(new_rows)))
+            on_applied=lambda new_rows: self._apply_pw_candidates(parse_password_candidates(new_rows)),
+            registry_url=reg_url)   # D-456 관리대장에 없는 정산 계정 = 원장 비밀번호 칸·정산 로그인 후보
         run_result.PREP_ERRORS[:] = [msg] if msg else []
         self.shopmine_alert.setText("❌ 샵마인 " + msg.removeprefix("[샵마인] ❌ ") if msg else "")
         self.shopmine_alert.setVisible(bool(msg))

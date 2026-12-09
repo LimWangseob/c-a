@@ -9,6 +9,8 @@ D-389(소유자 2026-11-23 '내가 별도 작업 없이 진행되도록 수정�
 discover 자동(필드 대소문자·0건·없음) · 샵마인 로그인 거부 = 표시 후 다시 입력 전까지 재시도 안 함 ·
 D-455: 첫 동기화 날부터 반영 · 실행 시작마다 1번(앱 대장 읽기·정산 회차) · 못 함 = ❌(앱 종합·빨간 안내·정산 회차 종합) ·
 ⑤ 대장 값 = 지난 로그인 성공값이고 샵마인 값은 아니면 대장 안 덮음 · 설정 탭 화면(비번 칸 가림·값 미노출).
+D-456: '샵마인에만(대장 없음)' 정산 계정 = 원장(셀독원장 모든 줄+계정이력 · 정산전용계정 칸)·정산 로그인 후보 갱신 ·
+안전장치 3종 · 원장 파일 안 백업 탭 먼저 · 줄 추가 없음 · 원장 실패 = 관리대장 반영 유지+❌ · 앱·정산 같은 함수.
 
     python tools/verify_shopmine_sync_offline.py
 """
@@ -185,7 +187,8 @@ def test_run_daily_sync_end_to_end():
             "URL", "Sheet1", LEDGER_ROWS, store=store, client=cl,
             fetch=lambda s, log: dict(SHOPMINE), log=lambda m: None,
             now=datetime(2026, 11, 10, 18, 0, 0), out_dir=str(Path(d) / "rep"))
-        assert out == {"accounts": 6, "updated": 2, "cells": 4, "report": out["report"]}, out
+        assert out == {"accounts": 6, "updated": 2, "cells": 4, "report": out["report"],
+                       "reg_updated": 0, "reg_cells": 0}, out
         assert len(cl.writes) == 4
         assert len(cl.backups) == 1, "변경 전 관리대장 백업(탭 복제) 1회"
         src, name, writes_at_backup = cl.backups[0]
@@ -243,7 +246,8 @@ def test_dry_run_no_write():
             "URL", "Sheet1", LEDGER_ROWS, store=store, client=cl,
             fetch=lambda s, log: dict(SHOPMINE), log=lambda m: None,
             now=datetime(2026, 11, 10), out_dir=str(Path(d) / "rep"), apply=False)
-        assert out == {"accounts": 6, "updated": 2, "cells": 0, "report": out["report"]}, out
+        assert out == {"accounts": 6, "updated": 2, "cells": 0, "report": out["report"],
+                       "reg_updated": 0, "reg_cells": 0}, out
         assert cl.writes == [], "dry-run 은 관리대장에 쓰지 않아야 함"
         assert cl.backups == [], "dry-run 은 백업 탭도 안 만든다(변경 안 하니까)"
         assert not store.get_password("shopA"), "dry-run 은 credstore 도 안 건드림"
@@ -513,7 +517,8 @@ def test_settlement_cycle_once():
     assert pre.index("_shopmine_sync(store, input_url, ledger)") < pre.index("_save_ledger_passwords(") \
         < pre.index("RG.run_sync("), "샵마인 → 대장 비밀번호 저장 → 원장 반영 순서"
     assert "CYCLE.rows += _shopmine_rows()" in inspect.getsource(TD._cycle_close)
-    real = (sm.fetch_shopmine_passwords, sm._gsheet_client, TD.log)
+    from coupang_analytics import appconfig
+    real = (sm.fetch_shopmine_passwords, sm._gsheet_client, TD.log, appconfig.get)
     calls, logs, cl, old_cwd = [], [], FakeClient(), os.getcwd()
     with tempfile.TemporaryDirectory() as d:
         os.chdir(d)                                                          # 리포트 = 임시 폴더 output/(운용 폴더 미접촉)
@@ -523,6 +528,7 @@ def test_settlement_cycle_once():
         try:
             sm.fetch_shopmine_passwords = lambda s_, log: (calls.append(1), dict(SHOPMINE))[1]
             sm._gsheet_client = lambda url, s_: cl
+            appconfig.get = lambda k, d="": ""                               # 원장 링크 없음(이 PC 설정 미접촉 · 원장 단계 = 별도 시험)
             TD.log = logs.append
             TD.SHOPMINE_RESULT.clear()
             out = TD._shopmine_sync(store, "URL", ledger)
@@ -537,7 +543,7 @@ def test_settlement_cycle_once():
             assert RL.verdict(rows) == "일부 실패 --> 확인 필요", "회차 종합 = 오류 집계(연속 실패 중단 아님)"
             assert any("❌" in m and "서버 전부 실패" in m for m in logs), logs
         finally:
-            sm.fetch_shopmine_passwords, sm._gsheet_client, TD.log = real
+            sm.fetch_shopmine_passwords, sm._gsheet_client, TD.log, appconfig.get = real
             TD.SHOPMINE_RESULT.clear()
             os.chdir(old_cwd)
         assert not any(v in str(m) for m in logs for v in SM_VALUES + [SECRET]), "로그에 값 없음"
@@ -595,6 +601,157 @@ def test_settings_tab_ui():
     ok("설정 탭 — '샵마인 로그인 입력' 줄 · 비번 칸 가림 · 입력 즉시 DPAPI · 연결 확인 라벨 · 저장/거부 표시 · 배포 내보내기 제외")
 
 
+# ── D-456 관리대장에 없는 정산 계정 = 원장(셀독원장·정산전용계정 시트) 비밀번호 칸 ─────────────────────────────
+REG_SECRETS = ["liveOK", "stopNEW", "stale_old", "setNEW", "s_old", "e_old", "rNEW", "r_old", "pOK", "pOLD", "g1",
+               "stop_old", "led_new", "led_old"]
+REG_SHOPMINE = {
+    "liveA": "liveOK",     # 관리대장 계정 — 같음(원장 단계 대상 아님)
+    "stopA": "stopNEW",    # 셀독원장 관리중단(대장에 없음) 2줄 · 원장 stop_old · 이 PC 후보 stale_old → 원장갱신
+    "settle1": "setNEW",   # 정산전용계정 s_old → 원장갱신
+    "emptyX": "",          # 정산전용계정 e_old · 샵마인 빈 값 → 안 덮음
+    "refused1": "rNEW",    # 정산전용계정 r_old · 샵마인 값 = 24시간 안 쿠팡 거부값 → 안 덮음
+    "proven1": "pOLD",     # 정산전용계정 pOK = 지난 로그인 성공값 · 샵마인은 다른 값 → 안 덮음
+    "ghost": "g1",         # 원장 어디에도 없음 → '샵마인에만' 그대로(줄 추가 없음)
+}
+REG_LEDGER_ROWS = [HEADER, ["김", "L사", "liveA", "liveOK", "상품1"]]
+
+
+def _registry_fake():
+    """실제 원장 반영(registry_gsheet.run_sync)으로 만든 원장 — stopA = 관리중단(대장에서 빠짐) · 정산전용계정 4줄."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    import verify_registry_offline as VR
+    from coupang_analytics import registry_gsheet as RG, registry_settle as RS
+
+    class RegClient(VR.FakeClient):
+        def __init__(self):
+            super().__init__()
+            self.backups = []                    # (원본 탭, 백업 탭, 그 시점까지의 쓰기 수)
+
+        def duplicate_sheet(self, source_title, new_title):
+            self.backups.append((source_title, new_title, len(self.writes)))
+            self.grids[new_title] = [list(r) for r in self.grids[source_title]]
+            return 999
+
+    cl = RegClient()
+    live = VR.A("liveA", "김", "L사", "liveOK", products=[VR.P("상품1")])
+    stop = VR.A("stopA", "최", "S사", "stop_old", products=[VR.P("상품1"), VR.P("상품2")])
+    RG.run_sync(cl, VR.reader([live, stop]), now=VR.day(1), backup_dir=None, lock_path=VR.LOCK)
+    RG.run_sync(cl, VR.reader([live]), now=VR.day(2), backup_dir=None, lock_path=VR.LOCK)   # stopA 관리중단
+    RS.ensure_sheets(cl)
+    cl.write_values(RS.SHEET_SETTLE, [["관리중", "", "", "위탁", "정", aid, aid, pw, ""] for aid, pw in
+                                      (("settle1", "s_old"), ("emptyX", "e_old"), ("refused1", "r_old"),
+                                       ("proven1", "pOK"))], start="A2", raw=True)
+    cl.writes.clear()
+    return cl, VR, RG, RS
+
+
+def _main_pws(cl, aid):
+    from coupang_analytics import registry_model as M
+    main = cl.grids[M.SHEET_MAIN]
+    i, j = main[0].index("계정아이디"), main[0].index("비밀번호")
+    return [r[j] for r in main[1:] if r[i] == aid]
+
+
+def test_registry_settle_accounts():
+    # D-456 정산 전용 계정 갱신 · 안전장치 3종(빈 값·성공값·24시간 거부값) · 백업 탭 먼저 · 비번 비노출 · 줄 추가 없음
+    import os
+    from coupang_analytics import registry_history as RH
+    cl, VR, RG, RS = _registry_fake()
+    settle_rows = len(cl.grids[RS.SHEET_SETTLE])
+    old_cwd = os.getcwd()
+    with tempfile.TemporaryDirectory() as d:
+        os.chdir(d)                                                         # 원장 잠금 = 임시 폴더 output/
+        try:
+            store, logs = CredStore(Path(d) / "c.json"), []
+            store.set_password("stopA", "stale_old")                         # 관리대장에 있던 때의 옛 후보 값1
+            store.set_password(SA.alt_key("stopA"), "stale_old")
+            kw = dict(store=store, client=FakeClient(), fetch=lambda s_, log: dict(REG_SHOPMINE), log=logs.append,
+                      now=datetime(2026, 12, 9, 0, 10), out_dir=str(Path(d) / "rep"), registry_url="REG",
+                      registry_client=cl, refused=lambda a, p: (a, p) == ("refused1", "rNEW"),
+                      proven=lambda a, p: (a, p) == ("proven1", "pOK"))
+            dry = sm.run_daily_sync("URL", "Sheet1", REG_LEDGER_ROWS, apply=False, **kw)   # 미리보기 = 안 씀
+            assert cl.writes == [] and cl.backups == [] and store.get_password("stopA") == "stale_old", cl.writes
+            assert dry["reg_updated"] == 2 and dry["reg_cells"] == 0, dry
+            out = sm.run_daily_sync("URL", "Sheet1", REG_LEDGER_ROWS, **kw)
+        finally:
+            os.chdir(old_cwd)
+        st = dict(row.split(",")[:2] for row in Path(out["report"]).read_text(encoding="utf-8-sig").splitlines()[1:])
+        assert st == {"liveA": sm.ST_MATCH, "stopA": sm.ST_REG_DIFF, "settle1": sm.ST_REG_DIFF,
+                      "emptyX": sm.ST_SM_EMPTY, "refused1": sm.ST_REG_REFUSED, "proven1": sm.ST_REG_PROVEN,
+                      "ghost": sm.ST_SM_ONLY}, st
+        assert out["reg_updated"] == 2 and out["reg_cells"] == 3 and out["updated"] == 0, out
+        # 백업 탭 = 쓰는 두 시트만 · 어떤 원장 쓰기보다 먼저 · 같은 원장 파일 안(로컬 파일 없음)
+        assert [(s, n) for s, n, _ in cl.backups] == [("셀독원장", "백업_비번동기화_셀독원장_20261209_001000"),
+                                                      ("정산전용계정", "백업_비번동기화_정산전용계정_20261209_001000")]
+        assert all(w == 0 for _, _, w in cl.backups), cl.backups
+        assert sorted(p.name for p in Path(d).rglob("*") if p.is_file() and p.suffix not in (".lock", ".json")
+                      and p.parent.name != "rep") == [], "로컬 백업 없음"
+        # 셀독원장: 관리중단 계정 모든 줄 = 샵마인 값 · 계정이력 '수정·비밀번호' 1줄 · 무결성 유지
+        assert _main_pws(cl, "stopA") == ["stopNEW", "stopNEW"] and _main_pws(cl, "liveA") == ["liveOK"]
+        ah = cl.grids["계정이력"]
+        top = dict(zip(ah[0], ah[1]))
+        assert (top["계정아이디"], top["변동유형"], top["항목"], top["변경값"]) == ("stopA", "수정", "비밀번호", "stopNEW")
+        assert "D-456" in top["출처"], top
+        RH.check_integrity(RG.load_registry(cl))
+        RG.run_sync(cl, VR.reader([VR.A("liveA", "김", "L사", "liveOK", products=[VR.P("상품1")])]),
+                    now=datetime(2026, 12, 9, 18, 0), backup_dir=None, lock_path=VR.LOCK)   # 다음 원장 반영 = 그대로
+        assert _main_pws(cl, "stopA") == ["stopNEW", "stopNEW"], "원장 반영이 관리중단 계정 값을 되돌리지 않음"
+        # 정산전용계정: 갱신 1줄 · 안전장치 3종 = 그대로 · 줄 추가 없음
+        rows = {r[6]: r[7] for r in cl.grids[RS.SHEET_SETTLE][1:]}
+        assert rows == {"settle1": "setNEW", "emptyX": "e_old", "refused1": "r_old", "proven1": "pOK"}, rows
+        assert len(cl.grids[RS.SHEET_SETTLE]) == settle_rows and "ghost" not in rows
+        assert all(raw for _, _, raw in cl.writes), "원장 비밀번호 = RAW"
+        # 정산 로그인 후보: 옛 값1·값2 없이 샵마인 현재값 하나(D-190 순서 그대로)
+        assert store.get_password("stopA") == "stopNEW" and store.get_password(SA.alt_key("stopA")) == ""
+        assert store.get_password("settle1") == "setNEW" and not store.get_password("refused1")
+        assert SA.login_passwords(SA.SettleAccount("stopA", "S사", "stopNEW"), store)[0] == ["stopNEW"]
+        assert any("stopA" in m and "셀독원장 2줄" in m for m in logs), logs
+        assert any("refused1" in m and "원장을 덮지 않음" in m for m in logs), logs
+        text = Path(out["report"]).read_text(encoding="utf-8-sig") + "\n".join(logs)
+        for v in REG_SECRETS:
+            assert v not in text, f"리포트·로그에 비번 값 '{v}' 노출"
+    ok("D-456 정산 전용 계정 — 셀독원장(관리중단 모든 줄+계정이력·무결성)·정산전용계정 칸 갱신 · 로그인 후보 갱신 · "
+       "빈 값·성공값·24시간 거부값 안 덮음 · 백업 탭 먼저(원장 파일 안) · 줄 추가 없음 · 미리보기 안 씀 · 값 미노출")
+
+
+def test_registry_failure_keeps_ledger():
+    # 원장 단계 실패(무결성 어긋남·읽기 오류) = 원장에 안 씀 · 관리대장 반영은 끝남 · 실행 시작 훅 = ❌ 문구(멈추지 않음)
+    import os
+    cl, _VR, _RG, _RS = _registry_fake()
+    del cl.grids["계정이력"][2]                                             # 이력 줄 사라짐(번호 누락) = 무결성 오류
+    old_cwd = os.getcwd()
+    with tempfile.TemporaryDirectory() as d:
+        os.chdir(d)
+        try:
+            store, logs, led = CredStore(Path(d) / "c.json"), [], FakeClient()
+            sm.store_login(sm.make_login("co1", "u1", SECRET), store)
+            rows = [HEADER, ["김", "L사", "liveA", "led_old", "상품1"]]
+            msg = sm.run_start_hook("URL", "Sheet1", rows, store=store, log=logs.append, client=led,
+                                    fetch=lambda s_, log: dict(REG_SHOPMINE, liveA="led_new"),
+                                    out_dir=str(Path(d) / "rep"), registry_url="REG", registry_client=cl,
+                                    refused=lambda a, p: False, proven=lambda a, p: False)
+        finally:
+            os.chdir(old_cwd)
+        assert "❌" in msg and "원장" in msg and "무결성" in msg, msg
+        assert len(led.writes) == 1 and led.backups, "관리대장 반영은 끝남"
+        assert cl.writes == [] and cl.backups == [] and not store.get_password("stopA"), "어긋난 원장에 안 씀"
+        assert list((Path(d) / "rep").glob("대조_*.csv")), "리포트는 남김"
+        assert not any(v in m for m in logs for v in REG_SECRETS + [SECRET, "손수정"]), "로그에 값 없음(무결성 문구 포함)"
+    ok("D-456 원장 단계 실패 — 원장 안 씀·관리대장 반영·리포트 유지 · ❌ 문구(실행 계속)")
+
+
+def test_registry_wiring():
+    # 앱 실행·정산 회차 둘 다 같은 함수(run_start_hook)에 원장 링크를 넘김
+    import inspect
+    sys.path.insert(0, str(ROOT / "tools"))
+    import settlement_download as TD
+    assert 'registry_url=appconfig.get("registry/url"' in inspect.getsource(TD._shopmine_sync)
+    app = (ROOT / "ui" / "app_qt.py").read_text(encoding="utf-8")
+    body = app[app.index("def _maybe_shopmine_sync"):app.index("def _maybe_account_suspend")]
+    assert "registry_ui.KEY_URL" in body and "registry_url=reg_url" in body, "앱 훅 = 원장 링크 전달"
+    ok("D-456 연결 — 앱 대장 읽기·정산 회차 시작 둘 다 원장 링크를 같은 함수에 전달")
+
+
 def main():
     print("[verify_shopmine_sync_offline] 샵마인↔관리대장 동기화 오프라인 검증")
     LT.DEFAULT_DIR = tempfile.mkdtemp(prefix="sm_login_today_")   # 쿠팡 로그인 거부 기록 = 임시 폴더(운용 output 미접촉)
@@ -624,6 +781,9 @@ def main():
     test_run_summary_counts_shopmine_error()
     test_settlement_cycle_once()
     test_settings_tab_ui()
+    test_registry_settle_accounts()
+    test_registry_failure_keeps_ledger()
+    test_registry_wiring()
     print("통과 — 실 API·실 자격 없이 결정적. 비번 평문 비노출 확인.")
 
 
