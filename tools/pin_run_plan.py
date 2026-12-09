@@ -494,6 +494,72 @@ def pin_today_blank_next_day_catchup():
         _st.write_run_stage, _st.mark_run_day = orig_w, orig_m
 
 
+def _proxy_down_at(calls: list, down: set):
+    """가짜 ③ 을 감싸 down 회차(1부터)에 '프록시 연결 장애 30번 연속 멈춤'처럼 LAST_RANK proxy_down + ❌ 1줄(실제 줄은 pin_login_ranks K5)."""
+    track = _st.track_ranks_stage
+
+    def wrap(**k):
+        r = track(**k)
+        if calls.count("③") in down:
+            k["on_log"]("  ❌ [순위] 프록시 연결 장애로 순위 중단 · 못 잰 키워드 3개 (연결 장애 30번 연속)")
+            _st.LAST_RANK["proxy_down"] = True
+        return r
+    _st.track_ranks_stage = wrap
+
+
+def pin_proxy_down_next_stage():
+    print("[핀 P19] ③ 프록시 연결 장애 30번 연속 멈춤 → 재고 역기록(다음 단계)으로 · 같은 실행 빈 칸 재시도·지난 칸 보충 안 함 · "
+          "종합 오류 현황에 ❌ 1줄 · days[오늘] = 'ranks' → 다음 실행 보충 대상 · 보충 도중 멈추면 남은 날 안 함 (D-457)")
+    import json
+    import tempfile
+    from datetime import date, timedelta
+    t = date.today()
+    d = lambda n: (t - timedelta(days=n)).isoformat()   # noqa: E731
+    orig = (_st.read_last_run_stage, _st.write_run_stage, _st.mark_run_day)
+    try:
+        # ① 오늘 ③ 이 멈춤(빈 칸 3) · 못 끝낸 지난 날 2개가 있어도 보충 안 함
+        from coupang_analytics import pipeline_paths as PP
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / PP._RUN_STAGE_JSON
+            hist = {"date": d(1), "stage": "ranks", "days": {d(1): "ranks", d(2): "sales"}}
+            f.write_text(json.dumps(hist), encoding="utf-8")
+            calls, _, stop = _fake_result_stages(unfilled=(3, 0, 0))
+            _proxy_down_at(calls, {1})
+            _st.read_last_run_stage = lambda: hist
+            _st.write_run_stage = lambda s, **k: PP.write_run_stage(s, tmp, **k)
+            _st.mark_run_day = lambda dd, s, **k: PP.mark_run_day(dd, s, tmp)
+            logs: list = []
+            run_stages(None, StagePlan(), ai_key="k", naver=None, date_from=DF, date_to=DT, date_label=DL,
+                       get_password=lambda a: None, carry=True, should_stop=stop, on_log=logs.append)
+            _check(calls == ["①", "②", "③", "재고", "회사재고"], f"멈춘 뒤 재고 역기록으로 · 재시도·보충 ③ 없음 {calls}")
+            _check(any("프록시 연결 장애로 멈춰 재시도 안 함" in m for m in logs)
+                   and any("지난 칸 보충 2일 — 프록시 연결 장애로" in m for m in logs), "재시도·보충 건너뜀 안내 줄")
+            b = _block(logs)
+            err = " | ".join(b).split("오류 현황")[1].split("이번 실행에서 저장한 파일")[0]
+            _check(err.count("❌ [순위] 프록시 연결 장애로 순위 중단 · 못 잰 키워드 3개") == 1,
+                   f"오류 현황에 프록시 ❌ 1줄(가짜 ③ 의 빈 칸 ❌ 줄은 시험 장치 · 실제 ❌ 1줄 = pin_login_ranks K5) {err}")
+            _check(b[1] == "판정: 순위 빈 칸 --> 확인 필요" and "순위 빈 칸 3 " in b[-1], f"판정·한 줄 요약 {b[1]} {b[-1]}")
+            m = json.loads(f.read_text(encoding="utf-8"))
+            _check(m["stage"] == "done" and m["days"].get(t.isoformat()) == "ranks"
+                   and m["days"].get(d(1)) == "ranks" and m["days"].get(d(2)) == "sales",
+                   f"오늘 = 'ranks'(다음 실행 보충) · 지난 날 그대로 {m['days']}")
+            nxt = _st._missed_rank_days(m, t + timedelta(days=1))
+            _check(nxt[0] == t.isoformat(), f"다음 실행의 지난 칸 보충 대상 맨 앞 = 오늘(빈 칸만 검색) {nxt}")
+        # ② 오늘 ③ 정상 · 보충 첫 날(최근)이 멈춤 → 남은 날 보충 안 함 · 멈춘 날은 'done' 표시 안 함
+        calls, _, stop = _fake_result_stages(unfilled=(0, 3, 0))
+        _proxy_down_at(calls, {2})
+        DAY_MARKS.clear()
+        _st.read_last_run_stage = lambda: {"date": d(1), "stage": "ranks", "days": {d(1): "ranks", d(2): "sales"}}
+        _st.mark_run_day = lambda dd, s, **k: DAY_MARKS.append((dd, s))
+        _st.write_run_stage = lambda s, **k: None
+        run_stages(None, StagePlan(), ai_key="k", naver=None, date_from=DF, date_to=DT, date_label=DL,
+                   get_password=lambda a: None, carry=True, should_stop=stop, on_log=lambda m: None)
+        _check(calls.count("③") == 2 and (d(1), "done") not in DAY_MARKS and (d(2), "done") not in DAY_MARKS,
+               f"보충 도중 멈춤 → 남은 날({d(2)}) 안 함·완료 표시 없음 {calls} {DAY_MARKS}")
+    finally:
+        _st.read_last_run_stage, _st.write_run_stage, _st.mark_run_day = orig
+
+
 def pin_crash_summary():
     print("[핀 P13] 실행이 예외로 멈춤 → 종합에 멈춘 단계 '도중 오류로 멈춤' · 그 예외도 오류 수 · ③ 이 안 끝났으면 '순위 빈 칸 0' 안 씀 (T-29)")
     err = "TimeoutError: Page.goto: Timeout 30000ms exceeded."
@@ -585,6 +651,7 @@ def main() -> int:
     pin_run_days_file()
     pin_designated_keeps_today_day()
     pin_today_blank_next_day_catchup()
+    pin_proxy_down_next_stage()
     pin_crash_summary()
     pin_memory_lines()
     print("=" * 60)
