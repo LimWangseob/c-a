@@ -1469,7 +1469,7 @@ un_log_*.log`)로 확인 필요.
 - 근거(사실): 참조 분석 `D:\rea\evidence\shopmine`(PASSWORD_STORAGE.md — MarketPassword 는 클라이언트 암호화 없이 http 로 샵마인 서버에 저장·계정 조회 API 가 비번 반환 · LOGIN.md · AUTOMATION_PLAN.md pktmon 캡처로 요청 형식 확인) · 기존 비번 흐름 재사용(`input_list.parse_password_candidates`→`app_qt._apply_pw_candidates`→credstore · `settlement_accounts.login_passwords`·`alt_key` D-190) · 관리대장 = 마스터(D-134). 미확정 = ShopmineVersion 실제값·CurrentPageNumber 1-based 여부·계정 필드명(정적분석 추정 MarketId/MarketPassword) → 사용자 자격으로 discover 1회 확정.
 - 버린 대안: ①리포트만(소유자가 자동반영 선택) ②openpyxl(xlsx) 로 대장 수정(참조 스크립트 방식 — 우리 마스터는 구글시트라 gsheet_api 로 교체) ③별도 스크립트/스케줄러(앱 18시 흐름에 통합) ④샵마인 로컬 DB·캐시·엑셀에서 비번 추출(비번 없음 — 엑셀 별표 마스킹·로컬 SQLite 없음·크롬 저장소 0건, 유일 경로 = 서버 API) ⑤별도 DPAPI 저장소(앱 credstore 재사용).
 - 영향 범위: 새 `src/coupang_analytics/shopmine_sync.py`(코어) · `tools/shopmine_sync.py`(CLI setup/discover/sync/selftest) · `input_list.password_column`(공개 헬퍼 추가) · `ui/app_qt.py`(`_maybe_shopmine_sync` 훅 1곳) · 게이트 `tools/verify_shopmine_sync_offline.py`(run_checks 등록). 실서버 discover/sync 는 사용자 자격으로 1회 확인(비번 미노출).
-- 상태: ACTIVE (실서버 검증·로그인 원인 = D-196 · 부분 SUPERSEDED by D-385 — 자격 없음 = 조용히 건너뜀 → 하루 1번 로그 · 24시간 안 거부된 값이면 대장 안 덮음 · D-388 — setup CLI 필수 → 설정 탭 한 번 입력·필드 확인·대조 자동 · D-455 — 하루 1회 → 실행 시작마다 1번 · 실패 비치명(로그만) → 실행 요약 ❌+앱 화면 빨간 안내(수집·정산은 계속))
+- 상태: ACTIVE (실서버 검증·로그인 원인 = D-196 · 부분 SUPERSEDED by D-385 — 자격 없음 = 조용히 건너뜀 → 하루 1번 로그 · 24시간 안 거부된 값이면 대장 안 덮음 · D-388 — setup CLI 필수 → 설정 탭 한 번 입력·필드 확인·대조 자동 · D-455 — 하루 1회 → 실행 시작마다 1번 · 실패 비치명(로그만) → 실행 요약 ❌+앱 화면 빨간 안내(수집·정산은 계속) · D-456 — 관리대장에 없는 정산 전용 계정도 원장·정산전용계정 시트 갱신)
 
 ### D-196 [SHOPMINE_PW_SYNC] 샵마인 실서버 검증 완료(로그인 원인 = 비번 값 오차) · sync `--dry-run` 추가 · 마스터 실쓰기는 앱 훅/소유자만 (2026-11-10, R126)
 - 결정: D-195 구현의 **실서버 로그인 거부(IsSuccess=False) 원인 = 비밀번호 '값' 오차 하나**로 확정하고(코드·요청 형식은 정답), 마무리 방식을 정한다.
@@ -3686,3 +3686,17 @@ umpy`) · 우리 코드는 numpy 를 직접 안 씀 · 정산 바퀴 끝 '남는
 - 버린 대안: 첫날 리포트 유지 · 하루 1회 유지 · 동기화 실패 때 실행 중단(수집·정산까지 멈춰 손해).
 - 영향 범위: `src/coupang_analytics/shopmine_sync.py`(app_daily_hook·daily_gate) · `ui/app_qt.py`(_maybe_shopmine_sync·실행 요약·안내) · 정산 회차 시작 경로 · `tools/verify_shopmine_sync_offline.py`.
 - 상태: ACTIVE (구현 = 브랜치 커밋 `456b71f` · 병합 R268 `d2677f3`)
+
+### D-456 [SHOPMINE_SYNC_SETTLEMENT_ACCOUNTS] 샵마인 동기화 = 관리대장에 없는 정산 전용 계정도 원장·정산전용계정 시트 비번 칸 갱신 (2026-12-09, R269)
+- 결정(소유자 2026-12-09 09:41 "1.정산에서만 쓰는 계정에도 샵마인 비번을 반영할지 : (가)" — 통제 세션 12-08 제시안 (가) "원장·정산전용계정 시트의 비번 칸도 관리대장처럼 갱신(시트 안 백업 탭 먼저)"): 샵마인 대조에서 '샵마인에만(대장 없음)'인 계정 중 정산 계정(셀독원장·정산전용계정 시트에 있는 계정)은 그 시트의 비번 칸을 샵마인 현재값으로 갱신하고 정산 로그인 후보도 갱신한다. 안전장치(빈 값·지난 로그인 성공값·24시간 안 거부값으로 안 덮음 · 비번 값 출력 금지 · 되쓰기 전 같은 시트 파일 안 백업 탭 · 로컬 백업 금지 · 줄 자동 추가 금지)는 관리대장과 같다.
+- 근거(사실 · output56 `output\_분석_261208_output56\output56_분석_보고.md` 2절): 12-08 정산 비번 오류 7계정 중 6개(plan_it·roum0502·seankim137·unipang·gbseller808·luxsong8)가 리포트 상태 '샵마인에만(대장 없음)' → `shopmine_sync.py:18` 리포트만 · 정산은 시트 옛 값을 계속 넣어 거부됨. 관리대장 계정은 동기화 뒤 앱 34/39 → 37/39.
+- 버린 대안: (나) 이 PC 로그인 후보(credstore)만 바꾸고 시트는 그대로(시트와 실제 비번이 어긋남).
+- 영향 범위: `src/coupang_analytics/shopmine_sync.py` · 정산 원장 읽기·쓰기(`registry_*`) · `tools/settlement_download.py`(`_ledger_presync`) · `tools/verify_shopmine_sync_offline.py`.
+- 상태: ACTIVE (구현 전)
+
+### D-457 [RANK_PROXY_DOWN_STOP] ③ 순위 중 프록시 연결 장애가 이어지면 오늘 순위를 멈추고(못 잰 칸 = 빈 칸) 다음 단계로 (2026-12-09, R269)
+- 결정(소유자 2026-12-09 09:41 "2.프록시가 끊겼을 때 순위 수집(③)을 멈출지 : 오늘 순위 칸을 공란으로 하고 멈춘 뒤 다음 단계로 넘어가게 합니다." — 통제 세션 12-08 제시안 "연결 장애 30번 연속(약 3시간) → 멈춤 · 다음 단계로"에서 칸 표시만 ❌ → 공란으로 바꿈): 프록시 연결 장애(쿠팡 차단 아님 — 크롬 연결 오류 화면·IP 확인 실패)가 **30번 연속**이면 그 실행의 ③ 순위를 멈추고 못 잰 오늘 칸은 **빈 칸**으로 둔 채 재고 역기록·08:00 아침 보충 등 다음 단계로 넘어간다. 같은 실행의 순위 빈 칸 재시도·지난 칸 보충도 하지 않는다(프록시가 죽어 있음 · Claude 판단). 실행 요약에는 ❌ '프록시 연결 장애로 순위 중단 · 못 잰 키워드 N개' 1줄(칸은 빈 칸 · Claude 판단 — 안 보이면 2주 놓친 D-455 와 같은 일). 다음 실행의 지난 칸 보충(오늘 앞 3일·빈 칸만)이 그 빈 칸을 채운다. 쿠팡 차단은 지금 규칙 그대로(쿨다운·당일 중단 없음).
+- 근거(사실 · output56 보고 3절): 12-08 03:14부터 프록시가 안 통함(api.ipify.org·ifconfig.me 도 실패) · 16:14 '연결 장애 109회 연속' · 순위 기록 51(평소 194~222) · ③ 이 안 끝나 재고 역기록 0번·아침 보충 대기만. 12-01~07 최대 연속 0~3.
+- 버린 대안: 그대로 계속(순위 시간 상한 없음) · 못 잰 칸 ❌ 표시(소유자가 공란으로 바꿈).
+- 영향 범위: `src/coupang_analytics/rank*`·`pipeline_ranks.py`·`pipeline_stages.py`(단계 넘김)·실행 요약 · `tools/pin_run_plan.py` 등 순위 핀. 순위 '시간 상한 없음'(CURRENT_RULES 2절) 의 예외.
+- 상태: ACTIVE (구현 전)
