@@ -35,7 +35,7 @@ from coupang_analytics.credstore import CredStore  # noqa: E402
 
 # 결과·리포트·디스크 어디에도 나오면 안 되는 비번 값들
 SECRET = "S3cret!login"
-SM_VALUES = ["newA", "newD", "oldA", "oldB", "cpw", "d1", "d2", "fpw"]
+SM_VALUES = ["newA", "newD", "oldA", "oldB", "cpw", "dpw1", "dpw2", "fpw"]
 
 HEADER = ["대표자명", "사업자명", "계정아이디", "비밀번호", "상품명"]
 # 비번 열 = index 3 → "D". shopA 2줄 같은값 · shopD 2줄 다른값(통일 대상) · shopF 는 샵마인에 없음.
@@ -45,8 +45,8 @@ LEDGER_ROWS = [
     ["", "", "shopA", "oldA", "상품2"],             # row 3
     ["이", "B사", "shopB", "oldB", "상품1"],        # row 4
     ["박", "C사", "shopC", "cpw", "상품1"],         # row 5
-    ["최", "D사", "shopD", "d1", "상품1"],          # row 6
-    ["", "", "shopD", "d2", "상품2"],               # row 7
+    ["최", "D사", "shopD", "dpw1", "상품1"],          # row 6
+    ["", "", "shopD", "dpw2", "상품2"],               # row 7
     ["정", "F사", "shopF", "fpw", "상품1"],         # row 8
 ]
 SHOPMINE = {
@@ -164,7 +164,7 @@ def test_unify_all_rows_when_partial_match():
 
 def test_apply_updates():
     store = CredStore(Path(tempfile.mkdtemp()) / "creds.json")
-    store.set_password(SA.alt_key("shopD"), "d2")        # 값2(D-190) 존재 → 통일 후 비워져야
+    store.set_password(SA.alt_key("shopD"), "dpw2")        # 값2(D-190) 존재 → 통일 후 비워져야
     cands, pw_col = sm.ledger_password_map(LEDGER_ROWS)
     plan = sm.updates_to_apply(SHOPMINE, cands)
     cl = FakeClient()
