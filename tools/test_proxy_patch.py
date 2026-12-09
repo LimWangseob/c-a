@@ -534,6 +534,93 @@ def test_drive_rank_conn_not_block() -> None:
         proxy_pool.reset_cache()
 
 
+def test_drive_rank_conn_streak_stop() -> None:
+    """drive_rank(D-457 · output56 12-08 03:14~16:14 '연결 장애 109회 연속'·③ 안 끝남): 연결 장애 30번 연속 → 쉬지 않고
+    멈춤(True) · 29번 뒤 성공 → 계속(False) · 한 IP 에서 한 건이라도 재면 연속 수 0 부터 · 쿠팡 차단은 안 셈."""
+    from coupang_analytics import pipeline_ranks as PR
+    from coupang_analytics import proxy_blocklist as bl
+
+    saved = (config.PROXY_ENABLED, config.RANK_PROXY_ROTATE_ON_BLOCK, config.RANK_PROXY_PRECHECK_EGRESS)
+    orig = (PR.WingBrowser, proxy_pool.rank_proxy_pool_urls, bl.resolve_egress_ip, bl.is_blocked, bl.record,
+            PR._interruptible_sleep, PR._identity_follows_ip)
+    proxy_pool.reset_cache()
+    try:
+        config.PROXY_ENABLED = True
+        config.RANK_PROXY_ROTATE_ON_BLOCK = True
+        config.RANK_PROXY_PRECHECK_EGRESS = True
+        PR.WingBrowser = _FakeCM
+        PR._identity_follows_ip = lambda *a, **k: None
+        proxy_pool.rank_proxy_pool_urls = lambda: ["http://a:1", "http://b:1", "http://c:1"]
+        bl.is_blocked = lambda ip, data=None: False
+        recorded: list = []
+        bl.record = lambda ip, reason="": recorded.append(ip)
+        slept: list = []
+        PR._interruptible_sleep = lambda sec, *a, **k: slept.append(sec)
+        assert PR._CONN_STREAK_STOP == 30, PR._CONN_STREAK_STOP
+
+        # ① 프록시가 죽어 있음: IP 확인 실패 3번 + 실제 화면도 크롬 연결 오류(halt 'conn') → 30번째에서 멈춤
+        bl.resolve_egress_ip = lambda browser, log=None: None
+        runs: list = []
+        logs: list = []
+
+        def _conn(b, e) -> bool:
+            runs.append(e)
+            return True   # 검색 중 연결 장애(halt_reason 'conn')
+        down = PR.drive_rank(offscreen=False, run_once=_conn, log=logs.append, halt_reason=lambda: "conn",
+                             should_stop=lambda: len(runs) > 100)
+        assert down is True, f"30번 연속 → 멈춤(True): {down}"
+        assert len(runs) == 30 - PR._CONN_STREAK_WAIT, f"4번째부터 실제 화면 판정 · 30번째에서 끝: {len(runs)}"
+        waits = [m for m in logs if "분 쉬고" in m]
+        assert len(waits) == 30 - PR._CONN_STREAK_WAIT, f"3~29번째만 쉼(30번째는 안 쉼): {len(waits)}"
+        assert "연결 장애 30회 연속" in logs[-1] and "순위 멈춤" in logs[-1], f"마지막 줄 = 멈춤(뒤에 쉼·검색 없음): {logs[-1]}"
+        assert recorded == [], f"연결 장애는 차단 목록에 안 남김: {recorded}"
+
+        # ② 29번 연속 장애 뒤 그 IP 가 통함(끝까지 잼) → 멈추지 않음
+        runs.clear(); slept.clear(); logs.clear()   # noqa: E702
+
+        def _conn29_then_ok(b, e) -> bool:
+            runs.append(e)
+            return len(runs) < 29 - PR._CONN_STREAK_WAIT + 1   # 26번 장애(3+26=29) 뒤 27번째 실행 = 성공 종료
+        down = PR.drive_rank(offscreen=False, run_once=_conn29_then_ok, log=logs.append, halt_reason=lambda: "conn",
+                             should_stop=lambda: len(runs) > 100)
+        assert down is False, f"29번 뒤 성공 → 계속(멈춤 아님): {down}"
+        assert any("연결 장애 29회 연속" in m for m in logs) and not any("30회 연속" in m for m in logs), logs[-3:]
+
+        # ③ 한 IP 에서 1건 재고 나서 연결 장애 → 연속 수 0 부터(성공 뒤 1회) · 앞 29번과 합쳐 30 으로 멈추지 않음
+        runs.clear(); logs.clear()   # noqa: E702
+        done = {"n": 0}
+
+        def _measure_then_conn(b, e) -> bool:
+            runs.append(e)
+            if len(runs) == 29 - PR._CONN_STREAK_WAIT + 1:
+                done["n"] += 1   # 이 IP 에서 1건 잼 → 그 뒤 연결 장애
+            return True
+        down = PR.drive_rank(offscreen=False, run_once=_measure_then_conn, log=logs.append, halt_reason=lambda: "conn",
+                             progress=lambda: done["n"], should_stop=lambda: len(runs) >= 29 - PR._CONN_STREAK_WAIT + 5)
+        assert down is False, f"잰 뒤 장애는 1회부터(30 안 됨): {down}"
+        assert "  [프록시] 🔌 연결 장애 1회 연속 — 차단 아님(차단 목록에 안 남김) → 다음 IP" in logs, "잰 뒤 연속 수 리셋"
+        assert not any("30회 연속" in m for m in logs), "리셋 뒤 30 안 됨"
+
+        # ④ 쿠팡 차단(halt 'block')은 연결 장애로 안 셈 — 40번 차단이어도 멈추지 않고 차단 목록 기록(지금 규칙 그대로)
+        ips = iter([f"7.7.7.{k}" for k in range(1, 60)])
+        bl.resolve_egress_ip = lambda browser, log=None: next(ips)
+        runs.clear(); slept.clear(); logs.clear()   # noqa: E702
+
+        def _blocked(b, e) -> bool:
+            runs.append(e)
+            return True
+        down = PR.drive_rank(offscreen=False, run_once=_blocked, log=logs.append, halt_reason=lambda: "block",
+                             should_stop=lambda: len(runs) >= 40)
+        assert down is False and len(runs) == 40, f"차단 40번 → 멈춤 아님(중지 요청까지): {down} {len(runs)}"
+        assert recorded == runs and slept == [], f"차단 = 목록 기록 · 연결 장애 쉼 없음: {len(recorded)} {slept}"
+        assert not any("연결 장애" in m for m in logs), "차단은 연결 장애 줄 없음"
+    finally:
+        (config.PROXY_ENABLED, config.RANK_PROXY_ROTATE_ON_BLOCK, config.RANK_PROXY_PRECHECK_EGRESS) = saved
+        (PR.WingBrowser, proxy_pool.rank_proxy_pool_urls, bl.resolve_egress_ip, bl.is_blocked, bl.record,
+         PR._interruptible_sleep, PR._identity_follows_ip) = orig
+        proxy_pool.reset_cache()
+
+
 def test_drive_rank_profile_per_ip() -> None:
     """drive_rank(2026-10-13 · 10-13 밤 실측: 막힌 IP 재사용 55번 중 53번 즉시 차단·같은 IP 를 다른 프로필로는 통과):
     프록시 주소(sessid)마다 순위 프로필 따로(data/chrome-rank/<sessid>)·이번 실행에 막힌 (주소, IP)는 그 주소의 IP 가
@@ -661,6 +748,7 @@ def main() -> None:
         test_semi_dead_ip,
         test_semi_dead_ip_denied_is_block,
         test_drive_rank_conn_not_block,
+        test_drive_rank_conn_streak_stop,
         test_drive_rank_profile_per_ip,
         test_rank_identity_follows_ip,
     ]

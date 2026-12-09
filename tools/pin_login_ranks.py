@@ -607,7 +607,7 @@ def pin_rank_rotate_next_keyword():
     orig = (PR._wait_results_loaded, PR.drive_rank, PR.rotation_can_rotate)
     egresses: list = []
 
-    def fake_drive(offscreen, run_once, log, should_stop=None, halt_reason=None):
+    def fake_drive(offscreen, run_once, log, should_stop=None, halt_reason=None, progress=None):
         n = 0
         while run_once(_FakeWing(), f"ip{n}") and n < 10:
             egresses.append(n)
@@ -641,6 +641,47 @@ def pin_rank_unmeasurable_ends():
     joined = "\n".join(logs)
     _check(PR.LAST_RANK.get("unfilled") == 1, f"측정 불가 1칸만 남고 끝남: {PR.LAST_RANK}")
     _check("❌" in joined and "kw2" in joined, "측정 불가 키워드 ❌ 기록")
+
+
+def pin_rank_proxy_down_blank():
+    print("[핀 K5] 프록시 연결 장애 30번 연속(drive_rank 멈춤 True) → 못 잰 칸 = 빈 칸(❌·회색 아님) · 잰 칸 유지 · "
+          "❌ '프록시 연결 장애로 순위 중단 · 못 잰 키워드 N개' 1줄 · LAST_RANK proxy_down (D-457)")
+    from coupang_analytics import rank_schedule as RS
+    _SPEC.clear(); _COUNT.clear()   # noqa: E702
+    config.RANK_SEMI_AUTO_MAX_MISS = 3
+    d = Path(tempfile.mkdtemp()); path = d / "m.xlsx"   # noqa: E702
+    wb = _rank_wb(path, keywords=("kw1", "kw2", "kw3"))
+    pg = object()
+    _install_rank_fakes([(pg, False)])
+    down = {"v": False}
+
+    def wait(browser, kw, should_stop, timeout):   # kw1 만 재고 그 뒤 프록시 끊김(크롬 연결 오류 화면)
+        down["v"] = down["v"] or kw != "kw1"
+        return (pg, False) if not down["v"] else (None, False)
+    orig = (PR._wait_results_loaded, PR.drive_rank, PR.rotation_can_rotate, PR._connection_down)
+
+    def fake_drive(offscreen, run_once, log, should_stop=None, halt_reason=None, progress=None):
+        run_once(_FakeWing(), "ip0")
+        _check(halt_reason() == "conn" and progress() == 1, f"장애 사유 conn·잰 수 1 을 drive_rank 에 넘김 {halt_reason()} {progress()}")
+        return True   # 연결 장애 30번 연속(카운터·멈춤 판정은 test_proxy_patch test_drive_rank_conn_streak_stop)
+    logs: list[str] = []
+    try:
+        PR._wait_results_loaded, PR.drive_rank, PR.rotation_can_rotate = wait, fake_drive, (lambda: True)
+        PR._connection_down = lambda b: down["v"]
+        P._track_ranks_semi(wb, path, logs.append, lambda: False)
+    finally:
+        PR._wait_results_loaded, PR.drive_rank, PR.rotation_can_rotate, PR._connection_down = orig
+    dt = wb.latest_date("비즈R")
+    sh, col = wb.wb["비즈R"], wb._date_col["비즈R"][dt]
+    cells = {k: sh.cell(wb._kw_row[("비즈R", "상품R", k)], col) for k in ("kw1", "kw2", "kw3")}
+    _check(wb.is_rank_filled("비즈R", "상품R", "kw1", dt), "장애 전 잰 kw1 은 기록 유지")
+    _check(all(cells[k].value in (None, "") for k in ("kw2", "kw3")),
+           f"못 잰 칸 = 빈 칸(❌ 아님) {[cells[k].value for k in ('kw2', 'kw3')]}")
+    _check(all(str(cells[k].fill.fgColor.rgb or "")[-6:] != RS.REST_RGB for k in ("kw2", "kw3")),
+           "못 잰 칸은 '안 재는 칸' 회색(F2F2F2) 아님")
+    errs = [m for m in logs if "❌" in m]
+    _check(len(errs) == 1 and "프록시 연결 장애로 순위 중단 · 못 잰 키워드 2개" in errs[0], f"❌ 1줄 {errs}")
+    _check(PR.LAST_RANK.get("proxy_down") is True and PR.LAST_RANK.get("unfilled") == 2, f"요약 {PR.LAST_RANK}")
 
 
 def pin_rank_block_evidence():
@@ -1093,6 +1134,7 @@ def main() -> int:
         pin_rank_halt()
         pin_rank_rotate_next_keyword()
         pin_rank_unmeasurable_ends()
+        pin_rank_proxy_down_blank()
         pin_rank_block_evidence()
         pin_rank_no_vid_error()
         pin_rank_skip_optionless()

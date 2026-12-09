@@ -139,7 +139,7 @@ def _run_on_egress(offscreen: bool, px, run_once, log, skip_blocked: bool = True
         return egress, "ran", bool(run_once(browser, egress))
 
 
-def drive_rank(offscreen: bool, run_once, log, should_stop=None, halt_reason=None) -> None:
+def drive_rank(offscreen: bool, run_once, log, should_stop=None, halt_reason=None, progress=None) -> bool:
     """순위 브라우저 수명 + egress 회전/차단목록. run_once(browser, egress_ip) -> blocked(bool).
 
     blocked=True(=IP 차단으로 중단)면 egress 를 기록하고 **새 egress 로 이어서** 한다(run_once 는 채운 키워드·이번 바퀴에
@@ -150,13 +150,16 @@ def drive_rank(offscreen: bool, run_once, log, should_stop=None, halt_reason=Non
     **연결 장애는 차단과 구분(2026-10-13)**: IP 확인 실패(outcome "conn")·halt_reason()=="conn"(검색 중 크롬 연결
     오류 화면)이면 차단 목록에 기록하지 않는다. 연결 장애가 _CONN_STREAK_WAIT 번 이어지면 _CONN_WAIT_SEC 쉬고 다음 IP 는
     IP 확인 실패여도 실제 검색 화면으로 판정한다(에코 서비스 쪽 장애로 영영 못 도는 것 방지).
+    **연결 장애 _CONN_STREAK_STOP 번 연속 = 순위 멈춤(D-457)** → 반환 True(호출부가 못 잰 칸 빈 칸·다음 단계로).
+    progress() = 지금까지 잰 수 — 한 IP 에서 한 건이라도 재면 연속 수를 0 으로(성공 뒤 장애는 1회부터). 그 밖 반환 False.
     """
     should_stop = should_stop or (lambda: False)
     halt_reason = halt_reason or (lambda: "block")
     log = log or (lambda m: None)
+    progress = progress or (lambda: 0)
     if not getattr(config, "RANK_PROXY_ROTATE_ON_BLOCK", True) or not getattr(config, "PROXY_ENABLED", False):
         _rank_single_open(offscreen, run_once, log)
-        return
+        return False
 
     prog = {"tried": set(), "round": 1, "rotations": 0, "conn": 0, "pairs": set(), "ran": False}
     _ROT["active"], _ROT["can"] = True, (lambda: True)   # 프록시 풀을 돌려 쓰므로 항상 회전 가능
@@ -165,33 +168,42 @@ def drive_rank(offscreen: bool, run_once, log, should_stop=None, halt_reason=Non
             px, ok, status = proxy_pool.pick_rank_proxy(prog["tried"], log)
             if not ok:
                 if status != "exhausted":
-                    return   # 설정 오류 — pick_rank_proxy 가 이미 로그·순위 스킵(직접연결 안 함)
+                    return False   # 설정 오류 — pick_rank_proxy 가 이미 로그·순위 스킵(직접연결 안 함)
                 _next_round(prog, log, should_stop)
                 continue
+            done_before = progress()
             egress, outcome, blocked = _run_on_egress(offscreen, px, run_once, log,
                                                       skip_blocked=prog["round"] == 1,
                                                       force=prog["conn"] >= _CONN_STREAK_WAIT,
                                                       skip_pairs=prog["pairs"])
             prog["tried"].add(px)
+            if progress() > done_before:
+                prog["conn"] = 0   # 이 IP 에서 잰 게 있음 = 연속 끊김(D-457 '30번 연속')
             if outcome == "skip":
                 continue   # 차단 이력 IP — 첫 바퀴에선 다른 IP 먼저
             if outcome == "conn" or (blocked and halt_reason() == "conn"):
-                _conn_trouble(prog, log, should_stop)
+                if _conn_trouble(prog, log, should_stop):
+                    return True   # 프록시 연결 장애 30번 연속 → 순위 멈춤(D-457)
                 continue
             prog["conn"], prog["ran"] = 0, True
             if not blocked or px is None:
-                return
-            reason = halt_reason()
-            if egress and reason in ("block", _DEAD_BLOCK):   # 검색창 없는 화면이 실제 접근차단이면 차단과 같이(T-47)
-                prog["pairs"].add((px, egress))
-                proxy_blocklist.record(egress, "Akamai 검색차단" if reason == "block" else "Akamai 접근차단(검색창 없음 화면)")
-                log(f"  [프록시] ⛔ 차단 감지 — egress {egress} 차단목록 등록")
-            elif egress and reason == _DEAD:   # IP 불량 — 이번 실행만 건너뜀(쿠팡 차단 확정 아님 → 목록엔 안 남김·D-090)
-                prog["pairs"].add((px, egress))
-            prog["rotations"] += 1
-            log(f"  [프록시] 🔄 새 IP로 전환({prog['rotations']}번째) — 다음 키워드부터(막힌 키워드는 다음 바퀴)")
+                return False
+            _note_halted_ip(prog, px, egress, halt_reason(), log)
+        return False
     finally:
         _ROT["active"], _ROT["can"] = False, (lambda: False)
+
+
+def _note_halted_ip(prog: dict, px, egress, reason: str, log) -> None:
+    """막혀서 새 IP 로 바꿈 — 차단이면 차단 목록 기록, IP 불량이면 이번 실행만 건너뜀 + 전환 로그(drive_rank 에서 위치만 옮김)."""
+    if egress and reason in ("block", _DEAD_BLOCK):   # 검색창 없는 화면이 실제 접근차단이면 차단과 같이(T-47)
+        prog["pairs"].add((px, egress))
+        proxy_blocklist.record(egress, "Akamai 검색차단" if reason == "block" else "Akamai 접근차단(검색창 없음 화면)")
+        log(f"  [프록시] ⛔ 차단 감지 — egress {egress} 차단목록 등록")
+    elif egress and reason == _DEAD:   # IP 불량 — 이번 실행만 건너뜀(쿠팡 차단 확정 아님 → 목록엔 안 남김·D-090)
+        prog["pairs"].add((px, egress))
+    prog["rotations"] += 1
+    log(f"  [프록시] 🔄 새 IP로 전환({prog['rotations']}번째) — 다음 키워드부터(막힌 키워드는 다음 바퀴)")
 
 
 def _next_round(prog: dict, log, should_stop) -> None:
@@ -207,17 +219,23 @@ def _next_round(prog: dict, log, should_stop) -> None:
 
 _CONN_STREAK_WAIT = 3     # 연결 장애가 이만큼 이어지면 쉬었다가(프록시 업체 쪽 장애) 다음 IP 는 실제 화면으로 판정
 _CONN_WAIT_SEC = 300
+_CONN_STREAK_STOP = 30    # 연결 장애가 이만큼 이어지면(약 3시간) 오늘 순위를 멈추고 다음 단계로(소유자 2026-12-09 D-457)
 
 
-def _conn_trouble(prog: dict, log, should_stop) -> None:
-    """프록시 연결 장애 1건 — 차단 목록엔 안 남김. 연속 _CONN_STREAK_WAIT 번이면 _CONN_WAIT_SEC 쉼(중지 즉시 반응)."""
+def _conn_trouble(prog: dict, log, should_stop) -> bool:
+    """프록시 연결 장애 1건 — 차단 목록엔 안 남김. 연속 _CONN_STREAK_WAIT 번이면 _CONN_WAIT_SEC 쉼(중지 즉시 반응).
+    연속 _CONN_STREAK_STOP 번이면 쉬지 않고 True(순위 멈춤 · D-457 — output56 12-08 03:14~16:14 109회 연속·③ 안 끝남)."""
     prog["conn"] += 1
     if prog["conn"] < _CONN_STREAK_WAIT:
         log(f"  [프록시] 🔌 연결 장애 {prog['conn']}회 연속 — 차단 아님(차단 목록에 안 남김) → 다음 IP")
-        return
+        return False
+    if prog["conn"] >= _CONN_STREAK_STOP:
+        log(f"  [프록시] 🔌 연결 장애 {prog['conn']}회 연속 — 프록시가 계속 안 통함 → 오늘 순위 멈춤(못 잰 칸 = 빈 칸 · 다음 단계로 · D-457)")
+        return True
     log(f"  [프록시] 🔌 연결 장애 {prog['conn']}회 연속 — 프록시 업체 쪽 장애 추정 → {_CONN_WAIT_SEC // 60}분 쉬고 "
         "다음 IP 는 실제 검색 화면으로 판정")
     _interruptible_sleep(_CONN_WAIT_SEC, should_stop)
+    return False
 
 
 def _rank_matcher(vids):
@@ -607,16 +625,20 @@ def _track_ranks_semi(wb, path, log, should_stop, date_label: str | None = None,
                 break
         return st.halted and not should_stop() and not st.gave_up   # 차단 중단 → drive_rank 가 새 egress 로 이어서
 
-    drive_rank(offscreen=False, run_once=_run_semi, log=log, should_stop=should_stop,
-               halt_reason=lambda: st.halt_reason)
+    proxy_down = drive_rank(offscreen=False, run_once=_run_semi, log=log, should_stop=should_stop,
+                            halt_reason=lambda: st.halt_reason, progress=lambda: st.searched)
     wb.apply_style()
     wb.save(path)
     st.unfilled = _unfilled(wb, date_label)
     if st.novid_products:
         log(f"  ❌ [순위] VID 없는 상품 {st.novid_products}개 — 매칭 실패(①판매수집에서 VID 를 못 찾음) 확인 필요·순위 공란")
+    if proxy_down:   # D-457: 못 잰 칸은 빈 칸 그대로(❌·회색 표시 안 함) · 다음 실행 지난 칸 보충이 채움
+        log(f"  ❌ [순위] 프록시 연결 장애로 순위 중단 · 못 잰 키워드 {len(st.unfilled)}개 "
+            f"(연결 장애 {_CONN_STREAK_STOP}번 연속 — 칸은 빈 칸 · 다음 실행 지난 칸 보충이 채움)")
     log("== 반자동 노출순위 종료 — 진행분 저장됨" + (f" · ⚠ 빈 칸 {len(st.unfilled)}개 남음 ==" if st.unfilled else " ==="))
     LAST_RANK.update(searched=st.searched, blocked=st.blocked_total, conn=st.conn_fail,
-                     unfilled=len(st.unfilled), novid=st.novid_products, stopped=bool(should_stop()))
+                     unfilled=len(st.unfilled), novid=st.novid_products, stopped=bool(should_stop()),
+                     proxy_down=bool(proxy_down))
     _semi_summary_log(st, log)
     return path
 

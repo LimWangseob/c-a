@@ -51,6 +51,9 @@ def _retry_blank_ranks(ranks: dict, log, should_stop, result):
     left = int(LAST_RANK.get("unfilled") or 0)
     if not left or should_stop():
         return result
+    if LAST_RANK.get("proxy_down"):   # D-457: 프록시가 죽어 있음 → 같은 실행 재시도 안 함(빈 칸 = 다음 실행 지난 칸 보충)
+        log(f"[단계] ③ 순위 빈 칸 {left}개 — 프록시 연결 장애로 멈춰 재시도 안 함(다음 실행 지난 칸 보충이 채움)")
+        return result
     first = dict(LAST_RANK)
     log.enter(RANKS, again=True)
     log(f"[단계] ③ 순위 빈 칸 {left}개 — 모든 처리 끝난 뒤 1회 재시도")
@@ -82,8 +85,11 @@ def _catch_up_missed_ranks(missed: list[str], ranks: dict, log, should_stop, res
     채운 칸은 ③ 이 건너뛰므로 빈 칸만 검색된다. 빈 칸 0 이면 그날 'done'. 종합의 ③ 측정 값은 오늘 실행 값을 유지하고
     보충 칸별 결과는 LAST_RANK['catchup'](빈 칸은 종합 판정·한 줄 요약에 더함)."""
     today_rank, done = dict(LAST_RANK), []
+    if missed and today_rank.get("proxy_down"):   # D-457: 프록시가 죽어 있음 → 지난 칸 보충 안 함(그 날들은 다음 실행이 다시)
+        log(f"[단계] ③ 지난 칸 보충 {len(missed)}일 — 프록시 연결 장애로 순위를 멈춰 이번 실행은 건너뜀(다음 실행이 다시)")
+        return result
     for day in missed:
-        if should_stop():
+        if should_stop() or LAST_RANK.get("proxy_down"):   # 보충 도중 프록시 연결 장애로 멈춤 → 남은 날도 안 함(D-457)
             break
         col = run_day_column(date.fromisoformat(day)).isoformat()   # 기록 열쇠 = 실행일 · 칸 = 그 전날(D-368)
         label = column_label(col)
