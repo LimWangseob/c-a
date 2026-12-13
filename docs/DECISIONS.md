@@ -3711,4 +3711,4 @@ umpy`) · 우리 코드는 numpy 를 직접 안 씀 · 정산 바퀴 끝 '남는
 - 대조표: `docs/decisions/rules-restructure-2026-12-13/coupang-analytics.md`(A CLAUDE.md 91줄 · B 현행판 → START · C STATE · D 메모리 · E 바뀐 점) · 되돌리기 = `output/_backup/규칙재정의_20261213/`(sha_before.txt) · 설계서 경로 `docs/plans/` 는 git 밖이라 `docs/decisions/` 에 둠
 - 버린 대안: 현행판 전체(16,679자) 두 조각 주입 유지 · CLAUDE.md 를 체험단처럼 3줄로 줄이기(상시 규칙 약 65줄은 프로젝트 고유라 유지)
 - 영향 범위: `CLAUDE.md` · `docs/START.md`(새) · `docs/CURRENT_RULES.md` 21절 · `STATE.md` · 메모리 5개 + `MEMORY.md` + `index-full.md`(새) · `docs/decisions/rules-restructure-2026-12-13/`(새)
-- 상태: ACTIVE · 일회성 아님(세션 주입·규칙 위치 구조)
+- 상태: ACTIVE · 일회성 아님(세션 주입·규칙 위치 구조) · 소유자 확인 2026-12-13 13:41 "모두 추천대로 해줘"(D:\rea 경유)

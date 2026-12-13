@@ -1,6 +1,6 @@
 ---
 name: commit-with-design-and-memory
-description: 코드 커밋 시 설계서(SSOT)·메모리도 함께 반영 — 누락 방지(사용자 지시)
+description: 코드 커밋 시 설계서(SSOT)·메모리도 함께 반영 — 누락 방지(소유자 2026-09-13 19:16 "앞으로는 커밋할때 설계서, 메모리에도 같이 반영해줘. 그래야 누락이 없어. 기억해.")
 metadata: 
   node_type: memory
   type: feedback
