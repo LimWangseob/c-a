@@ -1,6 +1,6 @@
 # 이미 해결한 함정 (PITFALLS)
 
-> 📦 2026-11-05 `CLAUDE.md` 에서 **원문 그대로** 옮김(D-151·대조표=`docs/decisions/claudemd-move-2026-11-05.md`). ⛔세션에 자동으로 안 읽힘 — 해당 작업 전에 직접 읽는다. 상시 규칙 한 줄 요약은 `CLAUDE.md` '상시 규칙' 절. 결정이 어긋나면 `docs/DECISIONS.md` 가 기준(뒤 항목 우선)이고, 어긋남은 작업 전에 보고한다.
+> 📦 2026-11-05 `CLAUDE.md` 에서 **원문 그대로** 옮김(D-151·대조표=`docs/decisions/claudemd-move-2026-11-05.md`). ⛔세션에 자동으로 안 읽힘 — 해당 작업 전에 직접 읽는다. 상시 규칙 한 줄 요약은 `docs/START.md` 3절(옛 `CLAUDE.md` '상시 규칙' 원문 = `docs/CONSTRAINTS.md` 끝 절 · D-459). 결정이 어긋나면 `docs/DECISIONS.md` 가 기준(뒤 항목 우선)이고, 어긋남은 작업 전에 보고한다.
 
 ## ⚠️ 이미 해결한 함정 — 다시 깨지 말 것
 1. **로그인 완료 판정**: `WingBrowser.authenticated()` = **윙 대시보드 URL 도달(xauth/sso 아님) AND `KEYCLOAK_IDENTITY` 쿠키** 둘 다.

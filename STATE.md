@@ -1,8 +1,9 @@
 # STATE <!-- 누적 금지. 매 세션 종료 시 /session-close 가 전체 덮어쓰기. 100줄·9천 자 이하. 핸드오프 SSOT. 할 일 = T-번호 고정·지우지 않음(claude-global D-011). -->
-- BUILD_TAG: R270 · 세션 시작 = 주입된 START·STATE 다시 안 읽음 → git log/status 대조 3줄 요약(전역 D-034) · 종료 = `/session-close` · 다음 할 일 = 아래 T 순서·건너뛴 번호는 이유와 함께(D-011) · 다음 D = **D-459** · 다음 R = R271 · 갱신: 2026-12-13 R270 규칙 층 변환(D-458 · 하위 세션 → 통제 세션 D:\rea local_6d36d797).
+- BUILD_TAG: R271 · 세션 시작 = 주입된 START·STATE 다시 안 읽음 → git log/status 대조 3줄 요약(전역 D-034) · 종료 = `/session-close` · 다음 할 일 = 아래 T 순서·건너뛴 번호는 이유와 함께(D-011) · 다음 D = **D-460** · 다음 R = R272 · 갱신: 2026-12-13 R271 CLAUDE.md 줄이기(D-459 · 하위 세션 → 통제 세션 D:\rea local_6d36d797).
 - 원문: 12-13 줄이기 전 STATE 전문(54,799자 · 같은 T번호 줄 = 상태·근거·경로·남은 일 원문) = `output\_backup\규칙재정의_20261213\STATE.md` · 그 전 경과 = `docs/STATUS_HISTORY.md`·`output\_backup\세션기록_*\`.
 - **현재 Step(12-09 R269)**: master `053f70a` · T-208(D-456)·T-209(D-457) 병합 → **R269 zip 완성(`output\_배포검증\R269_261209\검증요약.txt`) → 소유자 운용 PC 설치 + 프록시 업체 확인 대기** · R266~R268 zip 내용은 R269 에 포함 · output57(12-10) = T-208·T-209 작동 확인 · ⛔ 브랜치 `claude/laughing-ishizaka-4ba30a`(`a4f1812`)·`claude/t130-rg-expected-line-df7022`(`7c748f7`) = 푸시 금지 · 지우지 않음.
 - 12-13 R270 규칙 층 변환(D-458): `docs/START.md` 새로 · CLAUDE.md 불변 정책 → START 2절 · R4 예외 표시 · 메모리 색인 1,500자 · 대조표 `docs/decisions/rules-restructure-2026-12-13/coupang-analytics.md`.
+- 12-13 R271 CLAUDE.md 줄이기(D-459): 위치·게이트 7줄 · 상시 규칙 → START 3절 · 원문 = SSOT 문서 끝 절(대조표 `claudemd-slim.md`).
 ## 다음 작업 (우선순위 순 · 번호 고정 · 지우지 않음 D-011 · 다음 번호 T-210 · T-182 결번 · T-190·T-191 = R263 에서 지움 · 줄 = 상태·제목만, 남은 일·근거 = 원문 같은 T번호)
 - T-205 [완료 R268 · 남은 = 운용 확인] 정산 집계·정산서 12-04부터 멈춤(윙 배송비 줄 소수) 고침
 - T-207 [진행 · 정산 계정 반영 = 소유자 결정 대기] 샵마인 로그인 입력(소유자) → 동기화·비번 오류 계정 확인

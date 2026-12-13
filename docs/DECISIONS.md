@@ -3712,3 +3712,15 @@ umpy`) · 우리 코드는 numpy 를 직접 안 씀 · 정산 바퀴 끝 '남는
 - 버린 대안: 현행판 전체(16,679자) 두 조각 주입 유지 · CLAUDE.md 를 체험단처럼 3줄로 줄이기(상시 규칙 약 65줄은 프로젝트 고유라 유지)
 - 영향 범위: `CLAUDE.md` · `docs/START.md`(새) · `docs/CURRENT_RULES.md` 21절 · `STATE.md` · 메모리 5개 + `MEMORY.md` + `index-full.md`(새) · `docs/decisions/rules-restructure-2026-12-13/`(새)
 - 상태: ACTIVE · 일회성 아님(세션 주입·규칙 위치 구조) · 소유자 확인 2026-12-13 13:41 "모두 추천대로 해줘"(D:\rea 경유)
+
+### D-459 [RULES_LAYER][WORKFLOW] CLAUDE.md 줄이기 — 상시 규칙 → START 3절, 원문 → SSOT 문서 (2026-12-13, R271)
+- 범위: 프로젝트:coupang-analytics
+- 기한: 없음
+- 결정: 세션 첫 주입을 약 2만 자에 맞추려고 `CLAUDE.md`(87줄·7,239자)를 위치·게이트 7줄로 줄인다. ① '상시 규칙'·'병렬 개발' 중 세션마다 지켜야 할 줄 = `docs/START.md` 3절 '상시 규칙'(같은 뜻으로 줄임 · `build_start.py` STANDING) ② 옛 줄 원문은 그 절의 SSOT 문서 끝 절에 그대로 — 상시 규칙(30~50줄) = `docs/CONSTRAINTS.md` · 코드 건강(52~71) = `designs/CODE_HEALTH_PLAN.md` · 병렬 개발(73~83) = `docs/PARALLEL_DEV.md` · 머리·실행(6~14)·환경(85~87) = `docs/ARCHITECTURE.md` ③ 같은 뜻이 이미 주입되는 줄(FORBIDDEN F-5·F-6·F-10 · START 2절·4절)은 START 에 다시 넣지 않음 ④ 현행판 21절 'CLAUDE.md = 색인+상시 규칙' → '위치·게이트'.
+- 바뀐 규칙: 없음(위치만). 낡은 문구 1곳 — '새 상시 정책 … 모든 작업에 적용되는 것만 아래(CLAUDE.md)에 한 줄' → 'START 3절에 한 줄'. R4 예외 표시 유지(START 3절 2곳·4절).
+- 강제: 경고 = `decisions-index.py --check` ⑥ START 5,000자 · 현행판 30KB · 검사 = 대조표 도구 `make_slim_table.py`(원본 줄 = 행 · 이동처 문장)
+- 근거: 통제 세션(D:\rea local_6d36d797) 지시 2026-12-13 — 9단계 효과 측정(`D:\claude-global\docs\plans\work_system_20261211\효과측정_20261213.md`) 쿠팡 주입 25,336자 > 목표 약 2만 · 소유자 2026-12-13 14:00 "모두 추천대로 해줘,"(추천 (나) CLAUDE.md 규칙 문장을 START·현행판으로 이동)
+- 대조표: `docs/decisions/rules-restructure-2026-12-13/claudemd-slim.md`(원본 87줄 = 87행) · 되돌리기 = `output/_backup/규칙재정의2_CLAUDEmd_20261213/`(sha_before.txt)
+- 버린 대안: 현행판 해당 절에 원문 그대로 넣기 — 현행판이 이미 30,683B(한도 30KB 근처)라 넘침 → 원문은 SSOT 문서로 · D-458 '버린 대안'(CLAUDE.md 3줄로 줄이기)은 이번 소유자 답으로 채택
+- 영향 범위: `CLAUDE.md` · `docs/START.md` · `docs/decisions/rules-restructure-2026-12-13/build_start.py`·`make_slim_table.py`(새)·`claudemd-slim.md`(새) · `docs/CURRENT_RULES.md` 21절 1줄 · `docs/CONSTRAINTS.md`·`OPERATIONS_POLICY.md`·`PITFALLS.md`·`ARCHITECTURE.md`·`PARALLEL_DEV.md`·`designs/CODE_HEALTH_PLAN.md`(끝 절·위치 안내) · `STATE.md`
+- 상태: ACTIVE · 일회성 아님(규칙 위치 구조) · 소유자 확인 2026-12-13 14:00 "모두 추천대로 해줘,"(D:\rea 경유)

@@ -271,3 +271,26 @@ python tools/verify_offline.py && python tools/verify_gsheet_offline.py && pytho
 ## 7. 현재 상태 / 맥락
 - 직전 세션에서 폴더/경로 재설계·복원 버그2·config.json 완료(커밋 `dbcb11f`). 배포본 빌드됨(`dist/쿠팡애널리틱스_배포.zip`, 폴더 `coupang-analytics`, 씨앗 마스터 포함). ⚠라이브 배포·오염 마스터 정리 미완(별건).
 - 관련 메모리: [[handoff-code-health]] [[fix-from-real-evidence]] [[commit-with-design-and-memory]] [[recommend-new-session-when-degraded]] [[exe-packaging-deploy]].
+
+## 옛 CLAUDE.md '코드 건강 규칙'(52~71줄) 원문 (2026-12-13 R271 이동 · D-459 · 원문 그대로 · 대조표 = `docs/decisions/rules-restructure-2026-12-13/claudemd-slim.md`)
+> 세션 주입 요약 = `docs/START.md` 3절(`build_start.py`). 아래 줄의 '위 문서'·'이 파일' = 옛 CLAUDE.md 기준.
+### 코드 건강 규칙 (회귀 방지 — 2026-09-22, SSOT=`designs/CODE_HEALTH_PLAN.md`)
+> 배경: 잦은 수정으로 4파일(`pipeline.py`·`workbook.py`·`app_qt.py`·`app.py`)이 비대·괴물함수화되고
+> "과거 정상→오류" 회귀가 반복됨. 이를 막는 게이트를 뒀다. **아래는 매 작업에서 지킨다.**
+> ✅ **정비 완료(2026-09-22)**: 4파일의 **D/E/F 괴물함수 전멸(전부 C 이하·헬퍼 분해·행동 불변)**, 핀 3종
+> 신설(pin_login_ranks·pin_apply_style·pin_run_plan). 남은=**모듈 분리로 MI C→B**(대형파일 포화·별도 단계)·**라이브 검증**. 상세=`designs/CODE_HEALTH_PLAN.md`.
+- **커밋/푸시 전 게이트 통과 필수**: `python tools/run_checks.py`(전체·오프라인·결정적 — 목록=`run_checks.CHECKS`, 개수는 실행 요약에 표시)가 초록이어야 함.
+  git 훅이 자동 검사(pre-commit=`--quick`[`CHECKS` 의 quick=True 전부], pre-push=전체+`check_complexity.py`). 검사는 게이트 하나 안에서 동시 3개(`-j 1`=하나씩)·낮은 우선순위이고, **게이트 자체는 PC 전체에서 한 번에 1개**(다른 게이트가 돌면 끝날 때까지 기다림 D-377),
+  **같은 내용이 이미 통과했으면 훅은 다시 안 돌림**(통과 기록 `tools/check_stamp.py` — 내용이 다르면 그대로 검사, D-180).
+  구성 = 시뮬레이션·핀4(로그인발견/apply_style/실행모드+단계조립/L1계약)·구글시트오프라인·정밀렌더검증·셀독계정상품이력관리원장·소싱 원장(업무일지·계약·채권자·CS 원장 4종은 HQ 로 이전·R0 삭제 D-037)·정산2·오프라인실증.
+  **새 PC/클론 후 `python tools/install_hooks.py` 1회**. 응급 우회(`--no-verify`)는 **상시 금지**(회귀 유입).
+- **테스트에서 실 API 금지**: 검증 3종은 로그인·OpenAI·네이버 **호출 없이** 돈다. `verify_offline`의 [6]
+  키워드 선정도 **기본은 결정적 모킹**(경계만 페이크). 실 API 실증이 필요하면 `VERIFY_REAL_API=1`로 옵트인.
+- **새 함수 CC ≤ 15 지향 · 파일 ≤ ~600줄 지향**: `check_complexity.py`가 4파일 밖에서 새 D+(CC≥21)
+  괴물함수를 경고하고, 건강하던 파일이 MI **C로 떨어지면 차단**(exit 1). 건강(A/B) 파일은 그대로 유지.
+- **A등급(건강) 파일은 건드리지 말 것**: 불필요 변경=새 회귀. 4개 썩은 파일 수정 시 **핀 테스트 먼저**
+  (그 행동을 `simulate_pipeline`/`verify_offline`이 덮는지 확인, 얇으면 시나리오 추가 후 분해).
+- **되돌림/정책 변경은 실측 근거 메모 필수**(플립플롭 방지, [[fix-from-real-evidence]]). 판매상태 소스·키워드
+  로직처럼 왕복(A→B→A)한 이력이 있음 — 근거 없는 되돌림 금지.
+- **분해는 행동 불변**(로직 바꾸지 말고 위치만): 정책·엣지케이스(로그인 판정·Akamai·날짜라벨·옵션분리·매칭
+  게이트) 보존. 매 추출 후 게이트 초록 유지, 커밋은 작게·자주.

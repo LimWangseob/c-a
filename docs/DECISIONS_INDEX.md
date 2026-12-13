@@ -460,3 +460,4 @@
 - D-456 A [SHOPMINE_SYNC_SETTLEMENT_ACCOUNTS] 샵마인 동기화 = 관리대장에 없는 정산 전용 계정도 원장·정산전용계정 시트 비번 칸 갱신 (2026-12-09, R269)
 - D-457 A [RANK_PROXY_DOWN_STOP] ③ 순위 중 프록시 연결 장애가 이어지면 오늘 순위를 멈추고(못 잰 칸 = 빈 칸) 다음 단계로 (2026-12-09, R269)
 - D-458 A [RULES_LAYER][WORKFLOW] 규칙 층 변환 — 주입 = START 요약, CLAUDE.md 불변 정책 → START 2절, STATE 9천 자, 메모리 색인 1,500자 (2026-12-13, R270)
+- D-459 A [RULES_LAYER][WORKFLOW] CLAUDE.md 줄이기 — 상시 규칙 → START 3절, 원문 → SSOT 문서 (2026-12-13, R271)
