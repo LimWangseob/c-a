@@ -3700,3 +3700,15 @@ umpy`) · 우리 코드는 numpy 를 직접 안 씀 · 정산 바퀴 끝 '남는
 - 버린 대안: 그대로 계속(순위 시간 상한 없음) · 못 잰 칸 ❌ 표시(소유자가 공란으로 바꿈).
 - 영향 범위: `src/coupang_analytics/rank*`·`pipeline_ranks.py`·`pipeline_stages.py`(단계 넘김)·실행 요약 · `tools/pin_run_plan.py` 등 순위 핀. 순위 '시간 상한 없음'(CURRENT_RULES 2절) 의 예외.
 - 상태: ACTIVE (구현 = 브랜치 커밋 `bd4a5cf` · 병합 R269 `4a36e60`)
+
+### D-458 [RULES_LAYER][WORKFLOW] 규칙 층 변환 — 주입 = START 요약, CLAUDE.md 불변 정책 → START 2절, STATE 9천 자, 메모리 색인 1,500자 (2026-12-13, R270)
+- 범위: 프로젝트:coupang-analytics
+- 기한: 없음
+- 결정: 전역 D-039 설계서 9절 8단계(5-2 일반 절차)대로 규칙 층을 바꾼다. ① 세션 첫 주입 = `docs/START.md`(3,794자/5,000 · 만드는 도구 `docs/decisions/rules-restructure-2026-12-13/build_start.py` · 현행판 21절 '개발·검증·세션 운영'을 글자 그대로 가져와 주입에서 잘리던 문제 해결 · 현행판 절 색인 · 최근 5개) — 현행판은 주제 작업 때 그 절만 ② `CLAUDE.md` 3~8줄 '불변 정책' ①~⑥ = START 2절로 이동(낡은 세션 시작 문구 'STATE+CURRENT_RULES 읽고' → 전역 D-034 문구) · 49·50줄(D-070·D-288)에 `[예외: 전역 D-033 — 정산 판정은 규칙으로 정해진 판정]` 표시(현행판 21절 같은 줄도) ③ `STATE.md` 54,799자 → 9천 자 이하(T-번호 97개 그대로 · 원문 = `output/_backup/규칙재정의_20261213/STATE.md`) ④ 메모리 색인 6,765자 → 1,500자 이하(원문 = 메모리 `index-full.md`) · 전역·CLAUDE.md 와 같은 뜻 5파일 = 위치 안내(원문 = 같은 백업 폴더 `memory/`).
+- 바뀐 규칙: 수치만 전역 승인값으로 — 메모리 색인 30~50줄 → 1,500자(전역 R8) · STATE 100줄에 9천 자 더함(전역 D-035) · 세션 시작 문구(전역 D-034). R4 예외 표기. 그 밖에 뜻이 바뀐 규칙 없음.
+- 강제: 경고 = `decisions-index.py --check` ⑤ START 색인 줄 ↔ 현행판 절 제목 · ⑥ START 5,000자 · `session-inject.py` 크기 경고(START 5,000·STATE 9,000·MEMORY 1,500) · 문장 = START·CLAUDE.md
+- 근거: 통제 세션(D:\rea local_6d36d797) 지시 2026-12-13 — 소유자 2026-12-13 13:24 "모두 진행해줘"(8·9단계) · 전역 D-039(소유자 2026-12-12 00:48 "모두 추천대로 진행해줘")
+- 대조표: `docs/decisions/rules-restructure-2026-12-13/coupang-analytics.md`(A CLAUDE.md 91줄 · B 현행판 → START · C STATE · D 메모리 · E 바뀐 점) · 되돌리기 = `output/_backup/규칙재정의_20261213/`(sha_before.txt) · 설계서 경로 `docs/plans/` 는 git 밖이라 `docs/decisions/` 에 둠
+- 버린 대안: 현행판 전체(16,679자) 두 조각 주입 유지 · CLAUDE.md 를 체험단처럼 3줄로 줄이기(상시 규칙 약 65줄은 프로젝트 고유라 유지)
+- 영향 범위: `CLAUDE.md` · `docs/START.md`(새) · `docs/CURRENT_RULES.md` 21절 · `STATE.md` · 메모리 5개 + `MEMORY.md` + `index-full.md`(새) · `docs/decisions/rules-restructure-2026-12-13/`(새)
+- 상태: ACTIVE · 일회성 아님(세션 주입·규칙 위치 구조)
