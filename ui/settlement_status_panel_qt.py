@@ -191,6 +191,11 @@ class SettlementStatusMixin:
         self.settle_stop_btn.clicked.connect(self._settle_stop)
         ctrl.addWidget(self.settle_start_btn)
         ctrl.addWidget(self.settle_stop_btn)
+        self.settle_otp_btn = QtWidgets.QPushButton("2차 인증 로그인")   # R274 — 계정 1개·보이는 창·사람이 휴대폰 인증
+        self.settle_otp_btn.setToolTip("2단계 인증 때문에 매번 로그인이 안 되는 계정 1개를 이 앱 Chrome 으로 로그인합니다.\n"
+                                       "인증 화면이 뜨면 위탁자에게 받은 인증번호를 그 창에 직접 넣으세요(자료는 받지 않음).")
+        self.settle_otp_btn.clicked.connect(self._settle_otp_login)
+        ctrl.addWidget(self.settle_otp_btn)
         ctrl.addStretch(1)
         hint = QtWidgets.QLabel("00:10 실행의 ①판매수집이 끝나면 자동 시작 — 다 받으면 스스로 종료")
         hint.setObjectName("muted")
@@ -340,6 +345,19 @@ class SettlementStatusMixin:
         self._settle_write_status(
             "중지됨", "사용자가 정산 감시를 멈췄습니다." if killed else "중지 요청 — 실행 중인 정산이 없었습니다.")
         self._refresh_settlement_status()
+
+    def _settle_otp_login(self) -> None:
+        """[2차 인증 로그인] — 계정ID 1개를 물어 정산 프로그램 login 명령으로 띄움(app_process.start_settle_login · R274)."""
+        from PySide6 import QtWidgets
+        from coupang_analytics.app_process import start_settle_login
+        aid, ok = QtWidgets.QInputDialog.getText(
+            self, "2차 인증 로그인",
+            "계정ID 1개(예: lslfgh) — 이 앱 Chrome 으로 로그인합니다.\n"
+            "2단계 인증 화면이 뜨면 위탁자에게 받은 인증번호를 그 창에 직접 넣으세요.\n"
+            "정산 자동 수집이 도는 중이면 끝난 뒤에 하세요.")
+        if ok and aid.strip():
+            start_settle_login(self.log, aid.strip())
+            self._refresh_settlement_status()
 
     def _settle_write_status(self, status: str, detail: str) -> None:
         """시작/중지/오류처럼 프로세스가 스스로 못 남기는 상태를 앱이 _현재상태.txt 에 직접 적는다(배지 즉시 반영)."""

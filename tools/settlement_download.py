@@ -333,13 +333,14 @@ def _profile_busy(profile: str, wait_sec: int = 60, until: datetime | None = Non
     return False
 
 
-def _login(b, a, pws: list, hidden: bool) -> None:
+def _login(b, a, pws: list, hidden: bool, wait_otp: bool = False) -> None:
     """로그인 + 판정 코드 기록. 차단은 '차단', 비번 오류·미완료는 SessionSkip(재시도 안 함). pws = 관리대장 값 먼저
-    (SA.login_passwords) — 첫 값이 '비밀번호가 다릅니다'일 때만 다음 값 1회(앱 ①과 같은 _login_with_candidates·D-012)."""
+    (SA.login_passwords) — 첫 값이 '비밀번호가 다릅니다'일 때만 다음 값 1회(앱 ①과 같은 _login_with_candidates·D-012).
+    wait_otp = login 명령(사람이 고른 계정 1개·보이는 창)만 True — 2단계 인증 화면에서 사람이 끝낼 때까지 기다림."""
     from coupang_analytics.pipeline_sales import LoginBlocked, LoginCredentialError, _login_with_candidates
     name = name_of(a)
     try:
-        ok = _login_with_candidates(b, a, pws, log, login=True, semi=not hidden)
+        ok = _login_with_candidates(b, a, pws, log, login=True, semi=not hidden, wait_otp=wait_otp and not hidden)
     except LoginBlocked as exc:
         LOG.record(name, "로그인", RL.BLOCK, f"로그인 차단 — {exc}")
         raise SessionSkip(f"로그인 차단(Akamai Access Denied) {exc}".strip(), TR.BLOCK) from exc
@@ -357,8 +358,8 @@ def _login(b, a, pws: list, hidden: bool) -> None:
 
 
 @contextmanager
-def session(a, hidden: bool, until: datetime | None = None):
-    """그 계정 로그인 세션(잠금·사용중 확인[until 까지 대기]·로그인 판정 기록)."""
+def session(a, hidden: bool, until: datetime | None = None, wait_otp: bool = False):
+    """그 계정 로그인 세션(잠금·사용중 확인[until 까지 대기]·로그인 판정 기록). wait_otp = login 명령만(_login 참고)."""
     from coupang_analytics.browser import WingBrowser
     from coupang_analytics.pipeline_sales import account_profile
     from coupang_analytics.registry_lock import RegistryLockError, registry_lock
@@ -372,10 +373,47 @@ def session(a, hidden: bool, until: datetime | None = None):
     try:
         with registry_lock(BASE / "_잠금" / f"{a.account_id}.lock", wait_sec=5, on_log=log):
             with WingBrowser(profile_dir=prof, offscreen=hidden) as b:
-                _login(b, a, pws, hidden)
+                _login(b, a, pws, hidden, wait_otp)
                 yield b
     except RegistryLockError as exc:
         raise SessionSkip("다른 정산 다운로드가 이 계정을 쓰는 중") from exc
+
+
+def cmd_login(args) -> int:
+    """2차 인증 로그인(R274) — 사람이 고른 계정 1개를 **보이는 창**으로 로그인만 한다(받기 없음). 2단계 인증 화면이면
+    건너뛰지 않고 사람이 창에서 휴대폰 인증을 끝낼 때까지 기다린다(config.LOGIN_OTP_WAIT_SEC · 인증번호 = 사람).
+    앱·정산 무인 로그인과 **같은 계정 프로필**(account_profile)을 쓴다 — 이 프로필에서 2차 인증이 한 번도 끝난 적 없는 계정
+    (lslfgh 09-21~)을 사람이 한 번 끝내 두는 용도. 정산 자동 수집(watch)이 돌면 거부(브라우저 한 번에 한 세션)."""
+    from coupang_analytics.registry_lock import RegistryLockError, registry_lock
+    want = [x.strip() for x in args.accounts.split(",") if x.strip()]
+    try:
+        accts = load_accounts(set(want)) if len(want) == 1 else []
+    except SystemExit as exc:                               # 정산 계정에 없는 계정ID — 상태 화면에도 남기고 끝
+        accts, why = [], str(exc)
+    else:
+        why = f"계정ID 1개가 필요합니다(받은 값 {len(want)}개)"
+    if len(accts) != 1:
+        log(f"2차 인증 로그인 안 함 — {why}")
+        LOG.heartbeat("종료", f"2차 인증 로그인 안 함 — {why}")
+        return 2
+    a = accts[0]
+    name = name_of(a)
+    LOG.accounts = [name]
+    try:
+        with registry_lock(BASE / "_잠금" / "_watch.lock", wait_sec=0, on_log=log):
+            LOG.heartbeat("작동중", f"2차 인증 로그인: {name} — 열린 창에서 휴대폰 인증을 끝내 주세요")
+            with session(a, hidden=False, wait_otp=True):
+                pass                                        # 로그인만(받기 없음) — 성공 판정·기록은 _login
+    except RegistryLockError:
+        log("정산 자동 수집이 도는 중 — 끝난 뒤(또는 정산 탭 [정산 중지] 뒤) 다시 하세요(브라우저 한 번에 한 세션)")
+        LOG.heartbeat("종료", "2차 인증 로그인 — 정산 자동 수집이 도는 중이라 하지 않음")
+        return 3
+    except SessionSkip as exc:
+        LOG.record(name, "계정", RL.SKIP, str(exc))
+        LOG.heartbeat("종료", f"2차 인증 로그인 실패: {name} — {exc}")
+        return 1
+    LOG.heartbeat("완료", f"2차 인증 로그인 성공: {name} — 다음 자동 로그인에서 2단계 인증이 다시 뜨는지 로그로 확인")
+    return 0
 
 
 def goto(b, url: str, who: str) -> None:
@@ -1975,7 +2013,7 @@ def main() -> int:
     global LOG
     ap = argparse.ArgumentParser(description="쿠팡 정산 파일 배치 다운로드")
     ap.add_argument("command", choices=("probe", "request", "download", "run", "watch", "stats", "merge", "evidence",
-                                        "transfer-login", "transfer-settle", "sources", "view", "statements"))
+                                        "transfer-login", "transfer-settle", "sources", "view", "statements", "login"))
     ap.add_argument("--accounts", default="", help="계정ID 쉼표 구분(비우면 관리대장 전체)")
     ap.add_argument("--from", dest="start", type=date.fromisoformat, default=date(2026, 1, 1))
     ap.add_argument("--to", dest="end", type=date.fromisoformat, default=date.today())
@@ -2027,6 +2065,8 @@ def main() -> int:
         return 0
     if args.command == "watch":
         return cmd_watch(args)
+    if args.command == "login":           # R274 2차 인증 로그인 — 계정 1개·보이는 창·사람이 인증(받기 없음)
+        return cmd_login(args)
     if args.command == "merge":
         return cmd_merge(args)
     accts = load_accounts({x.strip() for x in args.accounts.split(",") if x.strip()})

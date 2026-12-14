@@ -122,6 +122,7 @@ class _FakeWing:
     def wait_for_login(self, **kwargs) -> bool:
         self._wait += 1
         _COUNT["wait_for_login"] = _COUNT.get("wait_for_login", 0) + 1
+        _COUNT.setdefault("wait_kwargs", []).append(kwargs)   # skip_on_otp·timeout 확인용(R274 2차 인증 로그인 핀)
         return bool(_seq("wait_for_login", self._wait, False))
 
     def classify_login(self):
@@ -260,6 +261,52 @@ def pin_otp_skip():
     _check(acct is None and metrics == {} and inv == {} and status == {} and _ub == set() and _lv == set() and _vm == {},
            "(None,{},{},{},set(),set()) 반환 — 다음 계정 진행(다음 실행에서 재시도)")
     _check(_COUNT.get("wait_for_login", 0) == 1, "otp는 재시도 없이 1회 후 건너뜀")
+    _check(all(k.get("skip_on_otp") is True for k in _COUNT["wait_kwargs"]), "배치 로그인 = 2단계 인증 즉시 건너뜀 그대로")
+
+
+def pin_otp_wait_human():
+    print("[핀 E3] 2차 인증 로그인(R274) — 사람이 고른 계정 1개·보이는 창만 2단계 인증에서 기다림 · 배치·무인은 그대로 건너뜀")
+    from coupang_analytics import login_today as LT
+    logs: list = []
+    # ① 사람용 진입점(try_login_once wait_otp=True): 건너뛰지 않고 LOGIN_OTP_WAIT_SEC 이상 기다림 → 사람이 끝내면 성공
+    LT._path(None).unlink(missing_ok=True)
+    _SPEC.clear(); _COUNT.clear()
+    _SPEC["authenticated"] = [False]
+    _SPEC["wait_for_login"] = [True]
+    ok = PS.try_login_once("pin1", "pw", on_log=logs.append, wait_otp=True)
+    kw = _COUNT["wait_kwargs"]
+    _check(ok is True and len(kw) == 1, "사람이 창에서 인증을 끝내면 로그인 성공(대기 1회 · 재제출 없음)")
+    _check(kw[0].get("skip_on_otp") is False, "2단계 인증 화면에서 건너뛰지 않음(사람 대기)")
+    _check(kw[0].get("timeout", 0) >= config.LOGIN_OTP_WAIT_SEC, f"대기 상한 ≥ {config.LOGIN_OTP_WAIT_SEC}초")
+    _check(_COUNT.get("autofill", 0) == 1, "ID/비번 자동입력 1회(인증번호는 넣지 않음 — 사람)")
+    _check(any("2차 인증 로그인 성공" in x for x in logs), "성공 줄을 남김")
+    # ② 사람이 시간 안에 못 끝내면(classify otp) = 실패·재제출 없음
+    LT._path(None).unlink(missing_ok=True)
+    _SPEC.clear(); _COUNT.clear()
+    _SPEC["authenticated"] = [False]
+    _SPEC["wait_for_login"] = [False]
+    _SPEC["classify"] = ("otp", "2단계 인증")
+    ok = PS.try_login_once("pin1", "pw", on_log=logs.append, wait_otp=True)
+    _check(ok is False and _COUNT.get("wait_for_login", 0) == 1 and _COUNT.get("autofill", 0) == 1,
+           "시간 안에 인증 못 끝냄 = 실패(재시도·재제출 없음)")
+    # ③ 기본값(wait_otp 없음) = 지금 그대로 — 사람 화면 [이전 비밀번호로 1회 시도]도 2단계 인증 즉시 건너뜀
+    LT._path(None).unlink(missing_ok=True)
+    _SPEC.clear(); _COUNT.clear()
+    _SPEC["authenticated"] = [False]
+    _SPEC["wait_for_login"] = [False]
+    _SPEC["classify"] = ("otp", "2단계 인증")
+    PS.try_login_once("pin1", "pw", on_log=logs.append)
+    _check(_COUNT["wait_kwargs"][0].get("skip_on_otp") is True, "wait_otp 안 주면 지금처럼 즉시 건너뜀")
+    # ④ 무인(semi=False·LOGIN_UNATTENDED)은 wait_otp=True 여도 무시 — 사람 없는 창에서 기다리지 않음
+    LT._path(None).unlink(missing_ok=True)
+    _SPEC.clear(); _COUNT.clear()
+    _SPEC["authenticated"] = [False]
+    _SPEC["wait_for_login"] = [False]
+    _SPEC["classify"] = ("otp", "2단계 인증")
+    with PS.WingBrowser("x") as b:
+        PS._login_with_candidates(b, _ledger_account(), ["pw"], logs.append, login=True, semi=False, wait_otp=True)
+    _check(config.LOGIN_UNATTENDED and _COUNT["wait_kwargs"][0].get("skip_on_otp") is True,
+           "무인 경로는 wait_otp 를 무시하고 즉시 건너뜀")
 
 
 def _run_login_pw(pw: str):
@@ -1120,6 +1167,7 @@ def main() -> int:
         pin_login_blocked()
         pin_credential_error()
         pin_otp_skip()
+        pin_otp_wait_human()
         pin_pw_refused_same_day()
         pin_pw_success_first()
         pin_login_reason_otp()

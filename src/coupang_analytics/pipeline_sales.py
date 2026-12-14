@@ -111,7 +111,7 @@ def _archive_inventory(account_id: str, bodies, log, out_dir, base_day: str | No
         log(f"  [재고 보관] ⚠ {account_id} 저장 실패(비치명) — {exc.__class__.__name__}: {str(exc)[:80]}")
 
 
-def try_login_once(account_id: str, password: str, *, on_log=None) -> bool:
+def try_login_once(account_id: str, password: str, *, on_log=None, wait_otp: bool = False) -> bool:
     """2-3(§10-1): 한 계정을 지정 비밀번호로 **반자동 1회** 로그인(A안·자동 재시도 없음).
 
     UI([이전 비밀번호로 1회 시도])가 밑줄 함수(_login_and_discover/_ensure_login)를 직접 부르지 않게 하는
@@ -122,7 +122,7 @@ def try_login_once(account_id: str, password: str, *, on_log=None) -> bool:
     a = Account(account_id, "", "")
     with WingBrowser(profile_dir=account_profile(account_id), offscreen=False) as b:
         try:
-            return _ensure_login(b, a, password, log, login=True, semi=True)
+            return _ensure_login(b, a, password, log, login=True, semi=True, wait_otp=wait_otp)
         except (LoginBlocked, LoginCredentialError):
             return False
 
@@ -259,24 +259,26 @@ def _pw_list(v) -> list:
     return [v or None]
 
 
-def _login_with_candidates(b, a: Account, pws: list, log, *, login: bool, semi: bool) -> bool:
+def _login_with_candidates(b, a: Account, pws: list, log, *, login: bool, semi: bool,
+                           wait_otp: bool = False) -> bool:
     """관리대장 비번 후보를 차례로 — 첫 값은 평소 로그인(_ensure_login), **'비밀번호가 다릅니다'(LoginCredentialError)
     일 때만** 다음 값으로 1회 더(소유자 2026-10-09 D-012). 후보가 1개면 지금과 똑같다(재시도 없음). 모두 거부면 그대로 raise.
     앞뒤 공백은 떼고 입력·공백만 다른 값은 하나로(D-018 을 정산·전환자 확인까지 — D-123 원장 원문 공백으로 정산만 거부).
-    지난번 로그인에 성공한 값이 후보에 있으면 그 값 먼저(T-160 · 앱 ①·정산·아침 보충·전환자 확인 모두 이 함수)."""
+    지난번 로그인에 성공한 값이 후보에 있으면 그 값 먼저(T-160 · 앱 ①·정산·아침 보충·전환자 확인 모두 이 함수).
+    wait_otp = 사람이 계정 하나를 골라 띄운 2차 인증 로그인만 True(_fresh_login 참고 · 배치·무인은 늘 False)."""
     pws = list(dict.fromkeys((p.strip() or None) if isinstance(p, str) else p for p in pws)) or [None]
     pws, orig = _success_first(a, pws, log)
     skipped = False
     for k, pw in enumerate(pws):
         try:
             if k == 0:
-                return _ensure_login(b, a, pw, log, login=login, semi=semi)
+                return _ensure_login(b, a, pw, log, login=login, semi=semi, wait_otp=wait_otp)
             why = "은 최근 24시간 안에 거부된 값이라 넣지 않음" if skipped else " 거부"
             log(f"  [{a.label}] ⚠ 관리대장 비밀번호 {k}번째 값{why} → 같은 계정 다른 줄의 {k + 1}번째 값으로 시도"
                 f"({k + 1}/{len(pws)}) — 대장의 이 계정 비밀번호를 한 값으로 맞춰 주세요")
             b.goto(WING_URL)
             b.page.wait_for_timeout(1500)
-            ok = _fresh_login(b, a, pw, log, config.LOGIN_UNATTENDED and not semi)
+            ok = _fresh_login(b, a, pw, log, config.LOGIN_UNATTENDED and not semi, wait_otp=wait_otp)
             if ok:
                 log(f"  [{a.label}] ✅ {k + 1}번째 비밀번호 값으로 로그인 성공(시작 로그의 '[비번] … 값{orig[k] + 1}=행 …' 이 맞는 값)")
             return ok
@@ -302,7 +304,8 @@ def _success_first(a: Account, pws: list, log) -> tuple[list, list[int]]:
     return new, [k] + keep[:k] + keep[k + 1:]
 
 
-def _ensure_login(b, a: Account, pw, log, *, login: bool = True, semi: bool = False) -> bool:
+def _ensure_login(b, a: Account, pw, log, *, login: bool = True, semi: bool = False,
+                  wait_otp: bool = False) -> bool:
     """로그인 국면 — 세션 판정·(필요시)자동입력·대기·분류·반자동 1회 재시도.
 
     반환: **True**=로그인됨(호출부가 발견 진행) / **False**=이 계정 건너뜀(호출부가 (None,{},{},{}) 반환:
@@ -321,13 +324,18 @@ def _ensure_login(b, a: Account, pw, log, *, login: bool = True, semi: bool = Fa
         session_state.observe_reauth_required(a.account_id, final_url=b.page.url)
         raise NeedLogin()
     unattended = config.LOGIN_UNATTENDED and not semi   # 반자동이면 사람 대기(무인 아님)
-    return _fresh_login(b, a, pw, log, unattended)
+    return _fresh_login(b, a, pw, log, unattended, wait_otp=wait_otp)
 
 
-def _fresh_login(b, a: Account, pw, log, unattended: bool) -> bool:
+def _fresh_login(b, a: Account, pw, log, unattended: bool, wait_otp: bool = False) -> bool:
     """신선 로그인(세션 없음) — 자동입력·대기·반자동 1회 재시도·실패분류·성공 안착.
 
+    wait_otp(사람이 계정 하나를 골라 보이는 창으로 띄운 '2차 인증 로그인'만 True · 무인이면 무시): 2단계 인증 화면이면
+    건너뛰지 않고 창을 띄운 채 사람이 휴대폰 인증을 끝낼 때까지 최대 LOGIN_OTP_WAIT_SEC 기다린다. 인증번호는 사람만
+    넣는다(자동 우회 없음). 근거: 앱의 모든 로그인 경로가 2단계 인증을 즉시 건너뛰어 이 계정 프로필에서 2차 인증이 한 번도
+    끝난 적이 없음(lslfgh 09-21~12-14 매일) — 샵마인은 자체 창에서 사람이 인증을 끝내고 그 쿠키를 다시 씀(R274).
     반환 True/False, 예외 LoginBlocked/LoginCredentialError 는 _ensure_login 규약과 동일."""
+    hold_otp = wait_otp and not unattended
     if pw and _refused_today(a, pw, log):   # D-068·D-123: 거부된 값은 거부 시각부터 24시간 다시 넣지 않음
         if _held_value(a, pw, log):          # D-460: 같은 값 서로 다른 2일 거부 = 값이 바뀔 때까지 안 넣음
             log(f"  [{a.label}] ⛔ [비번] 같은 비밀번호가 서로 다른 2일 쿠팡에서 거부됨 — 값이 바뀔 때까지 넣지 않음"
@@ -358,11 +366,7 @@ def _fresh_login(b, a: Account, pw, log, unattended: bool) -> bool:
     else:
         _need_user()   # 비번 없음/자동입력 실패 → 직접 로그인해야 하니 창 표시
         log(f"  [{a.label}] 직접 로그인이 필요해 창을 띄웠습니다")
-    _wait_to = config.LOGIN_UNATTENDED_WAIT_SEC if unattended else config.LOGIN_ATTENDED_WAIT_SEC
-    _grace = config.LOGIN_BLOCK_GRACE_SEC if unattended else 60.0
-    # skip_on_otp=True: 2차 인증(인증번호) 화면이 뜨면 **대기하지 않고 이 계정 건너뜀**(다음 계정 진행).
-    ok = b.wait_for_login(timeout=_wait_to, on_log=log, tag=a.account_id,
-                          on_need_user=_need_user, blocked_grace=_grace, skip_on_otp=True)
+    ok, _grace = _wait_login(b, a, log, unattended, hold_otp, _need_user)
     # 비밀번호 오류·계정잠금·휴면(#input-error=classify_login 'error') = **확정 자격 실패**.
     # 사용자 지시(2026-09-15): 비번 1회 오류면 **재시도·재제출 금지**(재제출이 5회 오류 계정잠금 유발).
     cred_fail = (not ok) and b.classify_login()[0] == "error"
@@ -373,10 +377,33 @@ def _fresh_login(b, a: Account, pw, log, unattended: bool) -> bool:
         return _resolve_login_failure(b, a, log, cred_fail, pw)   # False 반환 또는 LoginBlocked/CredentialError raise
     session_state.observe_auth_success(a.account_id, final_url=b.page.url)
     _note_login(log, login_today.record_success, a.account_id, pw if filled else None)   # 넣은 값으로 성공 = 그 지문 기억(T-160)
+    _note_otp_login(a, log, hold_otp)
     b.goto(WING_URL)                     # 신선 로그인 후 wing 안착(인증 리다이렉트 완료 대기)
     b.page.wait_for_timeout(1500)        # 페이지 안정 — discover fetch 가 진행중 네비에 중단(Failed to fetch)되는 것 방지
     b.hide()   # 로그인 끝나면 다시 숨김
     return True
+
+
+def _wait_login(b, a: Account, log, unattended: bool, hold_otp: bool, need_user) -> tuple[bool, float]:
+    """제출 뒤 로그인 완료 대기 → (완료 여부, 차단 유예초). 무인 45초·사람 90초 · hold_otp(2차 인증 로그인)면 최소
+    LOGIN_OTP_WAIT_SEC 이고 2단계 인증 화면에서 건너뛰지 않음(사람이 인증번호를 넣을 때까지 · R274)."""
+    wait_to = config.LOGIN_UNATTENDED_WAIT_SEC if unattended else config.LOGIN_ATTENDED_WAIT_SEC
+    grace = config.LOGIN_BLOCK_GRACE_SEC if unattended else 60.0
+    if hold_otp:   # 사람이 고른 계정 1개 · 보이는 창 — 2단계 인증 화면이면 사람이 끝낼 때까지 기다림(인증번호 = 사람)
+        wait_to = max(wait_to, config.LOGIN_OTP_WAIT_SEC)
+        log(f"  [{a.label}] 2차 인증 로그인 — 2단계 인증 화면이 뜨면 열린 창에서 휴대폰 인증을 끝내 주세요"
+            f"(최대 {wait_to // 60}분 기다림 · 인증번호는 사람만 넣음)")
+    # skip_on_otp=True(배치·무인): 2차 인증(인증번호) 화면이 뜨면 **대기하지 않고 이 계정 건너뜀**(다음 계정 진행).
+    ok = b.wait_for_login(timeout=wait_to, on_log=log, tag=a.account_id,
+                          on_need_user=need_user, blocked_grace=grace, skip_on_otp=not hold_otp)
+    return ok, grace
+
+
+def _note_otp_login(a: Account, log, hold_otp: bool) -> None:
+    """2차 인증 로그인(R274) 성공 줄 — 다음 자동 로그인에서 2단계 인증이 다시 뜨는지가 운용 확인 대상."""
+    if hold_otp:
+        log(f"  [{a.label}] ✅ 2차 인증 로그인 성공 — 이 계정의 앱 Chrome 프로필로 로그인됨. 다음 자동 로그인에서 2단계 인증 "
+            "화면이 다시 뜨는지는 다음 실행 로그로 확인")
 
 
 def _semi_retry_login(b, a: Account, pw, log, grace) -> tuple[bool, bool]:

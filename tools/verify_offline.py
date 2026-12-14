@@ -788,13 +788,13 @@ def t1_login_pw_candidates():
         page = _Page()
         def goto(self, url): pass
 
-    def fake_ensure(b, a, pw, log, login=True, semi=False):
+    def fake_ensure(b, a, pw, log, login=True, semi=False, wait_otp=False):
         tried.append(pw)
         if pw != "NEW":
             raise PS.LoginCredentialError()
         return True
 
-    def fake_fresh(b, a, pw, log, unattended):
+    def fake_fresh(b, a, pw, log, unattended, wait_otp=False):
         return fake_ensure(b, a, pw, log)
     old = PS._ensure_login, PS._fresh_login
     try:

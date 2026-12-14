@@ -38,6 +38,7 @@
 |---|---|---|
 | 세션 우선 → 반자동 로그인·**차단돼도 전 계정 시도+① 끝 즉시 재시도(D-029)**·비번오류 재시도 금지 | 누락 0·잠금 없이 로그인 | ✓ pin A~E·simulate 3·7·8 |
 | 대장 비번 후보(D-012)·공백 제거(D-018) | 맞는 값으로 로그인 | ✓ verify_offline [37]·gsheet [15][16] |
+| 2차 인증 로그인(R274) | 매번 2단계 인증으로 실패하는 계정 1개를 앱 계정 프로필(`data/profiles/<계정>`)에서 사람이 휴대폰 인증까지 끝냄(최대 `LOGIN_OTP_WAIT_SEC`=300초 · 인증번호 = 사람 · 받기 없음 · 정산 자동 수집 중이면 거부) — 배치·무인은 지금처럼 즉시 건너뜀 | 정산 탭 [2차 인증 로그인] → `app_process.start_settle_login` → `정산다운로드.exe login --accounts <ID>` → `session(wait_otp=True)` → `_fresh_login(wait_otp)` · ✓ pin E3·verify_settlement_runtime P91 |
 | 매칭(VID 고정→동명→AI 의미→규칙 대체·색상 필터) | 대장 상품 = 쿠팡 VID | ✓ verify_offline [35][36] |
 | 노출상품명 현행화(D-015) | 블록명 = 현행 노출명 | ✓ verify_offline [38] |
 | 통계 마스터·서식(워크북 7모듈) | 블록·지표·하이퍼링크 | ✓ pin_apply_style·verify_render_precision |

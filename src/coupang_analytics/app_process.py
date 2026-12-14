@@ -93,6 +93,34 @@ def transfer_login_cmd(retry: bool = False, file: str = "") -> tuple[list[str], 
     return _settle_program_cmd(["transfer-login", *(["--retry"] if retry else []), *(["--file", file] if file else [])])
 
 
+def settle_login_cmd(account_id: str) -> tuple[list[str], str]:
+    """2차 인증 로그인(R274) — 정산 프로그램 login 명령(계정 1개·보이는 창·2단계 인증이면 사람이 끝낼 때까지 기다림)."""
+    return _settle_program_cmd(["login", "--accounts", account_id])
+
+
+def start_settle_login(log, account_id: str) -> subprocess.Popen | None:
+    """정산 탭 [2차 인증 로그인] — 사람이 고른 계정 1개를 띄움(콘솔 창 없음 · Chrome 창은 보임). 진행·결과 = 정산 탭 상태·로그.
+    정산 자동 수집이 돌면 정산 프로그램이 스스로 거부한다(_watch.lock · 브라우저 한 번에 한 세션). 실패는 로그 후 None."""
+    account_id = account_id.strip()
+    if not account_id or "," in account_id:
+        log("[정산] 2차 인증 로그인 — 계정ID 1개를 넣어 주세요")
+        return None
+    cmd, cwd = settle_login_cmd(account_id)
+    if getattr(sys, "frozen", False) and not Path(cmd[0]).exists():
+        log(f"[정산] ⚠ {SETTLE_EXE} 를 찾을 수 없어 2차 인증 로그인을 못 띄움: {cmd[0]}")
+        return None
+    try:
+        proc = subprocess.Popen(cmd, cwd=cwd, creationflags=_NO_CONSOLE | _NEW_GROUP, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as exc:
+        log(f"[정산] ⚠ 2차 인증 로그인 시작 실패: {exc}")
+        return None
+    from .config import LOGIN_OTP_WAIT_SEC
+    log(f"[정산] 2차 인증 로그인 시작: {account_id} — 곧 Chrome 창이 뜹니다. 2단계 인증 화면이면 위탁자에게 받은 "
+        f"인증번호를 그 창에 직접 넣어 주세요(최대 {LOGIN_OTP_WAIT_SEC // 60}분 기다림 · 결과 = 정산 탭 상태·로그)")
+    return proc
+
+
 def transfer_settle_cmd(parent_pid: int) -> tuple[list[str], str]:
     """셀독전환자 정산 자료 받기(D-187 · 매일 00:10 무인 뒤 · D-372) — `--parent` = 앱 PID(사람이 앱을 끄면 함께 종료 D-020)."""
     return _settle_program_cmd(["transfer-settle", "--parent", str(parent_pid)])

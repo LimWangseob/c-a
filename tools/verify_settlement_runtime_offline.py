@@ -5667,6 +5667,55 @@ def _promo_box(*items):
             "누를것": [dict({"글": "", "aria": "", "title": "", "class": "", "버튼": True, "위치": [0, 0, 20, 20]}, **i) for i in items]}
 
 
+def p91_login_command_otp_wait():
+    print("[P91] R274 2차 인증 로그인 = login 명령 — 계정 1개·보이는 창·2단계 인증이면 사람 대기 · 받기 없음 · 정산 자동 수집 중이면 거부")
+    import contextlib
+    import settlement_download as TD
+    from types import SimpleNamespace
+    from coupang_analytics import app_process as AP
+    from coupang_analytics import settlement_runlog as RLG
+    from coupang_analytics.registry_lock import registry_lock
+    calls: list = []
+
+    @contextlib.contextmanager
+    def fake_session(a, hidden, until=None, wait_otp=False):
+        calls.append((a.account_id, hidden, wait_otp))
+        if a.account_id == "otp":
+            raise TD.SessionSkip("로그인 미완료(otp: 2단계 인증 화면)", "사람 조치")
+        yield None
+
+    def fake_load(only):
+        if only - {"lslfgh", "otp"}:
+            raise SystemExit(f"정산 계정에 없는 계정: {sorted(only)}")
+        return [SimpleNamespace(account_id=x) for x in sorted(only)]
+    with tempfile.TemporaryDirectory() as tmp:
+        def run(acc):
+            TD.LOG = RLG.RunLog(tmp, echo=lambda m: None)
+            return TD.cmd_login(SimpleNamespace(accounts=acc))
+
+        def status():
+            return (Path(tmp) / "로그" / "_현재상태.txt").read_text(encoding="utf-8")
+
+        def body():
+            assert run("lslfgh") == 0 and calls == [("lslfgh", False, True)], calls   # 보이는 창 + 사람 대기
+            assert "상태: 완료" in status() and "2차 인증 로그인 성공: lslfgh" in status(), status()
+            assert run("otp") == 1 and "상태: 종료" in status() and "실패: otp" in status(), status()
+            n = len(calls)
+            assert run("lslfgh,otp") == 2 and run("") == 2 and run("nobody") == 2 and len(calls) == n, calls  # 1개만
+            assert "정산 계정에 없는 계정" in status(), status()
+            with registry_lock(Path(tmp) / "_잠금" / "_watch.lock", wait_sec=0):     # 정산 자동 수집이 도는 중
+                assert run("lslfgh") == 3 and len(calls) == n, calls                     # 브라우저 안 띄움
+            assert "정산 자동 수집이 도는 중" in status(), status()
+        _patched([(TD, "session", fake_session), (TD, "load_accounts", fake_load), (TD, "name_of", lambda a: a.account_id),
+                  (TD, "BASE", Path(tmp)), (TD, "LOG", None)], body)
+    cmd, _cwd = AP.settle_login_cmd("lslfgh")
+    assert cmd[-3:] == ["login", "--accounts", "lslfgh"], cmd
+    said: list = []
+    assert AP.start_settle_login(said.append, " ") is None and AP.start_settle_login(said.append, "a,b") is None
+    assert all("계정ID 1개" in s for s in said) and len(said) == 2, said
+    ok("login 명령 = 계정 1개만 · session(보이는 창·wait_otp) · 성공/실패/거부 상태 줄 · 정산 자동 수집 중이면 브라우저 안 띄움")
+
+
 def p90_promo_box_x_only():
     print("[P90] T-202 D-450 판매분석 덮개 위 보라색 광고 권유 상자(output54 67캡처 · 말풍선 7/67 은 덮개 아래) = 그 상자 안 X 가 정확히 1개일 때만"
           " 누름 · '광고로 노출 늘리기'·'30일 동안 무료로 확인하기' 안 누름 · X 0개·2개 = 안 누르고 원인 기록(맨 위 캡처+상자 글자) 계정당 1번")
@@ -5805,6 +5854,7 @@ def main():
     p88_refund_finished_months_only()
     p89_adcenter_no_account_not_failure()
     p90_promo_box_x_only()
+    p91_login_command_otp_wait()
     print("정산 런타임 오프라인 검증 통과")
 
 
