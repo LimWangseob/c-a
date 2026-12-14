@@ -289,8 +289,8 @@ class GSheetClient:
     def duplicate_sheet(self, source_title: str, new_title: str) -> int:
         """source 탭을 **같은 스프레드시트 안에** new_title 로 복제(값·서식 그대로) → 새 탭 gid.
 
-        비번 평문이 든 관리대장을 로컬 파일이 아니라 **구글시트 안**에서 백업하기 위한 것(평문이 구글 밖으로
-        나가지 않음 — CLAUDE.md '관리대장 로컬 백업 금지'와 양립). 비번 되쓰기 직전에 1회 호출한다."""
+        관리대장을 로컬 파일이 아니라 **구글시트 안**에서 백업하기 위한 것(로컬 백업 금지와 양립).
+        지금 쓰는 곳 = 계정 정지 취소선 되쓰기 전(account_suspend · `백업_계정정지_*`). 샵마인 비번 동기화는 안 씀(D-463)."""
         gid = self.sheet_id(source_title)
         if gid is None:
             raise GSheetError(f"복제할 시트를 찾을 수 없습니다: {source_title}")

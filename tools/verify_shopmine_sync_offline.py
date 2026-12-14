@@ -10,7 +10,7 @@ discover 자동(필드 대소문자·0건·없음) · 샵마인 로그인 거부
 D-455: 첫 동기화 날부터 반영 · 실행 시작마다 1번(앱 대장 읽기·정산 회차) · 못 함 = ❌(앱 종합·빨간 안내·정산 회차 종합) ·
 ⑤ 대장 값 = 지난 로그인 성공값이고 샵마인 값은 아니면 대장 안 덮음 · 설정 탭 화면(비번 칸 가림·값 미노출).
 D-456: '샵마인에만(대장 없음)' 정산 계정 = 원장(셀독원장 모든 줄+계정이력 · 정산전용계정 칸)·정산 로그인 후보 갱신 ·
-안전장치 3종 · 원장 파일 안 백업 탭 먼저 · 줄 추가 없음 · 원장 실패 = 관리대장 반영 유지+❌ · 앱·정산 같은 함수.
+안전장치 3종 · 백업 탭 안 만듦(D-463) · 줄 추가 없음 · 원장 실패 = 관리대장 반영 유지+❌ · 앱·정산 같은 함수.
 
     python tools/verify_shopmine_sync_offline.py
 """
@@ -190,10 +190,7 @@ def test_run_daily_sync_end_to_end():
         assert out == {"accounts": 6, "updated": 2, "cells": 4, "report": out["report"],
                        "reg_updated": 0, "reg_cells": 0}, out
         assert len(cl.writes) == 4
-        assert len(cl.backups) == 1, "변경 전 관리대장 백업(탭 복제) 1회"
-        src, name, writes_at_backup = cl.backups[0]
-        assert src == "Sheet1" and name.startswith("백업_비번동기화_"), cl.backups
-        assert writes_at_backup == 0, "백업은 어떤 되쓰기보다 먼저여야 함(복구 안전)"
+        assert cl.backups == [], "D-463: 관리대장 백업 탭(백업_비번동기화_*) 안 만듦"
         report = Path(out["report"])
         assert report.exists()
         text = report.read_text(encoding="utf-8-sig")
@@ -462,9 +459,9 @@ def test_run_start_hook_each_run():
         cl1, got = FakeClient(), []
         msg = sm.run_start_hook("URL", "Sheet1", LEDGER_ROWS, store=store, log=logs.append, client=cl1,
                                 now=datetime(2026, 12, 7, 0, 10), on_applied=got.append, **sync)
-        assert msg == "" and len(cl1.writes) == 4 and len(cl1.backups) == 1 and len(got) == 1, \
-            ("첫 동기화 날 = 바로 대장 반영(백업 먼저 · 리포트만 아님)", msg, cl1.writes)
-        assert cl1.backups[0][2] == 0 and store.get_password("shopA") == "newA", "백업 → 되쓰기 · credstore 도 갱신"
+        assert msg == "" and len(cl1.writes) == 4 and cl1.backups == [] and len(got) == 1, \
+            ("첫 동기화 날 = 바로 대장 반영(백업 탭 없음 D-463 · 리포트만 아님)", msg, cl1.writes)
+        assert store.get_password("shopA") == "newA", "되쓰기 · credstore 도 갱신"
         assert any("실행 시작마다 1번" in m for m in logs) and not any("리포트만" in m for m in logs), logs
         assert list((Path(d) / "rep").glob("대조_*.csv")), "대조 리포트 생성"
         cl2 = FakeClient()                                                   # 같은 날 다음 실행 = 다시 1번
@@ -488,7 +485,7 @@ def test_run_start_hook_each_run():
         assert "❌" in msg and "비밀번호 열" in msg, msg
         assert not any(v in m for m in logs for v in SM_VALUES + [SECRET]), "로그에 값 없음"
     assert sm.REPORT_DIR == "output/샵마인동기화"
-    ok("실행 시작 훅 — 자격 없음 매 실행 ❌ · 첫날부터 반영(백업 먼저) · 같은 날도 실행마다 1번 · "
+    ok("실행 시작 훅 — 자격 없음 매 실행 ❌ · 첫날부터 반영(백업 탭 없음) · 같은 날도 실행마다 1번 · "
        "서버 실패·거부·예외·비번 열 없음 = ❌ 문구(멈추지 않음) · 값 미노출")
 
 
@@ -655,7 +652,7 @@ def _main_pws(cl, aid):
 
 
 def test_registry_settle_accounts():
-    # D-456 정산 전용 계정 갱신 · 안전장치 3종(빈 값·성공값·24시간 거부값) · 백업 탭 먼저 · 비번 비노출 · 줄 추가 없음
+    # D-456 정산 전용 계정 갱신 · 안전장치 3종(빈 값·성공값·24시간 거부값) · 백업 탭 안 만듦(D-463) · 비번 비노출 · 줄 추가 없음
     import os
     from coupang_analytics import registry_history as RH
     cl, VR, RG, RS = _registry_fake()
@@ -682,10 +679,8 @@ def test_registry_settle_accounts():
                       "emptyX": sm.ST_SM_EMPTY, "refused1": sm.ST_REG_REFUSED, "proven1": sm.ST_REG_PROVEN,
                       "ghost": sm.ST_SM_ONLY}, st
         assert out["reg_updated"] == 2 and out["reg_cells"] == 3 and out["updated"] == 0, out
-        # 백업 탭 = 쓰는 두 시트만 · 어떤 원장 쓰기보다 먼저 · 같은 원장 파일 안(로컬 파일 없음)
-        assert [(s, n) for s, n, _ in cl.backups] == [("셀독원장", "백업_비번동기화_셀독원장_20261209_001000"),
-                                                      ("정산전용계정", "백업_비번동기화_정산전용계정_20261209_001000")]
-        assert all(w == 0 for _, _, w in cl.backups), cl.backups
+        # D-463: 원장에도 백업 탭(백업_비번동기화_*) 안 만듦 · 로컬 파일 없음
+        assert cl.backups == [], cl.backups
         assert sorted(p.name for p in Path(d).rglob("*") if p.is_file() and p.suffix not in (".lock", ".json")
                       and p.parent.name != "rep") == [], "로컬 백업 없음"
         # 셀독원장: 관리중단 계정 모든 줄 = 샵마인 값 · 계정이력 '수정·비밀번호' 1줄 · 무결성 유지
@@ -713,7 +708,7 @@ def test_registry_settle_accounts():
         for v in REG_SECRETS:
             assert v not in text, f"리포트·로그에 비번 값 '{v}' 노출"
     ok("D-456 정산 전용 계정 — 셀독원장(관리중단 모든 줄+계정이력·무결성)·정산전용계정 칸 갱신 · 로그인 후보 갱신 · "
-       "빈 값·성공값·24시간 거부값 안 덮음 · 백업 탭 먼저(원장 파일 안) · 줄 추가 없음 · 미리보기 안 씀 · 값 미노출")
+       "빈 값·성공값·24시간 거부값 안 덮음 · 백업 탭 안 만듦 · 줄 추가 없음 · 미리보기 안 씀 · 값 미노출")
 
 
 def test_registry_failure_keeps_ledger():
@@ -735,7 +730,7 @@ def test_registry_failure_keeps_ledger():
         finally:
             os.chdir(old_cwd)
         assert "❌" in msg and "원장" in msg and "무결성" in msg, msg
-        assert len(led.writes) == 1 and led.backups, "관리대장 반영은 끝남"
+        assert len(led.writes) == 1 and led.backups == [], "관리대장 반영은 끝남(백업 탭 없음 D-463)"
         assert cl.writes == [] and cl.backups == [] and not store.get_password("stopA"), "어긋난 원장에 안 씀"
         assert list((Path(d) / "rep").glob("대조_*.csv")), "리포트는 남김"
         assert not any(v in m for m in logs for v in REG_SECRETS + [SECRET, "손수정"]), "로그에 값 없음(무결성 문구 포함)"

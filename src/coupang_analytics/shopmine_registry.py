@@ -3,8 +3,8 @@
 정산 계정 = 셀독원장(한 번이라도 관리한 계정 · 오입력 제외) + 정산전용계정 시트(D-103·D-211). 관리대장에 없는 계정은
 정산이 원장 값으로 로그인하므로(D-190 — 대장 값1 → 원장 값 → 대장 값2), 샵마인 현재값을 원장 비밀번호 칸과 이 PC 로그인
 후보(credstore)에 넣어야 정산이 맞는 값을 넣는다.
-쓰기 규칙 = 관리대장과 같음(D-195·D-197·D-385·D-389): 빈 값으로 안 덮음 · 24시간 안 쿠팡 거부값·지난 로그인 성공값 보호 ·
-되쓰기 전 **같은 원장 파일 안** 백업 탭(로컬 백업 금지) · 줄 자동 추가 없음(있는 줄의 비밀번호 칸만) · 비밀번호 값은 로그·리포트에 안 씀.
+쓰기 규칙 = 관리대장과 같음(D-195·D-385·D-389): 빈 값으로 안 덮음 · 24시간 안 쿠팡 거부값·지난 로그인 성공값 보호 ·
+백업 탭 안 만듦(D-463 — 로컬 백업도 금지) · 줄 자동 추가 없음(있는 줄의 비밀번호 칸만) · 비밀번호 값은 로그·리포트에 안 씀.
 - 셀독원장: 원장 값은 이력과 맞아야 한다(무결성 점검). 그래서 원장 반영과 같은 길(registry_gsheet `_main_grid`·`_insert_top`)로
   그 계정 **모든 줄** 비밀번호를 바꾸고 '계정이력'에 '수정·비밀번호' 1줄(출처 = 샵마인 현재값)을 맨 위에 넣는다.
 - 정산전용계정: 사람이 편집하는 시트 — 그 줄 비밀번호 칸만 쓴다(다음 원장 반영 때 '정산전용이력'에 수정으로 남음·값 생략).
@@ -82,14 +82,6 @@ def read_targets(client, aids: list, store) -> tuple:
     return reg, out
 
 
-def _backup(client, sheets: list, now: datetime, log) -> None:
-    """원장 비밀번호 칸을 쓰기 **직전에** 쓸 시트를 같은 원장 파일 안에 복제(로컬 백업 금지 — 평문 비밀번호 D-197)."""
-    for s in sheets:
-        name = f"백업_비번동기화_{s}_{now:%Y%m%d_%H%M%S}"
-        client.duplicate_sheet(s, name)
-        log(f"[샵마인] 변경 전 원장 '{s}' 백업 탭 생성: '{name}'(구글시트 안·로컬 저장 없음)")
-
-
 def _main_events(reg, targets: dict, plan: list, now: datetime) -> list:
     """셀독원장 줄 값 바꾸기 + 계정이력 '수정·비밀번호' 줄(원장 반영 _update_account_fields 와 같은 모양)."""
     events = []
@@ -110,13 +102,12 @@ def _main_events(reg, targets: dict, plan: list, now: datetime) -> list:
 
 
 def apply_plan(client, reg, targets: dict, plan: list, store, now: datetime, log) -> int:
-    """plan = [(계정ID, 샵마인 현재값)] → 백업 탭(쓸 시트만) → 셀독원장(+계정이력) → 정산전용계정 칸 → credstore. 반환 = 바꾼 원장 칸 수."""
+    """plan = [(계정ID, 샵마인 현재값)] → 셀독원장(+계정이력) → 정산전용계정 칸 → credstore(백업 탭 안 만듦 D-463). 반환 = 바꾼 원장 칸 수."""
     from . import settlement_accounts
     from .registry_gsheet import _hist_line, _insert_top, _main_grid
     from .registry_settle import SHEET_SETTLE
     events = _main_events(reg, targets, plan, now)
     settle = [(aid, pw) for aid, pw in plan if targets[aid].settle_row and targets[aid].settle_pw.strip() != pw]
-    _backup(client, ([SHEET_MAIN] if events else []) + ([SHEET_SETTLE] if settle else []), now, log)
     if events:
         client.write_values(SHEET_MAIN, _main_grid(reg), raw=True)
         _insert_top(client, {SHEET_ACCT: [_hist_line(h) for h in sorted(events, key=lambda e: e.no, reverse=True)]})
