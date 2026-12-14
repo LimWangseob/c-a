@@ -329,8 +329,12 @@ def _fresh_login(b, a: Account, pw, log, unattended: bool) -> bool:
 
     반환 True/False, 예외 LoginBlocked/LoginCredentialError 는 _ensure_login 규약과 동일."""
     if pw and _refused_today(a, pw, log):   # D-068·D-123: 거부된 값은 거부 시각부터 24시간 다시 넣지 않음
-        log(f"  [{a.label}] ⛔ 이 비밀번호는 최근 24시간 안에 쿠팡에서 거부됨 — 거부 뒤 24시간은 다시 넣지 않음"
-            "(계정 잠금 방지·D-068·D-123). 관리대장(정산은 원장) 비밀번호를 고치면 바로 다시 시도합니다")
+        if _held_value(a, pw, log):          # D-460: 같은 값 서로 다른 2일 거부 = 값이 바뀔 때까지 안 넣음
+            log(f"  [{a.label}] ⛔ [비번] 같은 비밀번호가 서로 다른 2일 쿠팡에서 거부됨 — 값이 바뀔 때까지 넣지 않음"
+                "(계정 잠금 방지·D-460). 관리대장(정산은 원장)·샵마인 비밀번호를 고치면 바로 다시 시도합니다")
+        else:
+            log(f"  [{a.label}] ⛔ 이 비밀번호는 최근 24시간 안에 쿠팡에서 거부됨 — 거부 뒤 24시간은 다시 넣지 않음"
+                "(계정 잠금 방지·D-068·D-123). 관리대장(정산은 원장) 비밀번호를 고치면 바로 다시 시도합니다")
         raise LoginPwRecentlyRefused(a.account_id)
     shown = {"v": False}
 
@@ -430,6 +434,15 @@ def _refused_today(a: Account, pw: str, log) -> bool:
         return login_today.refused_today(a.account_id, pw)
     except (OSError, ValueError) as exc:
         log(f"  [로그인기록] ⚠ 그날 로그인 기록 읽기 실패 — 평소대로 시도 · {exc.__class__.__name__}: {str(exc)[:80]}")
+        return False
+
+
+def _held_value(a: Account, pw: str, log) -> bool:
+    """같은 값 2일 거부로 멈춘 값인가(D-460) — 안내 문구만 가름. 기록을 못 읽으면 로그로 알리고 '아님'."""
+    try:
+        return login_today.held_value(a.account_id, pw)
+    except (OSError, ValueError) as exc:
+        log(f"  [로그인기록] ⚠ 멈춘 비번 기록 읽기 실패 · {exc.__class__.__name__}: {str(exc)[:80]}")
         return False
 
 

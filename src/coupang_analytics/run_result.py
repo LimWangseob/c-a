@@ -29,6 +29,9 @@ ACTIVE: list = []   # 지금 도는 RunSummary — 앱 창이 닫힐 때 종합�
 # 실행 시작 전(관리대장 읽을 때) 생긴 '❌' 줄 — 샵마인 비밀번호 동기화 못 함(D-455 ③). 앱이 대장 읽을 때마다 갈아 쓰고
 # RunSummary 가 시작 때 '준비' 단계 오류로 넣는다(실행은 계속 · 판정 = 일부 실패 --> 확인 필요).
 PREP_ERRORS: list[str] = []
+# 무인 앱이 예약 작업 시간 제한 전에 지난 칸 보충을 멈추고 스스로 끝냄(D-461) — 그 중지는 '사람 중지'가 아님
+TIMELIMIT = {"on": False}
+TIMELIMIT_VERDICT = "시간 제한 종료(①②③ 완료) --> 지난 칸 보충 멈춤"
 
 
 def is_error(stage: str, msg: str) -> bool:
@@ -41,7 +44,7 @@ def verdict(*, crashed: str, stopped: bool, failed: bool, unfilled: int, unmatch
     if crashed:
         return "오류 발생 --> 중단"
     if stopped:
-        return "사람 중지 --> 중단"
+        return TIMELIMIT_VERDICT if TIMELIMIT["on"] else "사람 중지 --> 중단"
     causes = [c for c, on in (("일부 실패", failed), ("순위 빈 칸", unfilled > 0),
                               (UNMATCHED, unmatched > 0)) if on]
     return f"{'·'.join(causes)} --> 확인 필요" if causes else "정상 완료"

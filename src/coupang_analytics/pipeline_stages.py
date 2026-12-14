@@ -66,6 +66,7 @@ def _retry_blank_ranks(ranks: dict, log, should_stop, result):
     return result
 
 
+CATCHUP = {"on": False}   # 지금 지난 칸 보충 중(①②③·재고 역기록 끝난 뒤) — 무인 앱 시간 제한 종료 판단(D-461)
 _CATCHUP_DAYS = 3   # 보충 범위 = 오늘 앞 3일(소유자 2026-11-16 T-52 답 '3일' · 처음 = Claude 제안 7일 T-47 · D-248·D-253)
 
 
@@ -84,10 +85,25 @@ def _catch_up_missed_ranks(missed: list[str], ranks: dict, log, should_stop, res
     output (37): 이틀 연속 ③ 이 07:00 에 끊겨 앞날(11.13)이 보충 대상에서 빠짐 → 보충 범위(_CATCHUP_DAYS) 안 못 끝낸 날 전부.
     채운 칸은 ③ 이 건너뛰므로 빈 칸만 검색된다. 빈 칸 0 이면 그날 'done'. 종합의 ③ 측정 값은 오늘 실행 값을 유지하고
     보충 칸별 결과는 LAST_RANK['catchup'](빈 칸은 종합 판정·한 줄 요약에 더함)."""
-    today_rank, done = dict(LAST_RANK), []
+    today_rank = dict(LAST_RANK)
     if missed and today_rank.get("proxy_down"):   # D-457: 프록시가 죽어 있음 → 지난 칸 보충 안 함(그 날들은 다음 실행이 다시)
         log(f"[단계] ③ 지난 칸 보충 {len(missed)}일 — 프록시 연결 장애로 순위를 멈춰 이번 실행은 건너뜀(다음 실행이 다시)")
         return result
+    CATCHUP["on"] = bool(missed)
+    try:
+        result, done = _catch_up_days(missed, ranks, log, should_stop, result)
+    finally:
+        CATCHUP["on"] = False
+    LAST_RANK.clear()
+    LAST_RANK.update(today_rank)
+    if done:
+        LAST_RANK["catchup"] = done
+    return result
+
+
+def _catch_up_days(missed: list[str], ranks: dict, log, should_stop, result):
+    """_catch_up_missed_ranks 의 날별 반복(CATCHUP 표시 안에서 돎) → (③ 결과, 날별 결과 목록)."""
+    done: list = []
     for day in missed:
         if should_stop() or LAST_RANK.get("proxy_down"):   # 보충 도중 프록시 연결 장애로 멈춤 → 남은 날도 안 함(D-457)
             break
@@ -101,11 +117,7 @@ def _catch_up_missed_ranks(missed: list[str], ranks: dict, log, should_stop, res
         if "unfilled" in LAST_RANK and not left and not should_stop():
             mark_run_day(day, "done")
         done.append({"label": label, "searched": int(LAST_RANK.get("searched") or 0), "unfilled": left})
-    LAST_RANK.clear()
-    LAST_RANK.update(today_rank)
-    if done:
-        LAST_RANK["catchup"] = done
-    return result
+    return result, done
 
 
 def run_stages(input_list, plan: StagePlan, *, ai_key, naver, date_from: str, date_to: str, date_label: str,

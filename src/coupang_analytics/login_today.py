@@ -12,7 +12,12 @@
   지금 대장 후보 중 그 지문과 같은 값을 맨 앞에 넣는다(`success_first`). 대장에서 그 값이 사라지면 기억은 쓰지 않는다(대장
   현재 값만 넣음 D-012). 실측: dalbong1849·wavetech = 대장 1줄짜리 옛 값이 '적은 줄 먼저' 규칙으로 1번째 → 24시간마다 거부.
 
-파일 = `output/_로그인실패.json` {계정ID: {date, reason, fp_at{지문: 거부 시각}, at, ok_fp, ok_at}}(옛 기록의 fps 는 at 을 거부
+- D-460(소유자 2026-12-14 '2,3번: 추춴 수용'): **같은 값이 서로 다른 2일(24시간 넘게 떨어진 2번) 거부되면 그 값이 바뀔 때까지
+  다시 넣지 않는다**(held). 다른 값(대장·원장·샵마인 변경)은 바로 넣는다. 그 계정이 자동입력으로 로그인에 성공하면 거부 이력을 지운다.
+  실측(output58 12-10~12-14): seankim137·bws247·plan_it 5일 연속 같은 틀린 값 — 24시간마다 다시 넣음.
+
+파일 = `output/_로그인실패.json` {계정ID: {date, reason, fp_at{지문: 거부 시각}, fp_rej{지문: [거부 시각…]}, held{지문: 멈춘 시각},
+at, ok_fp, ok_at}}(옛 기록의 fps 는 at 을 거부
 시각으로 읽음). 비밀번호는 저장하지 않고 **이 PC 전용 비밀 키(credstore·DPAPI)로 만든 HMAC 지문**만 남긴다(output 폴더는
 분석용으로 밖에 보내질 수 있음).
 """
@@ -30,6 +35,7 @@ FILE_NAME = "_로그인실패.json"
 DEFAULT_DIR = "output"           # 앱·정산 공통 작업 폴더 기준(set_workdir) — 시험은 임시 폴더로 바꿈
 KEY_ID = "__login_fp_key__"      # credstore 항목(비밀 키·DPAPI)
 BLOCK_HOURS = 24                 # 거부된 값을 다시 넣지 않는 시간(거부 시각부터·D-123)
+HOLD_TIMES = 2                   # 같은 값이 이 횟수(서로 BLOCK_HOURS 넘게 떨어져) 거부되면 값이 바뀔 때까지 안 넣음(D-460)
 
 PW_WRONG = "로그인 비밀번호 오류"
 OTP = "2단계 인증 필요"
@@ -75,7 +81,7 @@ def _today(today: date | None) -> str:
     return (today or date.today()).isoformat()
 
 
-def _blocked(cur: dict, now: datetime | None) -> dict[str, str]:
+def _recent(cur: dict, now: datetime | None) -> dict[str, str]:
     """거부 뒤 BLOCK_HOURS 가 안 지난 지문 {지문: 거부 시각}. 옛 기록(fps 만)은 기록 시각(at)을 거부 시각으로 본다."""
     at = cur.get("fp_at") or {fp: cur.get("at", "") for fp in cur.get("fps") or []}
     since = (now or datetime.now()) - timedelta(hours=BLOCK_HOURS)
@@ -84,6 +90,33 @@ def _blocked(cur: dict, now: datetime | None) -> dict[str, str]:
     if ok_fp in out and ok_at and datetime.fromisoformat(ok_at) >= datetime.fromisoformat(out[ok_fp]):
         del out[ok_fp]   # 같은 값이 거부 뒤에 로그인 성공 = 그 거부는 지난 일(성공이 최신 · T-160)
     return out
+
+
+def _held(cur: dict) -> dict[str, str]:
+    """값이 바뀔 때까지 안 넣는 지문 {지문: 멈춘 시각}(D-460) — 멈춘 뒤 같은 값으로 로그인 성공했으면 뺌."""
+    out = dict(cur.get("held") or {})
+    ok_fp, ok_at = cur.get("ok_fp"), cur.get("ok_at")
+    if ok_fp in out and ok_at and datetime.fromisoformat(ok_at) >= datetime.fromisoformat(out[ok_fp]):
+        del out[ok_fp]
+    return out
+
+
+def _blocked(cur: dict, now: datetime | None) -> dict[str, str]:
+    """지금 넣으면 안 되는 지문 = 24시간 안 거부(D-123) + 값이 바뀔 때까지 멈춤(D-460)."""
+    out = _recent(cur, now)
+    for fp, t in _held(cur).items():
+        out.setdefault(fp, t)
+    return out
+
+
+def _rejections(cur: dict, fp: str, stamp: str) -> list[str]:
+    """그 값의 거부 시각 목록(최근 HOLD_TIMES 개)에 이번 거부를 더함 — 앞 거부와 BLOCK_HOURS 넘게 떨어질 때만 '다른 날'로 셈.
+    이력이 없으면 저장된 fp_at(24시간 지나 아직 안 지워진 지난 거부 시각)을 앞 거부로 씀(D-460 배포 전 거부도 셈)."""
+    raw = (cur.get("fp_at") or {}).get(fp)
+    days = list((cur.get("fp_rej") or {}).get(fp) or ([raw] if raw else []))
+    if not days or datetime.fromisoformat(stamp) - datetime.fromisoformat(days[-1]) >= timedelta(hours=BLOCK_HOURS):
+        days.append(stamp)
+    return days[-HOLD_TIMES:]
 
 
 def _ok(cur: dict) -> dict:
@@ -97,10 +130,16 @@ def record_failure(account_id: str, reason: str, pw: str | None = None, *, out_d
     data = _load(out_dir)
     stamp = (now or datetime.now()).isoformat(timespec="seconds")
     cur = data.get(account_id) or {}
-    fp_at = _blocked(cur, now)
+    fp_at = _recent(cur, now)
+    rej, held = dict(cur.get("fp_rej") or {}), _held(cur)
     if reason == PW_WRONG and pw:
-        fp_at.setdefault(fingerprint(account_id, pw), stamp)
+        fp = fingerprint(account_id, pw)
+        fp_at.setdefault(fp, stamp)
+        rej[fp] = _rejections(cur, fp, stamp)
+        if len(rej[fp]) >= HOLD_TIMES:
+            held.setdefault(fp, stamp)
     data[account_id] = {"date": _today(today or (now.date() if now else None)), "reason": reason, "fp_at": fp_at,
+                        **({"fp_rej": rej} if rej else {}), **({"held": held} if held else {}),
                         "at": stamp, **_ok(cur)}
     _save(out_dir, data)
 
@@ -114,12 +153,14 @@ def record_success(account_id: str, pw: str | None = None, *, out_dir=None, now:
     if not cur and not pw:
         return
     cur = cur or {}
-    fp_at = _blocked(cur, now)
+    fp_at = _recent(cur, now)
     ok = _ok(cur)
     if pw:
         fp = fingerprint(account_id, pw)
         fp_at.pop(fp, None)
         ok = {"ok_fp": fp, "ok_at": (now or datetime.now()).isoformat(timespec="seconds")}
+        cur.pop("fp_rej", None)   # 자동입력 로그인 성공 = 그 계정 거부 이력·멈춤 지움(D-460)
+        cur.pop("held", None)
     if fp_at or ok:
         cur.update(reason="", fp_at=fp_at, **ok)
         cur.pop("fps", None)
@@ -162,6 +203,28 @@ def refused_today(account_id: str, pw: str | None, *, out_dir=None, now: datetim
         return False
     blocked = _blocked(_load(out_dir).get(account_id) or {}, now)
     return bool(blocked) and fingerprint(account_id, pw) in blocked
+
+
+def held_value(account_id: str, pw: str | None, *, out_dir=None) -> bool:
+    """이 값이 서로 다른 2일 거부돼 '값이 바뀔 때까지 안 넣음'인가(D-460)."""
+    if not pw:
+        return False
+    held = _held(_load(out_dir).get(account_id) or {})
+    return bool(held) and fingerprint(account_id, pw) in held
+
+
+def held_accounts(*, out_dir=None) -> dict[str, str]:
+    """{계정ID: 멈춘 시각} — 같은 값 2일 거부로 멈춘 값이 있고 그 뒤 로그인 성공이 없는 계정(D-460 앱 빨간 안내)."""
+    return {aid: max(h.values()) for aid, v in _load(out_dir).items() if (h := _held(v))}
+
+
+def held_notice(*, out_dir=None) -> str:
+    """앱 빨간 안내 한 줄(D-460) — 멈춘 계정이 없으면 ''."""
+    held = held_accounts(out_dir=out_dir)
+    if not held:
+        return ""
+    return (f"⛔ 같은 비밀번호가 서로 다른 2일 쿠팡에서 거부돼 넣지 않는 계정 {len(held)}개: {', '.join(sorted(held))}"
+            " — 관리대장(정산은 원장)·샵마인 비밀번호를 고치면 다음 실행에서 바로 다시 시도(D-460)")
 
 
 def reasons_today(*, out_dir=None, today: date | None = None) -> dict[str, str]:

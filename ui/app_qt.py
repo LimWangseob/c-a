@@ -30,7 +30,7 @@ from coupang_analytics.apppaths import output_dir as app_output_dir, set_workdir
 from coupang_analytics.app_process import (mark_app_finished, prepare_auto_start,  # noqa: E402
                                            remove_legacy_settlement_task, start_settlement_watch,
                                            start_transfer_settle)
-from coupang_analytics import account_suspend, settlement_accounts, shopmine_sync, transfer_settle  # noqa: E402
+from coupang_analytics import account_suspend, login_today, settlement_accounts, shopmine_sync, transfer_settle  # noqa: E402
 from coupang_analytics.browser import WingBrowser, find_chrome, reap_orphan_chrome  # noqa: E402
 from coupang_analytics.credstore import CredStore  # noqa: E402
 from coupang_analytics import detail_images  # noqa: E402
@@ -50,6 +50,7 @@ from coupang_analytics.pipeline import (column_dates, backup_sources,  # noqa: E
                                         run_log_labels, run_title,
                                         select_keywords_stage,
                                         track_ranks_stage)
+from coupang_analytics import pipeline_stages  # noqa: E402
 from coupang_analytics.pipeline_stages import StagePlan, plan_resume_stages, run_stages  # noqa: E402
 from coupang_analytics.pipeline_ranks import LAST_RANK  # noqa: E402
 from coupang_analytics import run_result  # noqa: E402
@@ -61,6 +62,8 @@ from settlement_status_panel_qt import SettlementStatusMixin  # noqa: E402
 from stock_panel_qt import KEY_STOCK_URL, StockPanelMixin  # noqa: E402
 from transfer_panel_qt import TransferPanelMixin  # noqa: E402
 from shopmine_login_qt import LBL_NONE as SHOPMINE_LBL_NONE, ShopmineLoginMixin  # noqa: E402
+
+TIMELIMIT_AT = (23, 55)   # 예약 작업 시간 제한(23시간 50분 · 00:10 시작 = 24:00) 5분 전 — 무인 앱 스스로 종료(D-461)
 
 _PROFILE = "data/chrome-ui"
 _IMG_PROFILE = "data/chrome-images"   # 상세이미지 전용 Chrome 프로필(사용자가 여기 코팡 로그인 → warm 영속)
@@ -229,6 +232,7 @@ class App(RegistryPanelMixin, StockPanelMixin, ProxyPanelMixin, SettlementStatus
         self._morning_busy, self._morning_hold, self._morning_said = False, False, ""
         self._morning_retry_at = None   # 대장을 못 읽은 뒤 다시 읽을 시각(10분 간격 · 계약자 현황과 같음)
         self._contractor_timer.timeout.connect(self._morning_tick)
+        self._contractor_timer.timeout.connect(self._timelimit_tick)   # D-461 예약 작업 시간 제한 전 스스로 종료
         self._contractor_timer.start()
         QtCore.QTimer.singleShot(5000, self._contractor_tick)
         scr = self.screen().availableGeometry()
@@ -1329,8 +1333,15 @@ class App(RegistryPanelMixin, StockPanelMixin, ProxyPanelMixin, SettlementStatus
             on_applied=lambda new_rows: self._apply_pw_candidates(parse_password_candidates(new_rows)),
             registry_url=reg_url)   # D-456 관리대장에 없는 정산 계정 = 원장 비밀번호 칸·정산 로그인 후보
         run_result.PREP_ERRORS[:] = [msg] if msg else []
-        self.shopmine_alert.setText("❌ 샵마인 " + msg.removeprefix("[샵마인] ❌ ") if msg else "")
-        self.shopmine_alert.setVisible(bool(msg))
+        try:
+            held = login_today.held_notice()   # D-460 같은 값 2일 거부로 멈춘 계정 = 같은 빨간 안내에 한 줄
+        except (OSError, ValueError) as exc:
+            held = f"⚠ 멈춘 비밀번호 기록 읽기 실패({exc.__class__.__name__}) — 로그인은 평소대로"
+        if held:
+            self.log(f"[비번] {held}")
+        text = "\n".join(x for x in ("❌ 샵마인 " + msg.removeprefix("[샵마인] ❌ ") if msg else "", held) if x)
+        self.shopmine_alert.setText(text)
+        self.shopmine_alert.setVisible(bool(text))
 
     def _maybe_account_suspend(self, url: str, sheet: str, rows: list, strike_grid: list) -> None:
         """로그인 때 감지해 둔 정지(승인 반려) 계정을 관리대장 계정아이디 취소선으로 표기(D-199·비치명).
@@ -1880,6 +1891,21 @@ class App(RegistryPanelMixin, StockPanelMixin, ProxyPanelMixin, SettlementStatus
         if self._morning_said != key:
             self._morning_said = key
             self.log_all(f"{traffic_morning.TAG} {msg}")
+
+    def _timelimit_tick(self):
+        """무인 앱 = 예약 작업 시간 제한(`deploy/install.ps1` 23시간 50분 · 00:10 시작 = 24:00) 5분 전에 지난 칸 보충 중이면
+        멈추고(진행분 저장) 스스로 끝냄 — 판정 '시간 제한 종료(①②③ 완료)'(D-461). ①②③·재고 역기록 전이면 안 함
+        (⛔무인 강제종료 금지 그대로 · 그때는 예약 작업이 닫음)."""
+        now = datetime.now()
+        if not self.auto or run_result.TIMELIMIT["on"] or (now.hour, now.minute) < TIMELIMIT_AT:
+            return
+        stop = getattr(self, "_semi_stop", None)
+        if stop is None or not pipeline_stages.CATCHUP["on"]:
+            return
+        run_result.TIMELIMIT["on"] = True
+        self.log_all(f"[앱 종료] ⏱ 예약 작업 시간 제한(24:00) 전 {now:%H:%M} — ①②③·재고 역기록은 끝남 · 지난 칸 보충을 "
+                     "멈추고 진행분 저장 뒤 스스로 종료(D-461 · 남은 칸 = 다음 실행 지난 칸 보충)")
+        stop.set()
 
     def _morning_tick(self):
         """08:00 이 지났고 그날 기록이 없으면 노출·방문자 아침 보충(traffic_morning.run_daily · 로그인 브라우저를 엶 →

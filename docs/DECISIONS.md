@@ -3724,3 +3724,25 @@ umpy`) · 우리 코드는 numpy 를 직접 안 씀 · 정산 바퀴 끝 '남는
 - 버린 대안: 현행판 해당 절에 원문 그대로 넣기 — 현행판이 이미 30,683B(한도 30KB 근처)라 넘침 → 원문은 SSOT 문서로 · D-458 '버린 대안'(CLAUDE.md 3줄로 줄이기)은 이번 소유자 답으로 채택
 - 영향 범위: `CLAUDE.md` · `docs/START.md` · `docs/decisions/rules-restructure-2026-12-13/build_start.py`·`make_slim_table.py`(새)·`claudemd-slim.md`(새) · `docs/CURRENT_RULES.md` 21절 1줄 · `docs/CONSTRAINTS.md`·`OPERATIONS_POLICY.md`·`PITFALLS.md`·`ARCHITECTURE.md`·`PARALLEL_DEV.md`·`designs/CODE_HEALTH_PLAN.md`(끝 절·위치 안내) · `STATE.md`
 - 상태: ACTIVE · 일회성 아님(규칙 위치 구조) · 소유자 확인 2026-12-13 14:00 "모두 추천대로 해줘,"(D:\rea 경유)
+
+### D-460 [LOGIN][PASSWORD] 같은 값이 서로 다른 2일 거부되면 그 값이 바뀔 때까지 넣지 않음 + 앱 빨간 안내 (2026-12-14, R273)
+- 범위: 프로젝트:coupang-analytics(판매수집·정산·셀독전환 로그인 = `login_today` 를 쓰는 모든 자동입력)
+- 기한: 없음
+- 결정: D-123(거부된 값 = 거부 시각부터 24시간 안 넣음)에 더해, **같은 계정의 같은 값(지문)이 서로 다른 2일(24시간 넘게 떨어진 2번) 거부되면 그 값은 값이 바뀔 때까지 다시 넣지 않는다**. 대장·원장·샵마인에서 다른 값이 오면 그 새 값은 바로 넣는다. 멈춘 계정은 실행 결과·앱에 빨간 안내(계정ID · '같은 비번 2일 거부 — 값이 바뀔 때까지 안 넣음')로 알린다.
+- 강제: 차단 = `login_today._blocked`(held 지문) · 시험 `tools/verify_shopmine_sync_offline.py` test_d460_hold_after_two_days
+- 바뀐 규칙: D-123 의 '24시간 뒤 다시 넣음'이 2번째 거부부터는 '값이 바뀔 때까지 안 넣음'으로 좁아짐(D-123 은 1번째 거부에 그대로 적용).
+- 근거: output58(12-10~12-14) seankim137·bws247·plan_it 12-09 포함 5일 연속 같은 틀린 값 입력 · luxsong8·bws247·hk66597582 거부값 = 11-25·11-26·12-08 성공값(`output\_분석_261214_output58\output58_분석_보고.md` 1절) · 소유자 2026-12-14 09:52 "2,3번: 추춴 수용"(추천 (나) 연속 2일 거부 → 값이 바뀔 때까지 안 넣고 빨간 안내)
+- 버린 대안: 현행 유지(하루 1번 다시 넣음) — 잠금 횟수·기간 기준을 모르는 채 매일 넣음
+- 영향 범위: `src/coupang_analytics/login_today.py`(거부 기록·차단 판단) · `pipeline_sales.py`(호출) · `shopmine_sync.py`(refused 안전장치) · 실행 결과 종합·앱 안내
+- 상태: ACTIVE · 구현 = T-211 · 소유자 확인 2026-12-14 09:52
+
+### D-461 [RUN][SCHEDULE] 예약 작업 시간 제한(23시간 50분) 전에 무인 앱이 스스로 끝내고 '시간 제한 종료'로 기록 (2026-12-14, R273)
+- 범위: 프로젝트:coupang-analytics(무인 `--auto` 앱)
+- 기한: 없음
+- 결정: 무인 앱이 ①②③·재고 역기록을 마친 뒤 지난 칸 보충 등으로 계속 도는 중 예약 작업 시간 제한(`deploy/install.ps1:205` · 00:10 + 23시간 50분 = 24:00)에 가까워지면 **앱이 먼저 스스로 끝내고**(진행분 저장) 종합 판정을 '시간 제한 종료(①②③ 완료)'로 남긴다. '사람 중지'는 사람이 창을 닫았을 때만.
+- 강제: 차단 = `ui/app_qt.py` `_timelimit_tick`·`pipeline_stages.CATCHUP`·`run_result.TIMELIMIT` · 시험 `tools/verify_ui_log_tabs_offline.py` s10
+- 바뀐 규칙: 없음(종료 경로·판정 문구). ⛔무인 강제종료 금지(①②③+재고 역기록 완주 후 종료)는 그대로 — ①②③·재고 전이면 이 종료를 쓰지 않는다.
+- 근거: output58 12-11 23:59:57 '[앱 종료] 사람이 앱 창을 닫음 — ③ 순위 도중' → 종합 '사람 중지 --> 중단'(①②③·재고는 12:11 완료 · 잘린 것 = 지난 칸 보충) · `ui/app_qt.py:1941`·`1946~1958`(_quitting 없으면 '사람') · 소유자 2026-12-14 09:52 "2,3번: 추춴 수용"(추천 (나))
+- 버린 대안: 현행 유지 — 판정 문구가 실제(시간 제한)와 다름
+- 영향 범위: `ui/app_qt.py`(무인 종료 타이머·closeEvent) · `run_result`(판정 문구)
+- 상태: ACTIVE · 구현 = T-212 · 소유자 확인 2026-12-14 09:52

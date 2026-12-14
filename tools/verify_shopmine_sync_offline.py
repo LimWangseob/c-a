@@ -338,7 +338,9 @@ def test_on_applied_reapplies_candidates():
     assert "shopmine_sync.run_start_hook(" in body, "앱 훅 = run_start_hook(실행 시작마다 1번 · 첫날부터 반영 D-455)"
     assert "on_applied=" in body and "_apply_pw_candidates(" in body, "앱 훅 = 되쓴 뒤 후보 다시 반영"
     assert "run_result.PREP_ERRORS[:] = [msg] if msg else []" in body, "못 함 = 실행 결과 종합 오류(D-455 ③)"
-    assert "self.shopmine_alert.setVisible(bool(msg))" in body, "못 함 = 화면 위 빨간 안내 · 되면 숨김"
+    assert ('"❌ 샵마인 " + msg.removeprefix("[샵마인] ❌ ") if msg else ""' in body
+            and "self.shopmine_alert.setVisible(bool(text))" in body), "못 함 = 화면 위 빨간 안내 · 되면 숨김"
+    assert "login_today.held_notice()" in body, "D-460 멈춘 계정 = 같은 빨간 안내"
     assert "load_login(self.creds_store) is None" not in body and "except Exception" not in body, "조용히 건너뜀 분기 없음"
     load = src[src.index("def _apply_input_gsheet"):src.index("def _maybe_shopmine_sync")]
     assert "self._maybe_shopmine_sync(url, title, rows)" in load, "관리대장 읽을 때마다(= 실행 시작마다) 부름"
@@ -752,6 +754,40 @@ def test_registry_wiring():
     ok("D-456 연결 — 앱 대장 읽기·정산 회차 시작 둘 다 원장 링크를 같은 함수에 전달")
 
 
+def test_d460_hold_after_two_days():
+    """D-460 — 같은 값이 서로 다른 2일(24시간 넘게 떨어진 2번) 거부되면 값이 바뀔 때까지 안 넣음 · 다른 값은 바로 · 성공하면 풀림."""
+    t0 = datetime(2026, 12, 10, 9, 0, 0)
+
+    def h(n):
+        return t0 + timedelta(hours=n)
+    LT.record_failure("hd1", LT.PW_WRONG, "bad", now=t0)
+    assert LT.refused_today("hd1", "bad", now=h(1)) and not LT.held_value("hd1", "bad"), "1번째 거부 = 24시간만"
+    assert not LT.refused_today("hd1", "bad", now=h(25)), "24시간 뒤 = 다시 넣음(D-123 그대로)"
+    LT.record_failure("hd1", LT.PW_WRONG, "bad", now=h(25))
+    assert LT.held_value("hd1", "bad") and LT.refused_today("hd1", "bad", now=h(200)), "2일째 거부 = 값이 바뀔 때까지 안 넣음"
+    assert not LT.refused_today("hd1", "new", now=h(26)), "다른 값 = 바로 넣음"
+    assert "hd1" in LT.held_accounts() and "hd1" in LT.held_notice(), "앱 빨간 안내에 계정ID"
+    LT.record_failure("hd1", LT.PW_WRONG, "new", now=h(26))
+    assert not LT.held_value("hd1", "new") and LT.held_value("hd1", "bad"), "새 값 1번 거부 = 24시간만 · 옛 값 멈춤 유지"
+    LT.record_success("hd1", "new2", now=h(30))
+    assert not LT.held_accounts().get("hd1") and not LT.refused_today("hd1", "bad", now=h(60)), "로그인 성공 = 이력·멈춤 지움"
+    # 같은 24시간 안 2번(두 프로그램이 겹침) = 다른 날 아님 → 멈추지 않음
+    LT.record_failure("hd2", LT.PW_WRONG, "bad", now=t0)
+    LT.record_failure("hd2", LT.PW_WRONG, "bad", now=h(3))
+    assert not LT.held_value("hd2", "bad"), "24시간 안 2번 = 1일로 셈"
+    # 배포 전 기록(fp_rej 없음 · fp_at 지난 거부 시각만) → 다음 거부에서 바로 멈춤
+    data = LT._load(None)
+    data["hd3"] = {"date": "2026-12-14", "reason": LT.PW_WRONG, "fp_at": {LT.fingerprint("hd3", "bad"): t0.isoformat()},
+                   "at": t0.isoformat()}
+    LT._save(None, data)
+    LT.record_failure("hd3", LT.PW_WRONG, "bad", now=h(24))
+    assert LT.held_value("hd3", "bad"), "배포 전 거부도 1번째로 셈"
+    # 멈춘 뒤 같은 값으로 성공(쿠팡 쪽 일시 거부였음) → 풀림
+    LT.record_success("hd3", "bad", now=h(48))
+    assert not LT.held_value("hd3", "bad") and not LT.refused_today("hd3", "bad", now=h(49))
+    ok("D-460 — 같은 값 2일 거부 = 값이 바뀔 때까지 안 넣음 · 다른 값 바로 · 성공하면 풀림 · 배포 전 거부 셈")
+
+
 def main():
     print("[verify_shopmine_sync_offline] 샵마인↔관리대장 동기화 오프라인 검증")
     LT.DEFAULT_DIR = tempfile.mkdtemp(prefix="sm_login_today_")   # 쿠팡 로그인 거부 기록 = 임시 폴더(운용 output 미접촉)
@@ -773,6 +809,7 @@ def main():
     test_refused_value_not_written()
     test_report_which_ledger_value()
     test_on_applied_reapplies_candidates()
+    test_d460_hold_after_two_days()
     test_make_login_defaults()
     test_resolve_fields()
     test_login_rejected_marks_and_stops()

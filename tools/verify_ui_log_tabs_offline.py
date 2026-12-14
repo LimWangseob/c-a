@@ -272,6 +272,50 @@ def s9_statement_batch_status(w):
     ok("정산 탭 = 정산서 배치 상태(배지 4종·확인 필요 N건·건별 줄·보고 파일·갱신) · 기록 없음·깨진 파일도 글로 보임 · 정산 받기 상태와 안 섞임")
 
 
+def s10_timelimit_self_quit(w):
+    """D-461 — 무인 앱이 예약 작업 시간 제한(24:00) 전 지난 칸 보충 중이면 멈춤 신호 + 판정 '시간 제한 종료(①②③ 완료)'.
+    ①②③ 도중(지난 칸 보충 아님)·사람 실행(무인 아님)이면 안 함. 지난 칸 보충 동안만 CATCHUP 표시."""
+    from coupang_analytics import pipeline_stages as PS, run_result as RR
+    saved_at, saved_auto = app_qt.TIMELIMIT_AT, w.auto
+    app_qt.TIMELIMIT_AT = (0, 0)                      # 지금 시각이 언제든 '5분 전'이 지난 것으로
+    try:
+        w._semi_stop = threading.Event()
+        w.auto = True
+        w._timelimit_tick()
+        assert not w._semi_stop.is_set() and not RR.TIMELIMIT["on"], "지난 칸 보충 아님(①②③ 도중) = 안 멈춤"
+        PS.CATCHUP["on"] = True
+        w.auto = False
+        w._timelimit_tick()
+        assert not w._semi_stop.is_set(), "사람 실행(무인 아님) = 안 멈춤"
+        w.auto = True
+        w._timelimit_tick()
+        assert w._semi_stop.is_set() and RR.TIMELIMIT["on"], "무인·지난 칸 보충 중 = 멈춤 신호"
+        assert RR.verdict(crashed="", stopped=True, failed=False, unfilled=0) == RR.TIMELIMIT_VERDICT
+        assert "시간 제한 종료(①②③ 완료)" in RR.TIMELIMIT_VERDICT
+    finally:
+        app_qt.TIMELIMIT_AT, w.auto = saved_at, saved_auto
+        PS.CATCHUP["on"], RR.TIMELIMIT["on"] = False, False
+    assert RR.verdict(crashed="", stopped=True, failed=False, unfilled=0) == "사람 중지 --> 중단", "평소 중지 = 사람 중지"
+    seen = []
+
+    class _Log:
+        def __call__(self, m):
+            pass
+
+        def enter(self, s):
+            pass
+
+    saved = PS.track_ranks_stage, PS.mark_run_day
+    PS.track_ranks_stage = lambda **kw: seen.append(PS.CATCHUP["on"]) or "R"
+    PS.mark_run_day = lambda *a, **k: None
+    try:
+        out = PS._catch_up_missed_ranks(["2026-12-09"], {"date_label": "x"}, _Log(), lambda: False, "R0")
+    finally:
+        PS.track_ranks_stage, PS.mark_run_day = saved
+    assert seen == [True] and not PS.CATCHUP["on"] and out == "R", "보충 동안만 표시 · ③ 결과 그대로 돌려줌"
+    ok("D-461 시간 제한 전 스스로 종료 — 무인·지난 칸 보충 중만 · 판정 '시간 제한 종료(①②③ 완료)' · 평소 = 사람 중지")
+
+
 def main():
     w = _app()
     s1_current_tab(w)
@@ -282,6 +326,7 @@ def main():
     s6_copy_clear_current_tab(w)
     s7_file_mirror_all(w)
     s9_statement_batch_status(w)
+    s10_timelimit_self_quit(w)
     s8_close_mid_run_records(w)
     print("앱 진행 로그창 탭별 표시(T-19)·정산 탭 정산서 배치 상태(T-171) 오프라인 검증 통과")
 
