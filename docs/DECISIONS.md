@@ -3790,3 +3790,13 @@ umpy`) · 우리 코드는 numpy 를 직접 안 씀 · 정산 바퀴 끝 '남는
 - 버린 대안: 현행 유지(프로그램마다 따로 재고 정산은 간격 없음 — 동시에 돌면 몰아치기) · 정산만 간격(①·아침 보충과 겹칠 때 몰아치기 그대로) · 차단 뒤 30분 쉼(추천안 — 소유자가 10분으로 정정).
 - 영향 범위: `src/coupang_analytics/login_pacer.py`(새) · `config.py` · `pipeline_sales.py` · `pipeline.py`(① 자체 대기 삭제) · `traffic_morning.py`(아침 보충 자체 대기 삭제) · `tools/settlement_download.py` · 시험 `tools/verify_login_pacer_offline.py`·`pin_login_ranks.py`·`verify_settlement_runtime_offline.py`(임시 상태 파일) · `docs/CURRENT_RULES.md` 1절·9절 · 판정 기준(운영 확인 — 설치 뒤 7일 동안 정산 로그인 차단 하루 평균 1건 이하).
 - 상태: ACTIVE · 소유자 결정 2026-12-14 18:19 · 운영 확인 = 배포 zip 설치 뒤(이번 커밋에서 재지 않음)
+
+### D-466 [LOGIN][TRANSFER] D-465 확인 3건 — 셀독전환자도 로그인 차단 뒤 10분 쉼 · 셀독전환자 자체 45~75초 그대로(공용 45~120초가 함께 걸림) · 기다린 뒤 로그인 화면 다시 열기 유지 (2026-12-14, R278)
+- 범위: 프로젝트:coupang-analytics(셀독전환자 1단계 로그인 확인·2단계 정산 자료 받기 · 모든 자동 로그인의 대기 뒤 제출)
+- 기한: 없음
+- 결정: (1) 셀독전환자 로그인(`transfer_login._judge`)도 정산 범위(`login_pacer.settle_scope`)로 — 로그인 차단(`LoginBlocked`·미완료+akamai/blocked 화면)이면 정산 쉼 끝 = 지금+600초 기록, 다음 셀독전환자·정산 비번 제출은 쉼 끝까지 기다림(①·아침 보충은 안 따름 = D-465 그대로). (2) 셀독전환자 자체 계정 사이 45~75초(`transfer_login.GAP_SEC`·D-187)는 그대로 둠 — 공용 45~120초가 함께 걸려 실제 제출 간격은 45~120초. (3) 공용 대기를 실제로 기다린 뒤 로그인 화면을 다시 열고(`b.goto(WING_URL)`) 제출하는 동작 유지 — 실측 근거 없는 가정이므로 설치 뒤 로그로 확인(비번 제출 횟수는 안 늚).
+- 강제: `src/coupang_analytics/transfer_login.py` `_judge` · 시험 `tools/verify_login_pacer_offline.py` P7(고치기 전 KeyError 'rest_until' 실패 → 통과) · `verify_transfer_offline.py`·`verify_transfer_settle_offline.py` 통과.
+- 근거: 소유자 2026-12-14 18:35 "추천대로 진행해줘"(D-465 확인 필요 3건에 대한 추천 = ①현행 유지 ②셀독전환자 10분 쉼 적용 ③다시 열기 유지 · 셀독전환자도 같은 사무실 IP·같은 정산 계정 로그인).
+- 버린 대안: 셀독전환자 간격을 45~75초로 되돌림(같은 IP 다른 로그인과 몰아치기 가능) · 셀독전환자 쉼 미적용(차단 뒤 연속 제출 차단율 21% vs 2.5% — D-465 근거) · 다시 열기 삭제(근거 없음 양쪽 다 — 설치 뒤 로그로 판정).
+- 영향 범위: `transfer_login.py` · `transfer_settle.py`(같은 `_judge` 사용) · `docs/CURRENT_RULES.md` 18절.
+- 상태: ACTIVE · 소유자 결정 2026-12-14 18:35 · 운영 확인 = 배포 zip 설치 뒤

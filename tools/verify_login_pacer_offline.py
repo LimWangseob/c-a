@@ -302,6 +302,41 @@ def p6_pipeline_no_own_sleep(tmp: Path):
     ok("① 로그인 필요 2계정(차단돼도 전 계정 시도 D-029) · 패스 자체 sleep 0(간격 = 제출 직전 공용 대기)")
 
 
+def p7_transfer_rest(tmp: Path):
+    print("[P7] 셀독전환자 로그인 차단 → 정산 쉼 기록 · 다음 셀독전환자 제출은 쉼 끝까지(소유자 12-14 18:35)")
+    from coupang_analytics import transfer_login as TL
+    clk = Clock(T0 + 1000)
+    path = tmp / "p7" / "login_pace.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"last_submit": T0 + 1000 - 200}), encoding="utf-8")
+    old = LP.use(pacer(path, clk))
+    saved = PS._login_with_candidates
+    lines, waits = [], []
+
+    def blocked(*_a, **_k):
+        raise PS.LoginBlocked()
+
+    def submit_probe(b, a, pws, log, **_k):
+        waits.append(PS.login_pacer.before_submit(log))
+        return True
+    try:
+        PS._login_with_candidates = blocked
+        status, _why = TL._judge(FakeB(clk), Account("t1", "대표", "전환A"), ["p"], True, lines.append)
+        assert status == TL.BLOCK and state(path)["rest_until"] == T0 + 1600, (status, state(path))
+        ok("셀독전환자 LoginBlocked = 결과 '차단' 그대로 + 쉼 끝 = 지금 + 600초 기록")
+        PS._login_with_candidates = submit_probe
+        TL._judge(FakeB(clk, auth=True), Account("t2", "대표", "전환B"), ["p"], True, lines.append)
+        assert waits == [600.0] and clk.t == T0 + 1600, (waits, clk.t)
+        ok("셀독전환자 다음 제출 = 쉼 끝(600초)까지 기다림")
+        PS._login_with_candidates = lambda *a, **k: False
+        TL._judge(FakeB(clk, code="akamai"), Account("t3", "대표", "전환C"), ["p"], True, lines.append)
+        assert state(path)["rest_until"] == clk.t + 600
+        ok("셀독전환자 로그인 미완료 + 차단 화면(akamai) 도 쉼 기록")
+    finally:
+        PS._login_with_candidates = saved
+        LP.use(old)
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as d:
         tmp = Path(d)
@@ -316,6 +351,7 @@ def main() -> int:
         p4_until(tmp)
         p5_file_error(tmp)
         p6_pipeline_no_own_sleep(tmp)
+        p7_transfer_rest(tmp)
     print("OK — PC 공용 로그인 간격·정산 차단 뒤 10분 쉼(D-465)")
     return 0
 

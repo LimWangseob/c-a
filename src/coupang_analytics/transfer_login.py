@@ -188,11 +188,13 @@ def logged_in(a, pws: list, hidden: bool, log):
 
 def _judge(b, a, pws: list, hidden: bool, log) -> tuple[str, str]:
     """로그인 코드·판정은 앱 ①과 같음 → (결과, 사유)."""
-    from . import login_today
+    from . import login_pacer, login_today
     from .pipeline_sales import LoginBlocked, LoginCredentialError, _login_with_candidates
     try:
-        ok = _login_with_candidates(b, a, pws, log, login=True, semi=not hidden)
+        with login_pacer.settle_scope():           # D-465 셀독전환자도 정산 쉼(차단 뒤 10분)을 기록·지킴(소유자 12-14 18:35)
+            ok = _login_with_candidates(b, a, pws, log, login=True, semi=not hidden)
     except LoginBlocked:
+        login_pacer.start_settle_rest(log)
         return BLOCK, "로그인 차단(Akamai) — 사무실 IP 차단 의심·나중에 다시"
     except LoginCredentialError:
         code, detail = b.classify_login()
@@ -204,6 +206,7 @@ def _judge(b, a, pws: list, hidden: bool, log) -> tuple[str, str]:
     if code == "otp":
         return FAIL, f"비밀번호 맞음 — {login_today.OTP}(계약자 휴대폰 인증번호 — 연락 필요)"
     if code in ("blocked", "akamai"):
+        login_pacer.start_settle_rest(log)
         return BLOCK, f"로그인 차단({code}) — 나중에 다시"
     return SKIP, f"{login_today.UNFINISHED}({code}: {detail[:60]}) — 다음 실행에서 다시"
 
