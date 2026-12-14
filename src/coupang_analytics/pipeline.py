@@ -9,8 +9,6 @@
 from __future__ import annotations
 
 import json
-import random
-import time
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -516,20 +514,13 @@ def _collect_session_first(ctx: _RunCtx, accounts, get_password) -> list[tuple[i
     return login_needed
 
 
-def _collect_with_login(ctx: _RunCtx, login_needed, get_password, *, pace_first: bool = False) -> None:
+def _collect_with_login(ctx: _RunCtx, login_needed, get_password) -> None:
     """로그인 패스 — 로그인 필요 계정을 **전부** 시도한다(차단이 이어져도 남은 계정을 건너뛰지 않음·D-029 누락 0).
-    로그인 사이 사람 간격(몰아치기=IP 플래그 방지)·비번오류는 재시도 금지(계정잠금 방지).
-    pace_first=True: 첫 로그인 전에도 간격(직전 패스에 이어 바로 도는 즉시 재시도용)."""
+    로그인 사이 사람 간격(몰아치기=IP 플래그 방지) = 실제 비번 제출 직전 PC 공용 대기(login_pacer · D-465)·
+    비번오류는 재시도 금지(계정잠금 방지)."""
     log, done, total = ctx.log, ctx.done, ctx.total
     blocks = 0
-    attempted = 1 if pace_first else 0
     for i, a in login_needed:
-        if attempted > 0:   # 로그인 사이에 사람 간격(몰아치기=IP 플래그 방지). 첫 로그인엔 대기 없음
-            pace = random.uniform(config.LOGIN_PACE_MIN_SEC, config.LOGIN_PACE_MAX_SEC)
-            if pace > 0:
-                log(f"  [페이싱] 다음 로그인까지 {pace:.0f}s 대기(로그인 몰아치기=차단 회피)")
-                time.sleep(pace)
-        attempted += 1
         log(f"== [{i}/{total}] {a.label} (계정ID: {a.account_id}) — 로그인 시도 ==")
         try:
             (report_acc, metrics, inv_by_vid, inv_status, upbundle_vids, live_vids,
@@ -794,7 +785,7 @@ def run_full(input_list: InputList, out_dir: str = "output",
     if retry:
         log(f"== ① 끝 — 미완료 계정 {len(retry)}개 즉시 1회 재시도(누락 방지): "
             f"{', '.join(a.label for _, a in retry)} ==")
-        _collect_with_login(ctx, retry, get_password, pace_first=bool(login_needed))
+        _collect_with_login(ctx, retry, get_password)
 
     uncollected = [a for _, a in _not_done(accounts, done)]
     _log_login_failures(ctx, accounts, uncollected)

@@ -16,7 +16,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from . import config
-from . import daily_snapshot, login_today, product_info, session_state
+from . import daily_snapshot, login_pacer, login_today, product_info, session_state
 from .browser import WING_URL, WingBrowser
 from .input_list import Account
 from .kw_ai import KeywordAIError
@@ -354,6 +354,9 @@ def _fresh_login(b, a: Account, pw, log, unattended: bool, wait_otp: bool = Fals
             log(f"  [{a.label}] ⚠ 로그인 창을 잠시 띄웁니다(2차인증/직접로그인 필요). 놀라지 마세요")
             b.show()
 
+    if pw and login_pacer.before_submit(log) > 0:   # D-465 PC 공용 간격(정산이면 차단 뒤 쉼도) — 실제 제출 직전에만
+        b.goto(WING_URL)                             # 기다리는 동안 열어 둔 로그인 화면 대신 새로 열고 제출
+        b.page.wait_for_timeout(1500)
     filled = bool(pw) and b.autofill_login(a.account_id, pw, on_log=log)
     if filled:
         log(f"  [{a.label}] ID/비번 자동입력·제출 — 창 숨긴 채 로그인 확인 중"
@@ -413,6 +416,7 @@ def _semi_retry_login(b, a: Account, pw, log, grace) -> tuple[bool, bool]:
     ⚠ 제출이 1회 추가되므로 **계정당·실행당 정확히 1회**. Akamai IP 차단은 이걸로도 대부분 못 뚫음.
     반환: (ok, cred_fail) — cred_fail 은 재시도가 비번오류를 드러냈을 때도 재큐 금지용."""
     log(f"  [{a.label}] 로그인 차단/미완료 → 반자동 1회 재시도(창 표시, 앱이 자동입력·클릭)")
+    login_pacer.before_submit(log)        # D-465 재제출도 PC 공용 간격 뒤(아래 goto 가 로그인 화면을 새로 엶)
     b.show()
     b.goto(WING_URL)                      # 신선 로그인 폼으로 리다이렉트 유도
     b.page.wait_for_timeout(1200)

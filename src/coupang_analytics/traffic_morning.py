@@ -379,7 +379,6 @@ class _Run:
         self.traffic: set[str] = set()             # 노출·방문 0 아닌 칸·응답이 있는 날(쿠팡 집계 끝)
         self.zero_sold: dict[str, list] = {}       # {날: [(계정, 판매)]} 판매 있는데 노출·방문 0
         self.held: dict[str, list] = {}            # {날: [계정]} 집계 전으로 보여 이번에 안 받음
-        self.fresh = False
         self.cut = False   # 23:50 넘어 새 계정 시작 멈춤
 
     def labels(self, account_id: str) -> str:
@@ -415,14 +414,12 @@ def _one(st: _Run, a, wb, ctx: dict, log) -> None:
     if all(st.stalled(d) for d in days):
         return st.hold(a, days, log)
     days = [d for d in days if not st.stalled(d)]
-    if st.fresh:   # 새 로그인 뒤엔 사람 간격(① 과 같은 로그인 몰아치기 방지)
-        ctx["sleep"](random.uniform(config.LOGIN_PACE_MIN_SEC, config.LOGIN_PACE_MAX_SEC))
     left = (ctx["deadline"] - ctx["clock"]()).total_seconds()
     if left <= 0:
         raise _PastStop()
     with account_guard(a.account_id, lock_dir=ctx["lock_dir"], in_use=ctx["in_use"], wait_sec=min(ctx["busy_wait"], left),
                        sleep=ctx["sleep"]):
-        got, st.fresh = ctx["fetch"](a, days, ctx["get_password"], log)
+        got, _fresh = ctx["fetch"](a, days, ctx["get_password"], log)   # 로그인 간격 = 제출 직전 PC 공용 대기(D-465)
     per_day = [(d, got[d]) for d in days]   # 빠진 날 = KeyError → 그 계정 실패(대신 채우지 않음)
     st.left.remove(a)
     sums = [_take(st, a, wb, d, metrics, log) for d, metrics in per_day]

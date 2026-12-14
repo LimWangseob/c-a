@@ -1147,6 +1147,8 @@ def main() -> int:
     from coupang_analytics import login_today as LT
     LT.DEFAULT_DIR = tempfile.mkdtemp(prefix="pin_login_today_")   # 그날 로그인 기록 = 임시 폴더(운용 output 미접촉)
     LT._key = lambda: b"pin-key"                                    # 실 credstore(DPAPI) 미접촉
+    from coupang_analytics import login_pacer as LP
+    LP.use(LP.Pacer(Path(tempfile.mkdtemp(prefix="pin_login_pace_")) / "login_pace.json"))   # PC 공용 간격 기록 = 임시(D-465)
     config.LOGIN_PACE_MIN_SEC = 0
     config.LOGIN_PACE_MAX_SEC = 0
     config.RANK_NAV_DELAY_MIN_SEC = 0

@@ -54,6 +54,7 @@ except AttributeError:
 
 from coupang_analytics import apppaths  # noqa: E402
 from coupang_analytics import daily_snapshot  # noqa: E402
+from coupang_analytics import login_pacer as LP  # noqa: E402
 from coupang_analytics import memory_log as ML  # noqa: E402
 from coupang_analytics import settlement_accounts as SA  # noqa: E402
 from coupang_analytics import settlement_files as SF  # noqa: E402
@@ -333,16 +334,20 @@ def _profile_busy(profile: str, wait_sec: int = 60, until: datetime | None = Non
     return False
 
 
-def _login(b, a, pws: list, hidden: bool, wait_otp: bool = False) -> None:
+def _login(b, a, pws: list, hidden: bool, wait_otp: bool = False, until: datetime | None = None) -> None:
     """로그인 + 판정 코드 기록. 차단은 '차단', 비번 오류·미완료는 SessionSkip(재시도 안 함). pws = 관리대장 값 먼저
     (SA.login_passwords) — 첫 값이 '비밀번호가 다릅니다'일 때만 다음 값 1회(앱 ①과 같은 _login_with_candidates·D-012).
-    wait_otp = login 명령(사람이 고른 계정 1개·보이는 창)만 True — 2단계 인증 화면에서 사람이 끝낼 때까지 기다림."""
+    wait_otp = login 명령(사람이 고른 계정 1개·보이는 창)만 True — 2단계 인증 화면에서 사람이 끝낼 때까지 기다림.
+    D-465: 비번 제출 직전 PC 공용 간격 + 정산 차단 뒤 쉼(settle_scope · until = 회차 끝 — 그 뒤 차례면 PaceStop) ·
+    로그인 차단이면 쉼(config.LOGIN_SETTLE_REST_SEC) 기록."""
     from coupang_analytics.pipeline_sales import LoginBlocked, LoginCredentialError, _login_with_candidates
     name = name_of(a)
     try:
-        ok = _login_with_candidates(b, a, pws, log, login=True, semi=not hidden, wait_otp=wait_otp and not hidden)
+        with LP.settle_scope(until):
+            ok = _login_with_candidates(b, a, pws, log, login=True, semi=not hidden, wait_otp=wait_otp and not hidden)
     except LoginBlocked as exc:
         LOG.record(name, "로그인", RL.BLOCK, f"로그인 차단 — {exc}")
+        LP.start_settle_rest(log)
         raise SessionSkip(f"로그인 차단(Akamai Access Denied) {exc}".strip(), TR.BLOCK) from exc
     except LoginCredentialError as exc:
         LOG.record(name, "로그인", RL.FAIL, f"비밀번호 오류·잠금 의심 — 재시도 안 함 ({exc})")
@@ -351,6 +356,8 @@ def _login(b, a, pws: list, hidden: bool, wait_otp: bool = False) -> None:
     if not ok:
         blocked = code in ("blocked", "akamai")
         LOG.record(name, "로그인", RL.BLOCK if blocked else RL.FAIL, f"{code}: {detail}")
+        if blocked:
+            LP.start_settle_rest(log)
         raise SessionSkip(f"로그인 미완료({code}: {detail})",
                           TR.HUMAN if code == "otp" else TR.BLOCK if blocked else TR.ERROR)
     LOG.record(name, "로그인", RL.OK, f"{code}: {detail}")
@@ -373,7 +380,7 @@ def session(a, hidden: bool, until: datetime | None = None, wait_otp: bool = Fal
     try:
         with registry_lock(BASE / "_잠금" / f"{a.account_id}.lock", wait_sec=5, on_log=log):
             with WingBrowser(profile_dir=prof, offscreen=hidden) as b:
-                _login(b, a, pws, hidden, wait_otp)
+                _login(b, a, pws, hidden, wait_otp, until)
                 yield b
     except RegistryLockError as exc:
         raise SessionSkip("다른 정산 다운로드가 이 계정을 쓰는 중") from exc
@@ -1347,6 +1354,9 @@ def _run_accounts(accts, run, args) -> int:
             bad = 0
             _try_ok(name, item, data)
             PHASE_DONE.get(phase, set()).add(name)
+        except LP.PaceStop as exc:                         # 로그인 차례(PC 공용 간격·정산 쉼 끝)가 멈춤 시각 뒤 — 안 기다림(D-465)
+            LOG.record("(전체)", "중단", RL.WAIT, f"{exc} — 남은 계정은 다음 실행에서 이어감")
+            return 0
         except SessionSkip as exc:
             LOG.record(name, "계정", RL.SKIP, str(exc))
             if exc.kind:                                   # 로그인 실패(사용 중·비번 없음·잠금은 kind 없음 = 오류 아님)

@@ -5772,6 +5772,8 @@ def p90_promo_box_x_only():
 def main():
     import settlement_download as TD
     TD._start_statements = lambda cycle, args: None   # 시험이 실제 정산서 배치(구글시트 쓰기 포함)를 띄우지 않게(D-399 · 띄우기 시험 = verify_statement_batch_offline)
+    from coupang_analytics import login_pacer as LP    # 정산 로그인 차단 시험이 실 PC 공용 쉼 기록을 쓰지 않게(D-465)
+    LP.use(LP.Pacer(Path(tempfile.mkdtemp(prefix="settle_login_pace_")) / "login_pace.json", sleep=lambda s: None))
     p10_wing_api_parse()
     p11_runlog()
     p12_watch_decide()

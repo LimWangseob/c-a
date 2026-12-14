@@ -3779,3 +3779,14 @@ umpy`) · 우리 코드는 numpy 를 직접 안 씀 · 정산 바퀴 끝 '남는
 - 버린 대안: 계정 정지 백업만 남김(같은 관리대장에 탭이 다시 쌓임 — 소유자 지시와 다름).
 - 영향 범위: `src/coupang_analytics/account_suspend.py` · `src/coupang_analytics/gsheet_api.py` · `tools/verify_account_suspend_offline.py` · `tools/run_checks.py`(시험 설명) · `docs/CURRENT_RULES.md` 1절 · 운용 PC = 다음 배포 zip 설치 전까지는 R275 코드라 탭이 다시 생길 수 있음.
 - 상태: ACTIVE · 소유자 확인 2026-12-14 13:57
+
+### D-465 [LOGIN][SETTLE_ERRORS] PC 공용 로그인 간격(45~120초·실제 비번 제출 직전만) + 정산 로그인 차단 뒤 정산만 10분 쉼 (2026-12-14, R278)
+- 범위: 프로젝트:coupang-analytics(운용 PC 의 모든 쿠팡 자동 로그인 — 판매 수집 ①·노출·방문자 아침 보충·정산 받기·셀독전환자)
+- 기한: 없음
+- 결정: (1) 네 경로가 **PC 전체에서 '마지막 비번 제출 시각' 하나를 함께 보고** 실제 ID/비번 제출 사이 `config.LOGIN_PACE_MIN_SEC`~`MAX_SEC`(45~120초, 무작위)를 지킨다. 대기는 실제 제출 직전에만(세션이 살아 있는 계정 = 제출 없음 = 대기 없음) · 기존 ①·아침 보충의 자체 대기는 이 공용 대기로 바꿈(두 번 안 기다림). (2) **정산 받기에서 로그인 차단(Akamai Access Denied · 미완료+차단 화면 포함)이 나면 10분(`config.LOGIN_SETTLE_REST_SEC`=600초) 동안 정산 받기는 새 비번 제출을 하지 않고 쉰다.** 차례(간격·쉼 끝)가 정산 회차 끝(until) 뒤면 기다리지 않고 기존 '멈춤 시각 지남' 흐름으로 멈춘다. (3) ① D-029(서킷브레이커 없음)는 그대로 — 10분 쉼은 정산만 기록·따름(①·아침 보충은 쉼 무시, 공용 간격만).
+- 강제: 코드 = `src/coupang_analytics/login_pacer.py`(상태 파일 `%LOCALAPPDATA%\coupang-analytics\login_pace.json` · `registry_lock` 잠금 안 읽기→차례 예약→쓰기 · 못 읽거나 못 쓰면 ⚠ 로그 뒤 그 프로세스 안 간격·쉼만) · 훅 = `pipeline_sales._fresh_login`·`_semi_retry_login`(autofill 직전) · 정산 = `tools/settlement_download.py` `_login`(settle_scope·차단 시 쉼 기록)·`_run_accounts`(PaceStop = 중단) · 시험 `tools/verify_login_pacer_offline.py`(run_checks)
+- 바뀐 규칙: D-029 '로그인 간격 45~120초'가 ① 안 계정 사이 → PC 공용·제출 직전으로 넓어짐(값 그대로). 정산 받기는 계정 사이 간격이 없던 것에서 공용 간격 + 차단 뒤 10분 쉼. D-187 셀독전환자 자체 계정 사이 45~75초(`transfer_login.GAP_SEC`)는 바꾸지 않음 — 공용 간격이 그 위에 함께 적용됨(소유자 확인 필요로 보고).
+- 근거: 소유자 2026-12-14 18:19 "추천대로 구조 개선으로 진행하는데 차단이 나면 10분 동안 로그인을 쉬게 합니다로 정정함." · 운용 PC 로그 563개·비번 제출 6,811회: 12월 직전 10분 제출 10번 이상이면 차단율 34%(36/105), 0~4번이면 2.9% · 차단 뒤 30분 안 다음 제출 차단율 21% vs 2.5% · 정산 순회(`_run_accounts`)는 계정 사이 대기 없음.
+- 버린 대안: 현행 유지(프로그램마다 따로 재고 정산은 간격 없음 — 동시에 돌면 몰아치기) · 정산만 간격(①·아침 보충과 겹칠 때 몰아치기 그대로) · 차단 뒤 30분 쉼(추천안 — 소유자가 10분으로 정정).
+- 영향 범위: `src/coupang_analytics/login_pacer.py`(새) · `config.py` · `pipeline_sales.py` · `pipeline.py`(① 자체 대기 삭제) · `traffic_morning.py`(아침 보충 자체 대기 삭제) · `tools/settlement_download.py` · 시험 `tools/verify_login_pacer_offline.py`·`pin_login_ranks.py`·`verify_settlement_runtime_offline.py`(임시 상태 파일) · `docs/CURRENT_RULES.md` 1절·9절 · 판정 기준(운영 확인 — 설치 뒤 7일 동안 정산 로그인 차단 하루 평균 1건 이하).
+- 상태: ACTIVE · 소유자 결정 2026-12-14 18:19 · 운영 확인 = 배포 zip 설치 뒤(이번 커밋에서 재지 않음)
