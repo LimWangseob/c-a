@@ -11,8 +11,8 @@
 (상태 파일에 없음)은 건드리지 않는다.
 
 파일 = `output/_계정정지.json` {계정ID: {업체코드, struck_at, last_seen, applied}}.
-`applied` = 취소선을 이미 관리대장에 썼는지(중복 쓰기·중복 백업 방지). 되쓰기는 shopmine_sync 와 같은
-안전장치: 변경이 있을 때만, **구글시트 탭 복제 백업을 먼저** 한 뒤 쓴다(로컬 백업 금지 — 평문 비번).
+`applied` = 취소선을 이미 관리대장에 썼는지(중복 쓰기 방지). 되쓰기는 변경이 있을 때만 · 백업 탭 안 만듦(D-464)
+· 로컬 백업 금지(평문 비번). 취소선은 해제로 되돌릴 수 있다.
 """
 from __future__ import annotations
 
@@ -100,8 +100,8 @@ def apply_strikes(client, sheet: str, rows: list, *, struck_now=frozenset(), uns
     - 상태 파일에 있고 **현재 대장에 아직 안 struck**(`struck_now` 에 없음)인 계정 → 계정아이디 **모든 행** 취소선 ON
       (사람이 떼면 struck_now 에서 빠져 자동 재표기). 이미 struck 이면 다시 안 씀(멱등).
     - `unstrike`(이번에 정상 전환으로 원복할 계정) 중 현재 struck 인 것 → 취소선 OFF + 상태 파일에서 제거.
-    변경이 있을 때만 **백업(구글시트 탭 복제) 먼저** 하고 쓴다. dry_run 이면 쓰지 않고 계획만 반환.
-    client 는 GSheetClient 호환(duplicate_sheet·set_strike). rows = 관리대장 값 격자 · struck_now = struck_accounts().
+    변경이 있을 때만 쓴다(백업 탭 안 만듦 D-464). dry_run 이면 쓰지 않고 계획만 반환.
+    client 는 GSheetClient 호환(set_strike). rows = 관리대장 값 격자 · struck_now = struck_accounts().
     """
     from . import input_list
     col = input_list.account_id_column(rows)
@@ -117,10 +117,6 @@ def apply_strikes(client, sheet: str, rows: list, *, struck_now=frozenset(), uns
               "unstrike": {k: len(v) for k, v in plan_unstrike.items()}, "col": col}
     if dry_run or not (plan_strike or plan_unstrike):
         return result
-
-    name = f"백업_계정정지_{datetime.now():%Y%m%d_%H%M%S}"
-    client.duplicate_sheet(sheet, name)
-    log(f"[계정정지] 되쓰기 전 관리대장 백업 → {name}")
 
     for aid, rs in plan_strike.items():
         client.set_strike(sheet, col, rs, True)

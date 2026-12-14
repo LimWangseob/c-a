@@ -79,7 +79,7 @@ CHECKS = [
     ("셀독전환자 로그인 확인(파일·비번 후보·멈춤·연락 필요 목록)", "tools/verify_transfer_offline.py", True),
     ("셀독전환자 정산 자료 받기(매일 00:10 무인 뒤·대상·기다림·원장 파일 재사용·누적 파일)", "tools/verify_transfer_settle_offline.py", True),
     ("샵마인 비번↔관리대장 동기화(DPAPI·필드탐색·대조·되쓰기·비번 비노출)", "tools/verify_shopmine_sync_offline.py", True),
-    ("계정 정지 감지→대장 취소선(판정·열·상태파일·백업먼저·가역)", "tools/verify_account_suspend_offline.py", True),
+    ("계정 정지 감지→대장 취소선(판정·열·상태파일·백업 탭 없음·가역)", "tools/verify_account_suspend_offline.py", True),
     ("회귀 게이트 자체(동시 실행·통과 기록·PC 전체 1개·낮은 우선순위 D-377)", "tools/verify_run_checks_offline.py", True),
     ("옵션 분리 이력 = 같은 VID 블록만·미매칭 확인 필요·빈 칸 채움 VID 대조·키워드 0 로그·이력 바로잡기 도구(T-162)",
      "tools/verify_option_split_offline.py", True),

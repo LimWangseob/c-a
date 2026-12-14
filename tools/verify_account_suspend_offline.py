@@ -1,7 +1,7 @@
 """계정 정지(승인 반려) 감지 → 관리대장 취소선 표기(가역) 오프라인 검증 — 실 로그인·네트워크 없음(소유자 2026-11-11).
 
 덮는 범위: ①정지 판정(순수 judge_suspended·/unapproved·'승인 반려'·정상=False) ②is_suspended(가짜 page DOM)
-③계정아이디 열·행 헬퍼 ④상태 파일 왕복 ⑤apply_strikes(되쓰기 전 백업 먼저·여러 행 취소선·applied 중복쓰기 방지
+③계정아이디 열·행 헬퍼 ④상태 파일 왕복 ⑤apply_strikes(백업 탭 안 만듦 D-464·여러 행 취소선·applied 중복쓰기 방지
 ·정상화 원복으로 해제+제거·정상 계정 손 안 댐·dry-run 미기록·비번 열 없으면 skip).
 
     python tools/verify_account_suspend_offline.py
@@ -111,19 +111,19 @@ def test_struck_accounts():
     ok("struck_accounts: 계정 모든 행 취소선일 때만 struck(hide4u) · 부분/빈 격자=없음")
 
 
-def test_apply_strikes_set_and_backup_first():
+def test_apply_strikes_set_no_backup_tab():
     with tempfile.TemporaryDirectory() as d:
         susp.mark_suspended("hide4u", "A01781927", out_dir=d)
         c = FakeClient()
         res = susp.apply_strikes(c, "셀독리스트", LEDGER, out_dir=d)   # struck_now 빔 → 쳐야 함
-        assert c.backups and c.backups[0][2] == 0, c.backups   # 백업이 모든 취소선 쓰기보다 먼저
+        assert c.backups == [], c.backups   # D-464: 백업 탭(백업_계정정지_*) 안 만듦
         assert c.strikes == [("셀독리스트", 2, (2, 3), True)], c.strikes
         assert res["strike"] == {"hide4u": 2}
         # 이미 struck(멱등) → 재호출 시 재쓰기 없음
         c2 = FakeClient()
         susp.apply_strikes(c2, "셀독리스트", LEDGER, out_dir=d, struck_now={"hide4u"})
         assert c2.strikes == [] and c2.backups == []
-    ok("apply_strikes: 백업 먼저 → 2행 취소선 ON · 이미 struck(멱등) → 재호출 미쓰기")
+    ok("apply_strikes: 백업 탭 없음 · 2행 취소선 ON · 이미 struck(멱등) → 재호출 미쓰기")
 
 
 def test_apply_strikes_unstrike_reverts():
@@ -171,7 +171,7 @@ def main():
     test_id_column_rows()
     test_state_file_roundtrip()
     test_struck_accounts()
-    test_apply_strikes_set_and_backup_first()
+    test_apply_strikes_set_no_backup_tab()
     test_apply_strikes_unstrike_reverts()
     test_dry_run_and_normal_untouched()
     test_no_id_col_skips()

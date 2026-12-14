@@ -1508,7 +1508,7 @@ un_log_*.log`)로 확인 필요.
 - 근거: hide4u 윙 실측(스크린샷·DOM `/unapproved/`·업체코드 A01781927) · 누적 처리기록 77회차(hide4u 로그인·조회 정상 vs 받기·광고 전부 500) · 게이트 초록(run_checks 20종).
 - 버린 대안: ①500 을 정지 신호로 재분류(D-010 'ServerBusy=일시오류'와 충돌·정지와 일시 500 구분 불가) ②로그인 직후 프로브 호출로 500 유도(일시오류 오탐) ③수동 취소선만(앱 감지 없이 사람이 표기 — 소유자는 앱 감지를 선택) ④상태 컬럼에 '계정 정지' 텍스트(소유자가 취소선 선택) ⑤상품 전체 SUSPENDED 를 신호로(collector 주석상 '신규등록 불가' 제한과 모호).
 - 영향 범위: `browser.py`·`input_list.py`·`gsheet_api.py`(헬퍼 추가) · 신규 `account_suspend.py`·`tools/verify_account_suspend_offline.py` · `pipeline_sales.py`·`pipeline.py`(게이트·예외 분기) · (예정) `ui/app_qt.py`(표기·원복 훅). run_checks 20종.
-- 상태: ACTIVE (부분 SUPERSEDED by D-211 — 정산 받기는 건너뛰지 않음 · 판매수집 건너뜀·대장 취소선은 그대로 · 소유자 승인 D-215 · 부분 SUPERSEDED by D-362·D-372 — '매일 18시 실행' → 00:10 실행(시각만)) — 코드 구현 중(2/2b app_qt 표기·원복 훅 미완)
+- 상태: ACTIVE (부분 SUPERSEDED by D-211 — 정산 받기는 건너뛰지 않음 · 판매수집 건너뜀·대장 취소선은 그대로 · 소유자 승인 D-215 · 부분 SUPERSEDED by D-362·D-372 — '매일 18시 실행' → 00:10 실행(시각만) · 부분 SUPERSEDED by D-464 — 백업 탭) — 코드 구현 중(2/2b app_qt 표기·원복 훅 미완)
 
 ### D-200 [STATEMENT_MKT_AGENCY_LABEL] 위탁정산서 표기 '체험단' → '외부 마케팅 대행비' (다음 생성부터 · 기존 정산서는 다시 만들지 않음) (2026-11-11, R134)
 - 결정: 위탁정산서(관리상품 양식)의 '참고. 체험단 비용' 줄 → '참고. 외부 마케팅 대행비 (위 금액에서 빼지 않음)', 설명 → '완료된 외부 마케팅 대행(리뷰비·택배대행비·상품금액) · 상세는 '외부 마케팅 대행비' 시트', 시트 이름 '체험단' → '외부 마케팅 대행비'. 금액·계산·표시만 규칙(D-088)은 그대로. 이미 만든 정산서는 다시 만들지 않고 다음 생성 때 반영(소유자 "아직 생성하지 말고 추후 생성시 반영").
@@ -3768,3 +3768,14 @@ umpy`) · 우리 코드는 numpy 를 직접 안 씀 · 정산 바퀴 끝 '남는
 - 버린 대안: 오래된 백업 탭 자동 삭제(탭 삭제 = 파괴적 · D-197 ④) · 로컬 백업(평문 비번 금지).
 - 영향 범위: `src/coupang_analytics/shopmine_sync.py` · `src/coupang_analytics/shopmine_registry.py` · `tools/verify_shopmine_sync_offline.py` · `docs/CURRENT_RULES.md` 1절 · 운용 PC = 다음 배포 zip 설치 전까지는 R275 코드라 동기화로 바뀌는 날 탭이 다시 생김.
 - 상태: ACTIVE · 소유자 지시 2026-12-14 13:47
+
+### D-464 [ACCOUNT_SUSPEND][SHOPMINE_PW_SYNC] 관리대장·원장 백업 탭 전부 안 만듦 — 계정 정지 `백업_계정정지_*` 포함 · 남은 백업 탭 정리 (2026-12-14, R277)
+- 범위: 프로젝트:coupang-analytics(앱이 구글시트에 되쓰기 전 만들던 백업 탭 — 계정 정지 취소선 · D-463 샵마인 비번 동기화)
+- 기한: 없음
+- 결정: D-463 범위를 넓혀, 계정 정지 취소선 되쓰기(`account_suspend.apply_strikes`)도 관리대장에 `백업_계정정지_<시각>` 탭을 만들지 않는다. 이제 앱에 구글시트 탭 복제를 부르는 곳이 없어 `GSheetClient.duplicate_sheet`도 물리 삭제. 관리대장의 `백업_계정정지_*` 탭과 셀독등록원장의 `백업_비번동기화_*`·`백업_계정정지_*` 탭은 지운다. 로컬 백업 금지(평문 비번)는 그대로 · 취소선은 해제로 되돌릴 수 있음(가역 그대로).
+- 강제: 코드 = `account_suspend.apply_strikes` 백업 3줄·`gsheet_api.duplicate_sheet` 삭제 · 시험 `tools/verify_account_suspend_offline.py`(복제 0번 단언)
+- 바뀐 규칙: D-199 구현 줄 '`apply_strikes`=되쓰기 전 백업 먼저' → 백업 없음. 나머지(취소선 표기·정상화 원복·상태 파일)는 그대로.
+- 근거: 소유자 2026-12-14 13:57 "1,2번 추천대로 해줘"(2번 = 통제 세션 질문 '셀독등록원장의 백업 탭과 `백업_계정정지_*` 탭도 지우고 더 생기지 않게 할까요?' · 추천 = 지우고 안 만듦) · 앞선 지시 13:47 D-463.
+- 버린 대안: 계정 정지 백업만 남김(같은 관리대장에 탭이 다시 쌓임 — 소유자 지시와 다름).
+- 영향 범위: `src/coupang_analytics/account_suspend.py` · `src/coupang_analytics/gsheet_api.py` · `tools/verify_account_suspend_offline.py` · `tools/run_checks.py`(시험 설명) · `docs/CURRENT_RULES.md` 1절 · 운용 PC = 다음 배포 zip 설치 전까지는 R275 코드라 탭이 다시 생길 수 있음.
+- 상태: ACTIVE · 소유자 확인 2026-12-14 13:57
