@@ -564,9 +564,11 @@ class _SemiState:
     novid_products: int = 0     # VID 가 없어 측정 못 한 상품 수(오류·종료 요약)
     measured_any: bool = False  # 첫 검색 전엔 대기 없음·마지막 검색 뒤에도 대기 없음(간격은 '검색 사이'에만)
     # ── 종료 요약용 **누적** 카운터(실행 전체 합계) ──
-    searched: int = 0           # 실제 측정(순위 기록)된 건수
+    searched: int = 0           # 실제 측정(순위 기록)된 건수 — 함께 읽기 포함
     submitted: int = 0          # 검색 제출 횟수(막힌 검색 포함)
     resubmits: int = 0          # Enter 가 안 먹어 버튼/폼으로 제출한 횟수
+    shared: int = 0             # 같은 키워드 화면에서 함께 읽은 다른 상품 건수(D-467)
+    shared_names: dict = field(default_factory=dict)   # (사업자, 상품) → 함께 읽은 노출명(그 상품 차례에 이름 현행화)
     blocked_total: int = 0      # 차단 판정 총 횟수(차단 페이지 또는 연속 미로딩)
     rotations: int = 0          # 차단으로 새 IP 로 바꾼 횟수
     conn_fail: int = 0          # 프록시 연결 장애(chrome-error 페이지) 횟수 — 차단과 구분(2026-10-13)
@@ -614,6 +616,8 @@ def _track_ranks_semi(wb, path, log, should_stop, date_label: str | None = None,
 
     proxy_down = drive_rank(offscreen=False, run_once=_run_semi, log=log, should_stop=should_stop,
                             halt_reason=lambda: st.halt_reason, progress=lambda: st.searched)
+    for biz, pname in list(st.shared_names):   # 차례가 다시 안 온 상품(함께 읽기로 다 채움) — 이름 현행화
+        rename_to_exposed(wb, biz, pname, st.shared_names.pop((biz, pname)), log)
     wb.apply_style()
     wb.save(path)
     st.unfilled = _unfilled(wb, date_label)
@@ -641,7 +645,7 @@ def _semi_one_pass(st: _SemiState, browser, wb, path, date_label, should_stop, l
         for pname in wb.products_of(biz):
             if should_stop() or st.halted:
                 return
-            _semi_track_product(st, browser, wb, biz, pname, date, path, should_stop, log)
+            _semi_track_product(st, browser, wb, biz, pname, date, path, should_stop, log, date_label)
 
 
 def _semi_next_pass(st: _SemiState, wb, date_label, on_pass, log) -> bool:
@@ -699,7 +703,7 @@ def _semi_summary_log(st: _SemiState, log) -> None:
     log(f"== [순위요약] 측정 {st.searched}건 · 빈 칸 {len(st.unfilled)} · 차단감지 {st.blocked_total}회 · "
         f"연결 장애 {st.conn_fail}회 · IP 불량(화면 안 열림) {st.dead_total}회 · IP 전환 {st.rotations}회 · {st.pass_no}바퀴 · VID 없음 {st.novid_products} · "
         f"검색간격 {config.RANK_NAV_DELAY_MIN_SEC}~{config.RANK_NAV_DELAY_MAX_SEC}s ==")
-    log(f"== [순위요약] 검색 {st.submitted}번(Enter 가 안 먹어 버튼으로 보낸 것 {st.resubmits}번) ==")
+    log(f"== [순위요약] 검색 {st.submitted}번(Enter 가 안 먹어 버튼으로 보낸 것 {st.resubmits}번) · 같은 화면에서 함께 읽음 {st.shared}건 ==")
     if st.blocked_total:
         log("== [순위요약] ⚠ 차단 발생 — 검색간격(설정 탭 '순위 간격' · config RANK_NAV_DELAY) 상향 검토 · "
             f"증거 화면 = {_EVIDENCE_DIR} ==")
@@ -751,11 +755,11 @@ def _semi_prep_product(st: _SemiState, wb, biz, pname, date, log):
     return _rank_matcher(vids), todo
 
 
-def _semi_track_product(st: _SemiState, browser, wb, biz, pname, date, path, should_stop, log) -> None:
+def _semi_track_product(st: _SemiState, browser, wb, biz, pname, date, path, should_stop, log, date_label=None) -> None:
     """한 상품의 미기입 키워드를 순회하며 반자동 검색·순위 기록(상태기계는 st 로 공유).
     못 잡은 키워드는 이번 바퀴에서 뒤로 미룬다(st.deferred) — 다음 키워드로 가고 다음 바퀴에 다시."""
     matcher, todo = _semi_prep_product(st, wb, biz, pname, date, log) or (None, [])
-    seen_name = ""                         # 검색결과 노출명(키워드를 다 돈 뒤 블록 이름 현행화·D-013)
+    seen_name = st.shared_names.pop((biz, pname), "")   # 검색결과 노출명(키워드를 다 돈 뒤 블록 이름 현행화·D-013)
     for idx, kw in enumerate(todo, 1):
         if should_stop() or st.halted:
             break
@@ -781,9 +785,30 @@ def _semi_track_product(st: _SemiState, browser, wb, biz, pname, date, path, sho
         st.searched += 1     # 종료 요약용 누적(리셋 안 함)
         human_mouse.browse_serp(pg)   # 결과를 사람처럼 훑어봄(호버·스크롤, 클릭 없음)
         seen_name = _semi_record(wb, pg, matcher, biz, pname, kw, date, path, f"{idx}/{len(todo)}", log) or seen_name
+        _semi_share(st, wb, pg, biz, pname, kw, date_label, path, log)
     if seen_name:
         rename_to_exposed(wb, biz, pname, seen_name, log)
         wb.save(path)
+
+
+def _semi_share(st: _SemiState, wb, pg, biz0, pname0, kw, date_label, path, log) -> None:
+    """같은 키워드를 쓰는 **다른 상품**의 빈 칸도 지금 열린 화면에서 함께 기록(D-467 — 같은 검색을 상품마다 다시 안 함).
+    대상 = 글자까지 같은 키워드 · 그 날짜에 재는 빈 칸(_rank_todo)·VID 있음. 이번 바퀴에 막혀 미룬 칸도 채운다.
+    상품 이름 현행화는 그 상품 차례에(st.shared_names) — 지금 바꾸면 도는 중인 상품 목록의 이름과 어긋난다."""
+    for biz in wb.account_sheets():
+        date = _rank_date(wb, biz, date_label)
+        for pname in wb.products_of(biz) if date else ():
+            if (biz, pname) == (biz0, pname0) or kw not in wb.product_keywords(biz, pname):
+                continue
+            vids, todo = _rank_todo(wb, biz, pname, date) or ([], [])
+            if not vids or kw not in todo:
+                continue
+            name = _semi_record(wb, pg, _rank_matcher(vids), biz, pname, kw, date, path, f"같은 화면 · [{biz}] {pname}", log)
+            if wb.is_rank_filled(biz, pname, kw, date):
+                st.searched += 1
+                st.shared += 1
+            if name:
+                st.shared_names[(biz, pname)] = name
 
 
 def _semi_search_one(st: _SemiState, browser, kw, should_stop, log):

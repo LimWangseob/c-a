@@ -880,6 +880,39 @@ def pin_submit_slow_response_once():
         config.RANK_SUBMIT_CONFIRM_SEC = saved
 
 
+def pin_rank_same_keyword_once():
+    print("[핀 Q4] 같은 키워드를 쓰는 다른 상품 = 검색 1번으로 함께 기록 · 띄어쓰기 다르면 따로 · VID 없음·판매중지 = 안 적음(D-467)")
+    _SPEC.clear(); _COUNT.clear()
+    d = Path(tempfile.mkdtemp()); path = d / "m.xlsx"
+    wb = _rank_wb(path, keywords=("타프", "캠핑타프"))
+    for biz, vids, kws in (("비즈S", ["v2"], ["타프", "캠핑 타프"]), ("비즈없음", [], ["타프"]), ("비즈중지", ["v4"], ["타프"])):
+        wb.ensure_account(biz)
+        wb.ensure_product_block(biz, "상품", config.KIND_CONTRACT, kws, registered="상품")
+        if vids:
+            wb.set_product_vids(biz, "상품", vids)
+        wb.ensure_date(biz, "2026-09-20")
+    wb.set_sale_status("비즈중지", "상품", "판매중지")
+    wb.save(path)
+    pg = object()
+    logs: list[str] = []
+    state = _install_rank_fakes([(pg, False)])
+    R.parse_serp_rank = lambda pg, matcher, max_rank=None: ({"제품": (7 if "v2" in matcher else 3, None)}, 50)
+    old, PR._rank_matcher = PR._rank_matcher, (lambda vids: list(vids))
+    try:
+        P._track_ranks_semi(wb, path, logs.append, lambda: False)
+    finally:
+        PR._rank_matcher = old
+    _check(sorted(state["kws"]) == ["캠핑 타프", "캠핑타프", "타프"], f"'타프' 검색 1번 · 띄어쓰기 다른 키워드는 따로: {state['kws']}")
+
+    def val(biz, pname, kw):
+        col = wb._date_col[biz][wb.latest_date(biz)]
+        return wb.wb[biz].cell(wb._kw_row[(biz, pname, kw)], col).value
+    _check((val("비즈R", "상품R", "타프"), val("비즈S", "상품", "타프")) == ("3위", "7위"), "상품마다 자기 순위로 기록")
+    _check(val("비즈없음", "상품", "타프") in (None, "") and val("비즈중지", "상품", "타프") in (None, ""), "VID 없음·판매중지 = 빈 칸 그대로")
+    joined = "\n".join(logs)
+    _check("측정 4건" in joined and "검색 3번" in joined and "함께 읽음 1건" in joined, "요약 = 측정 4 · 검색 3 · 함께 1")
+
+
 def pin_submit_fallback_on_no_nav():
     print("[핀 Q2] 자동제출 — Enter가 폼을 못 넘기면 JS submit 폴백 1회(진짜 폴백 유지)")
     saved = getattr(config, "RANK_SUBMIT_CONFIRM_SEC", 2.0)
@@ -1097,7 +1130,12 @@ def pin_rank_split_rest_not_blank():
     pg = object()
     st = _install_rank_fakes([(pg, False)] * 10)
     P._track_ranks_semi(wb, path, lambda m: None, lambda: False)
-    _check(sorted(set(st["kws"])) == ["k1", "k2"] and len(st["kws"]) == 4, f"오늘 묶음({on}) 키워드 4개만 검색 {st['kws']}")
+    _check(sorted(st["kws"]) == ["k1", "k2"], f"오늘 묶음({on})만 잼 · 두 계정이 같은 키워드 = 검색 1번씩(D-467) {st['kws']}")
+    today = wb.latest_date("가상사")
+    filled = [(b, p, k) for b in ("가상사", "나상사", "다상사") for p in wb.products_of(b) for k in wb.product_keywords(b, p)
+              if wb.is_rank_filled(b, p, k, wb.latest_date(b))]
+    _check(len(filled) == 4 and not [x for x in filled if x[0] == "가상사"],
+           f"칸은 4개 다 채움 · 쉬는 계정 칸(키워드 {wb.product_keywords('가상사', wb.products_of('가상사')[0])} · {today})은 함께 읽기로도 안 채움 {filled}")
     _check(PR.LAST_RANK.get("unfilled") == 0, f"쉬는 계정 빈 칸은 빈 칸 수 0 {PR.LAST_RANK}")
     q = wb.data_quality_summary()
     _check(q["products"] == 4 and q["active_blank_rank"] == 0, f"쉬는 상품(가상사 2개)은 '판매중인데 순위 공란'에 안 셈 {q}")
@@ -1216,6 +1254,7 @@ def main() -> int:
         pin_rank_skip_suspended()
         pin_submit_no_double_on_nav()
         pin_submit_slow_response_once()
+        pin_rank_same_keyword_once()
         pin_submit_fallback_on_no_nav()
         pin_rank_delay_override()
         pin_sales_excel_menu()
