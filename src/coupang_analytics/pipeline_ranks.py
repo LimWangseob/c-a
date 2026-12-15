@@ -52,35 +52,6 @@ def _rank_profile(px) -> str:
     return f"{_RANK_PROFILE_ROOT}/{m.group(1) if m else hashlib.sha1(px.encode()).hexdigest()[:10]}"
 
 
-_EGRESS_MARK = "_rank_egress.txt"          # 프로필 폴더 안 — 그 프로필이 마지막으로 쓴 egress IP
-_CLEAR_ORIGINS = ("https://www.coupang.com", "https://coupang.com")
-
-
-def _identity_follows_ip(browser, profile: str, egress: str, log) -> None:
-    """흔적(쿠키·저장소)은 **같은 IP 동안만** 유지(D-058): 프로필이 지난번과 다른 IP 로 나가면 쿠팡 접속 전에 비운다.
-    같은 IP = 누적(신용), IP 바뀜 = 비움(흔적이 IP 를 따라다니면 'IP 를 바꿔 가며 숨는 봇' 신호·10-13 실측 77/87 즉시 차단).
-    IP 확인은 ipify(쿠팡 아님)라 이 시점엔 아직 쿠팡에 안 들어감. 비우기 실패 = ⚠ 로그 후 진행(기록 안 남겨 다음에 다시)."""
-    mark = Path(profile) / _EGRESS_MARK
-    try:
-        last = mark.read_text(encoding="utf-8").strip()
-    except OSError:
-        last = ""
-    if last == egress:
-        return
-    try:
-        browser.context.clear_cookies()
-        cdp = browser.context.new_cdp_session(browser.page)
-        for origin in _CLEAR_ORIGINS:
-            cdp.send("Storage.clearDataForOrigin", {"origin": origin, "storageTypes": "all"})
-        cdp.detach()
-    except Exception as exc:
-        log(f"  [프록시] ⚠ 흔적 비우기 실패({exc.__class__.__name__}: {str(exc)[:80]}) — 그대로 진행·다음에 다시 시도")
-        return
-    mark.parent.mkdir(parents=True, exist_ok=True)
-    mark.write_text(egress, encoding="utf-8")
-    log(f"  [프록시] 🧹 이 프로필의 IP 가 바뀜({last or '처음'} → {egress}) — 쿠팡 흔적(쿠키·저장소) 비우고 시작")
-
-
 def rotation_can_rotate() -> bool:
     """지금 차단되면 쿨다운 대신 새 egress 로 회전할 수 있는가(drive_rank 가동 중 + 다음 egress 존재)."""
     try:
@@ -104,7 +75,7 @@ def _rank_single_open(offscreen: bool, run_once, log) -> None:
     if not ok:
         return
     with WingBrowser(profile_dir=_rank_profile(px), offscreen=offscreen, proxy=px,
-                     block_images=getattr(config, "RANK_BLOCK_IMAGES", False)) as browser:
+                     block_images=getattr(config, "RANK_BLOCK_IMAGES", False), incognito=True) as browser:
         run_once(browser, None)
 
 
@@ -118,7 +89,7 @@ def _run_on_egress(offscreen: bool, px, run_once, log, skip_blocked: bool = True
     skip_pairs = 이번 실행에 막힌 (주소, IP) — 그 주소가 아직 같은 IP 면 검색 없이 "skip"(10-13: 53/55 즉시 차단).
     """
     with WingBrowser(profile_dir=_rank_profile(px), offscreen=offscreen, proxy=px,
-                     block_images=getattr(config, "RANK_BLOCK_IMAGES", False)) as browser:
+                     block_images=getattr(config, "RANK_BLOCK_IMAGES", False), incognito=True) as browser:
         egress = _echo_egress(browser, px, log)
         if (px and egress is None and not force
                 and getattr(config, "RANK_PROXY_PRECHECK_EGRESS", True)):
@@ -133,9 +104,7 @@ def _run_on_egress(offscreen: bool, px, run_once, log, skip_blocked: bool = True
                 f"{e.get('count', '?')}회) → skip, 새 IP 요청")
             return egress, "skip", False
         if px:
-            log(f"  [프록시] ✅ egress {egress or '(미확인)'} — 순위 진행")
-            if egress:
-                _identity_follows_ip(browser, _rank_profile(px), egress, log)
+            log(f"  [프록시] ✅ egress {egress or '(미확인)'} — 순위 진행(시크릿 창)")
         return egress, "ran", bool(run_once(browser, egress))
 
 
@@ -451,16 +420,35 @@ _SUBMIT_JS = r"""() => {
 }"""
 
 
-def _submit_search(browser, kw: str) -> None:
+# 검색이 이미 출발했는지 — Enter 앞에 '이 페이지를 떠남' 표시를 걸어 두고 읽는다(주소는 응답이 와야 바뀌어 늦음).
+_WATCH_LEAVE_JS = """() => { window.__leaving = false;
+  window.addEventListener('beforeunload', () => { window.__leaving = true; }); }"""
+_STARTED_JS = "() => [location.href, window.__leaving === true]"
+
+
+def _search_started(page, want: str) -> bool:
+    """Enter 로 검색이 출발했나 — 이미 검색 주소로 바뀌었거나(q 일치), 응답을 기다리며 이 페이지를 떠나는 중.
+    읽기 오류도 출발로 본다: 출발하면 이 읽기가 응답까지 멈췄다가 'context was destroyed' 로 끝난다(실제 Chrome·프록시 실측
+    12-15 · 2.5·4초). 여기서 '아님'으로 보면 2초가 이미 지나 새로 뜬 결과 화면에서 버튼을 눌러 또 검색한다."""
+    try:
+        href, leaving = page.evaluate(_STARTED_JS)
+    except Exception:
+        return True
+    return leaving is True or _search_q(href) == want
+
+
+def _submit_search(browser, kw: str) -> bool:
     """자동제출 — 프리필된 검색창에서 Enter(사이트 자체 JS로 검색=사람 조작에 가장 가까움). 실패 시 버튼/폼 폴백.
 
-    ⚠ 이중 검색요청 방지(2026-10-02): 예전엔 Enter 직후 **무조건** _SUBMIT_JS(버튼클릭/폼submit)를 또 실행해,
-    Enter 가 이미 네비를 시작한 경우 같은 쿼리가 두 번 제출될 수 있었다(검색결과 페이지엔 같은 검색창·버튼이
-    있어 재제출됨). 이제 Enter 후 URL q 가 kw 로 바뀌는지 RANK_SUBMIT_CONFIRM_SEC 동안 확인해, **네비가
-    시작됐으면 폴백을 생략**한다. Enter 가 폼을 못 넘긴 레이아웃일 때만(확인 실패) 버튼/폼 제출로 폴백한다.
-    (자동 경로 rank._load_results 의 _await_query_navigated 와 같은 '네비 확인' 패턴.)
-    성공 여부(결과 로드)는 이 함수가 아니라 이후 _wait_results_loaded 로 판정한다.
+    ⚠ 이중 검색요청 방지(2026-10-02·D-467): Enter 뒤 RANK_SUBMIT_CONFIRM_SEC 동안 **검색이 출발했는지**(_search_started)
+    확인해, 출발했으면 버튼/폼 제출을 하지 않는다. 예전엔 주소가 바뀐 것만 봐서 응답이 2초보다 늦으면 이미 보낸 검색을
+    한 번 더 보냈다(12-15 재현: 응답 2.5·4·8초 = 요청 2번). Enter 가 폼을 못 넘긴 화면일 때만 버튼/폼으로 제출한다.
+    반환 = 버튼/폼으로 제출했나(종료 요약 집계). 성공 여부(결과 로드)는 이후 _wait_results_loaded 로 판정한다.
     """
+    try:
+        browser.page.evaluate(_WATCH_LEAVE_JS)
+    except Exception as exc:
+        print(config.format_log(f"[순위] 검색 출발 표시 못 검({exc.__class__.__name__}) — 주소로만 확인"))
     try:
         browser.page.keyboard.press("Enter")
     except Exception:
@@ -468,19 +456,16 @@ def _submit_search(browser, kw: str) -> None:
     want = kw.replace(" ", "")
     deadline = time.time() + max(0.0, getattr(config, "RANK_SUBMIT_CONFIRM_SEC", 2.0))
     while True:
-        try:
-            if _search_q(_live_url(browser.page)) == want:
-                return   # Enter 로 검색 네비 시작 확인 → 버튼/폼 폴백 생략(이중 요청 방지)
-        except Exception:
-            pass
+        if _search_started(browser.page, want):
+            return False
         if time.time() >= deadline:
             break
         time.sleep(0.1)
-    # Enter 로 안 넘어가는 레이아웃(네비 미확인) — 그때만 검색버튼/폼 제출 폴백(진짜 폴백)
-    try:
+    try:   # Enter 로 안 넘어가는 화면 — 그때만 검색버튼/폼 제출(진짜 폴백)
         browser.page.evaluate(_SUBMIT_JS)
     except Exception:
         pass
+    return True
 
 
 def _wait_results_loaded(browser, kw: str, should_stop, timeout: float):
@@ -579,7 +564,9 @@ class _SemiState:
     novid_products: int = 0     # VID 가 없어 측정 못 한 상품 수(오류·종료 요약)
     measured_any: bool = False  # 첫 검색 전엔 대기 없음·마지막 검색 뒤에도 대기 없음(간격은 '검색 사이'에만)
     # ── 종료 요약용 **누적** 카운터(실행 전체 합계) ──
-    searched: int = 0           # 실제 측정(순위 기록)된 검색 건수
+    searched: int = 0           # 실제 측정(순위 기록)된 건수
+    submitted: int = 0          # 검색 제출 횟수(막힌 검색 포함)
+    resubmits: int = 0          # Enter 가 안 먹어 버튼/폼으로 제출한 횟수
     blocked_total: int = 0      # 차단 판정 총 횟수(차단 페이지 또는 연속 미로딩)
     rotations: int = 0          # 차단으로 새 IP 로 바꾼 횟수
     conn_fail: int = 0          # 프록시 연결 장애(chrome-error 페이지) 횟수 — 차단과 구분(2026-10-13)
@@ -712,6 +699,7 @@ def _semi_summary_log(st: _SemiState, log) -> None:
     log(f"== [순위요약] 측정 {st.searched}건 · 빈 칸 {len(st.unfilled)} · 차단감지 {st.blocked_total}회 · "
         f"연결 장애 {st.conn_fail}회 · IP 불량(화면 안 열림) {st.dead_total}회 · IP 전환 {st.rotations}회 · {st.pass_no}바퀴 · VID 없음 {st.novid_products} · "
         f"검색간격 {config.RANK_NAV_DELAY_MIN_SEC}~{config.RANK_NAV_DELAY_MAX_SEC}s ==")
+    log(f"== [순위요약] 검색 {st.submitted}번(Enter 가 안 먹어 버튼으로 보낸 것 {st.resubmits}번) ==")
     if st.blocked_total:
         log("== [순위요약] ⚠ 차단 발생 — 검색간격(설정 탭 '순위 간격' · config RANK_NAV_DELAY) 상향 검토 · "
             f"증거 화면 = {_EVIDENCE_DIR} ==")
@@ -766,11 +754,8 @@ def _semi_prep_product(st: _SemiState, wb, biz, pname, date, log):
 def _semi_track_product(st: _SemiState, browser, wb, biz, pname, date, path, should_stop, log) -> None:
     """한 상품의 미기입 키워드를 순회하며 반자동 검색·순위 기록(상태기계는 st 로 공유).
     못 잡은 키워드는 이번 바퀴에서 뒤로 미룬다(st.deferred) — 다음 키워드로 가고 다음 바퀴에 다시."""
-    prep = _semi_prep_product(st, wb, biz, pname, date, log)
-    if prep is None:
-        return
-    matcher, todo = prep
-    seen_name = ""                         # 검색결과 노출명(이 상품 키워드를 다 돈 뒤 블록 이름 현행화·D-013)
+    matcher, todo = _semi_prep_product(st, wb, biz, pname, date, log) or (None, [])
+    seen_name = ""                         # 검색결과 노출명(키워드를 다 돈 뒤 블록 이름 현행화·D-013)
     for idx, kw in enumerate(todo, 1):
         if should_stop() or st.halted:
             break
@@ -794,7 +779,8 @@ def _semi_track_product(st: _SemiState, browser, wb, biz, pname, date, path, sho
             continue
         st.miss_streak = st.dead_streak = 0   # 성공 → 연속 실패 리셋
         st.searched += 1     # 종료 요약용 누적(리셋 안 함)
-        seen_name = _semi_record(wb, pg, matcher, biz, pname, kw, date, path, idx, len(todo), log) or seen_name
+        human_mouse.browse_serp(pg)   # 결과를 사람처럼 훑어봄(호버·스크롤, 클릭 없음)
+        seen_name = _semi_record(wb, pg, matcher, biz, pname, kw, date, path, f"{idx}/{len(todo)}", log) or seen_name
     if seen_name:
         rename_to_exposed(wb, biz, pname, seen_name, log)
         wb.save(path)
@@ -815,7 +801,8 @@ def _semi_search_one(st: _SemiState, browser, kw, should_stop, log):
     _interruptible_sleep(pause, should_stop)   # 다 치고 잠깐 멈춤(중지 반응 유지)
     if should_stop() or st.halted:
         return None, False, True
-    _submit_search(browser, kw)          # 사람 대신 앱이 Enter(제출) — 네비 확인 후에만 폼 폴백(이중요청 방지)
+    st.submitted += 1
+    st.resubmits += bool(_submit_search(browser, kw))   # 앱이 Enter(제출) — 검색이 출발 안 했을 때만 버튼/폼(이중요청 방지)
     st.measured_any = True               # 실제 검색 발생 → 다음 키워드는 '검색 사이' 간격 적용
     pg, blocked = _wait_results_loaded(browser, kw, should_stop, config.RANK_SEMI_AUTO_WAIT_SEC)
     return pg, blocked, False
@@ -896,11 +883,10 @@ def _semi_on_miss(st: _SemiState, kw, blocked, conn: bool, log) -> None:
     log("  ⚠ 바꿀 프록시 IP 없음 → 쉬지 않고 다음 키워드 계속(막힌 키워드는 다음 바퀴에 다시)")
 
 
-def _semi_record(wb, pg, matcher, biz, pname, kw, date, path, idx, total, log) -> str:
+def _semi_record(wb, pg, matcher, biz, pname, kw, date, path, where: str, log) -> str:
     """검색결과 페이지에서 순위를 파싱해 워크북에 기록·저장(상품마다 저장 → 중단해도 이어서).
-    반환 = 잡힌 상품의 검색결과 노출명(없으면 "") — 호출부가 상품 루프 끝에 블록 이름 현행화."""
+    where = 로그에 붙는 자리('2/6' · 함께 읽기면 상품). 반환 = 잡힌 상품의 검색결과 노출명(없으면 "") — 호출부가 블록 이름 현행화."""
     from .rank import parse_serp_rank
-    human_mouse.browse_serp(pg)   # 결과를 사람처럼 훑어봄(호버·스크롤, 클릭 없음)
     try:
         # 반자동은 로드된 페이지 1장만 읽는다 → 상한 없이 오가닉 전부를 센다(실제 등수 기록). 못 찾으면
         # scanned=이 페이지에서 센 개수 → '{scanned}위밖'(예 44개까지 있으면 '44위밖', 다음 페이지 넘겨야 함).
@@ -910,7 +896,7 @@ def _semi_record(wb, pg, matcher, biz, pname, kw, date, path, idx, total, log) -
         return ""
     rank, mi = res.get("제품", (None, None))
     wb.set_keyword_rank(biz, pname, kw, date, rank, scanned=scanned)
-    log(f"  ✅ 「{kw}」 순위 = {rank_label(rank) if rank else f'{scanned}위밖'}  — 기록 완료({idx}/{total})")
+    log(f"  ✅ 「{kw}」 순위 = {rank_label(rank) if rank else f'{scanned}위밖'}  — 기록 완료({where})")
     name = ""
     if mi is not None and getattr(mi, "name", ""):   # 검색결과 노출명 → 상품 루프 끝에 블록 이름 현행화(D-013)
         log(f"  [노출명] 검색결과 노출명 = {mi.name}")

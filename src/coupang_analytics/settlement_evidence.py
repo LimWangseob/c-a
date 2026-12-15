@@ -20,6 +20,7 @@ from pathlib import Path
 ORIG, SALES, MENU = "정산원본_앱수집", "판매분석원본_월별", "지급증빙_메뉴원본"
 DONE, RESULT, LISTING = "_수집완료.json", "_수집결과.json", "_증빙목록.csv"
 OK, FAIL, NONE = "정상", "실패", "없음"
+REFUND_ASK, REFUND_GET = "우대수수료 환급 요청", "우대수수료 환급 받기"   # 받기는 요청 단계가 남긴 시각·건수로 목록을 찾음
 
 
 def business_of(label: str) -> str:
@@ -111,12 +112,16 @@ def listing_rows(folder: Path) -> list[dict]:
 
 
 def previous_steps(folder: Path) -> dict:
-    """지난 실행의 단계 결과 중 정상/없음만(다시 실행할 때 건너뛸 단계). 결과 파일이 없으면 빈 dict(깨졌으면 오류)."""
+    """지난 실행의 단계 결과 중 정상/없음만(다시 실행할 때 건너뛸 단계). 결과 파일이 없으면 빈 dict(깨졌으면 오류).
+    환급 받기를 해 보고 실패했으면 요청도 뺀다 = 새로 요청(옛 요청은 매 회차 20분 기다려도 안 생김 — 11-24 요청을 12-14 까지 ·
+    D-468). 멈춤 시각으로 받기를 시작 못 한 것은 요청을 그대로 씀."""
     p = folder / RESULT
     if not p.exists():
         return {}
     steps = json.loads(p.read_text(encoding="utf-8")).get("단계") or {}
-    return {k: v for k, v in steps.items() if v.get("결과") in (OK, NONE)}
+    got = steps.get(REFUND_GET) or {}
+    again = got.get("결과") == FAIL and not got.get("멈춤")
+    return {k: v for k, v in steps.items() if v.get("결과") in (OK, NONE) and not (again and k == REFUND_ASK)}
 
 
 def write_results(folder: Path, steps: dict) -> bool:

@@ -1650,7 +1650,7 @@ class App(RegistryPanelMixin, StockPanelMixin, ProxyPanelMixin, SettlementStatus
             px, ok = proxy_pool.public_search_proxy(self.log)   # 공개 검색 → 노출순위 프록시(D-031)
             if not ok:
                 raise RuntimeError("노출순위 프록시 오류 — 직접연결로 검색하지 않음(설정 탭 프록시·proxies.txt 확인)")
-            with WingBrowser(profile_dir=_PROFILE, offscreen=True, proxy=px) as wb:
+            with WingBrowser(profile_dir=_PROFILE, offscreen=True, proxy=px, incognito=True) as wb:
                 warmup(wb)
                 return organic_rank(wb, kw, make_matcher(name_substr=name))
         self.run_bg(task, on_done=lambda r: self.log(

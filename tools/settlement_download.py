@@ -1163,18 +1163,18 @@ def cmd_evidence(a, b, args, jobs: list) -> dict:
     menu, end = folder / EV.MENU, args.end
     plan = [("정산 원본", settle),
             ("정산 줄 없는 주 비용", lambda: EW.missing_week_costs(mod, b, name, args.start, end, folder / EV.ORIG)),
-            ("우대수수료 환급 요청", lambda: EW.refund_request(mod, b, name, args.start, end)),
+            (EV.REFUND_ASK, lambda: EW.refund_request(mod, b, name, args.start, end)),
             ("판매분석 월별", lambda: EW.sales_originals(mod, b, args.start, end, folder / EV.SALES)),
             ("윙 지급 명세", lambda: EW.wing_statements(mod, b, name, args.start, end, menu)),
             ("로켓그로스 월렛", lambda: EW.wallet(mod, b, name, menu)),
             ("로켓그로스 광고비·밀크런", lambda: EW.rg_ad_milkrun(mod, b, name, args.start, end, menu)),
             ("광고센터 월별 광고비", lambda: EW.adcenter_monthly(mod, b, name, args.start, end, menu)),
-            ("우대수수료 환급 받기", lambda: EW.refund_fetch(mod, b, name, steps.get("우대수수료 환급 요청", {}), menu))]
+            (EV.REFUND_GET, lambda: EW.refund_fetch(mod, b, name, steps.get(EV.REFUND_ASK, {}), menu))]
     for label, fn in plan:
         if past_until(args):
             steps[label] = {"결과": EV.FAIL, "내용": f"멈춤 시각 {args.until} — 다음 실행에서", "파일": 0, "멈춤": True}
             continue
-        if label in prev and not (label == "우대수수료 환급 요청" and prev.get("우대수수료 환급 받기", {}).get("결과") == EV.FAIL):
+        if label in prev:
             steps[label] = {**prev[label], "내용": "지난 실행 결과 그대로 — " + str(prev[label].get("내용", ""))}
             continue
         steps[label] = _evidence_step(name, label, fn)

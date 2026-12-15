@@ -1561,6 +1561,10 @@ def p32_evidence_rules():
         assert EV.previous_steps(f) == {"a": {"결과": EV.OK}, "b": {"결과": EV.NONE}}          # 이어받기: 정상/없음 단계만
         EV.write_results(f, {"a": {"결과": EV.OK}, "b": {"결과": EV.FAIL}})
         assert list(EV.previous_steps(f)) == ["a"] and EV.previous_steps(Path(tmp) / "없음") == {}
+        ask = {"결과": EV.OK, "요청": 11, "t0": "2026-11-24T09:00:00"}                      # D-468: 환급 받기 실패 = 요청부터 다시
+        for fetch, keep in (({"결과": EV.FAIL}, False), ({"결과": EV.FAIL, "멈춤": True}, True), ({"결과": EV.OK}, True)):
+            EV.write_results(f, {EV.REFUND_ASK: ask, EV.REFUND_GET: fetch})
+            assert (EV.REFUND_ASK in EV.previous_steps(f)) is keep, (fetch, EV.previous_steps(f))
         rows = (f / EV.LISTING).read_text(encoding="utf-8-sig").splitlines()
         assert len(rows) == 2 and "쿠팡_a.pdf" in rows[1]                               # 잠금·작업 파일 제외
     ok("사업자 폴더('-' 보존)·월 구간·정산 줄 없는 주(니코에이블 5/11~17)·누락 검사·환급 이름·완료 표시·목록 제외 규칙")
@@ -5547,6 +5551,50 @@ def p87_ads_refetch_keeps_old_until_new():
     ok("다시 받기 실패 = 옛 파일 그대로(먼저 옮겨진 달은 되돌림) · 성공 = 새 파일 + 옛 파일 보관")
 
 
+def p92_adcenter_visible_month_and_sales_note():
+    print("[P92] D-468 광고센터 월 칸 = 보이는 글자만 누름(숨은 aria-live '2026년 11월' 이 먼저 있어 12-02부터 30초 시간 초과) ·"
+          " 보이는 칸 없음 = 화면 기록 + 실패 · 판매분석 3번 실패(덮개 아님)도 화면 기록 1번")
+    from coupang_analytics import collector as C
+    from coupang_analytics import settlement_evidence_web as EW
+    from playwright.sync_api import sync_playwright
+    html = """<span aria-live="polite" style="display:none">2026년 11월</span>
+<button id="m" onclick="document.getElementById('o').hidden=false">2026년 11월</button>
+<ul id="o" hidden><li onclick="document.title='10'">2026년 10월</li><li onclick="document.title='11'">2026년 11월</li></ul>"""
+    from coupang_analytics.browser import find_chrome
+    sleep, EW.time.sleep = EW.time.sleep, (lambda s: None)
+    old = C.download_report
+    try:
+        with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+            T = type("T", (), {"log": staticmethod(lambda m: None), "BASE": Path(tmp)})
+            br = pw.chromium.launch(executable_path=find_chrome(), headless=True)
+            q = br.new_page()
+            q.set_content(html)
+            assert EW._pick_month(T, q, "가-유통-x1", "202610") and q.title() == "10", q.title()
+            q.set_content(html)
+            assert EW._pick_month(T, q, "가-유통-x1", "202612") is False                        # 아직 없는 달 = 건너뜀
+            q.set_content('<span style="display:none">2026년 11월</span>')
+            lim, EW.AD_MONTH_WAIT = EW.AD_MONTH_WAIT, 300
+            try:
+                expect(RuntimeError, lambda: EW._pick_month(T, q, "가-유통-x1", "202610"), "보이는 월 칸 없음 = 실패")
+            finally:
+                EW.AD_MONTH_WAIT = lim
+                br.close()
+            notes = Path(tmp) / "로그" / "증빙_원인기록"
+            assert len(list(notes.glob("광고센터_월칸_*.json"))) == 1, list(notes.iterdir())
+
+            def fail(*a, **k):
+                raise RuntimeError("내려받기가 시작되지 않음")
+            C.download_report = fail
+            pg = _BiPage()
+            T = type("T", (), {"log": staticmethod(pg.logs.append), "BASE": Path(tmp)})
+            expect(RuntimeError, lambda: EW._sales_one(T, type("B", (), {"page": pg})(), D("2026-01-01"), D("2026-01-31"),
+                                                       "상품별 판매", "상품별판매", Path(tmp) / "증빙_a_쿠팡원본" / "판매분석"), "받기 3번 실패")
+            assert len(list(notes.glob("판매분석_받기실패_*.json"))) == 1, list(notes.iterdir())
+    finally:
+        C.download_report, EW.time.sleep = old, sleep
+    ok("숨은 글자 건너뛰고 보이는 월 칸 · 없는 달 = 건너뜀 · 칸 없음 = 기록+실패 · 판매분석 받기 실패 = 화면 기록 1번")
+
+
 def p88_refund_finished_months_only():
     print("[P88] T-200 ⑥ 우대수수료 환급 요청 = 끝난 달만(진행 중 달은 엑셀 목록에 안 생김 · output50 7계정 매 회차 20분 다 기다리고 실패 ·"
           " 받은 파일 = 1~10월 · 빠진 1건 = 11월)")
@@ -5855,6 +5903,7 @@ def main():
     p87_ads_refetch_keeps_old_until_new()
     p88_refund_finished_months_only()
     p89_adcenter_no_account_not_failure()
+    p92_adcenter_visible_month_and_sales_note()
     p90_promo_box_x_only()
     p91_login_command_otp_wait()
     print("정산 런타임 오프라인 검증 통과")

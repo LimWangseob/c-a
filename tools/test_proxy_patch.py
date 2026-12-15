@@ -542,14 +542,13 @@ def test_drive_rank_conn_streak_stop() -> None:
 
     saved = (config.PROXY_ENABLED, config.RANK_PROXY_ROTATE_ON_BLOCK, config.RANK_PROXY_PRECHECK_EGRESS)
     orig = (PR.WingBrowser, proxy_pool.rank_proxy_pool_urls, bl.resolve_egress_ip, bl.is_blocked, bl.record,
-            PR._interruptible_sleep, PR._identity_follows_ip)
+            PR._interruptible_sleep)
     proxy_pool.reset_cache()
     try:
         config.PROXY_ENABLED = True
         config.RANK_PROXY_ROTATE_ON_BLOCK = True
         config.RANK_PROXY_PRECHECK_EGRESS = True
         PR.WingBrowser = _FakeCM
-        PR._identity_follows_ip = lambda *a, **k: None
         proxy_pool.rank_proxy_pool_urls = lambda: ["http://a:1", "http://b:1", "http://c:1"]
         bl.is_blocked = lambda ip, data=None: False
         recorded: list = []
@@ -617,7 +616,7 @@ def test_drive_rank_conn_streak_stop() -> None:
     finally:
         (config.PROXY_ENABLED, config.RANK_PROXY_ROTATE_ON_BLOCK, config.RANK_PROXY_PRECHECK_EGRESS) = saved
         (PR.WingBrowser, proxy_pool.rank_proxy_pool_urls, bl.resolve_egress_ip, bl.is_blocked, bl.record,
-         PR._interruptible_sleep, PR._identity_follows_ip) = orig
+         PR._interruptible_sleep) = orig
         proxy_pool.reset_cache()
 
 
@@ -683,53 +682,49 @@ def test_drive_rank_profile_per_ip() -> None:
         proxy_pool.reset_cache()
 
 
-def test_rank_identity_follows_ip() -> None:
-    """D-058(2026-10-13): 순위 프로필 흔적(쿠키·저장소)은 같은 IP 동안만 유지 — 그 프로필이 지난번과 다른 IP 로 나가면
-    쿠팡 접속 전에 비우고 시작(새 프로필도 비움). 같은 IP 면 그대로(누적=신용)."""
+def test_rank_incognito() -> None:
+    """D-467: ③ 순위 브라우저는 두 여는 길 모두 시크릿 창 · 다른 브라우저(로그인·수집)는 그대로 · 실행 인자 --incognito."""
     import tempfile
+    from coupang_analytics import browser as BR
     from coupang_analytics import pipeline_ranks as PR
     from coupang_analytics import proxy_blocklist as bl
 
-    saved = config.RANK_PROXY_PRECHECK_EGRESS
-    orig = (PR.WingBrowser, bl.resolve_egress_ip, bl.is_blocked, PR._RANK_PROFILE_ROOT)
-    cleared: list = []
-    sent: list = []
+    seen: list = []
 
-    class _Ctx:
-        def clear_cookies(self):
-            cleared.append("cookies")
-
-        def new_cdp_session(self, page):
-            return SimpleNamespace(send=lambda m, p=None: sent.append((m, (p or {}).get("origin"))), detach=lambda: None)
-
-    class _CM:
+    class _CM(_FakeCM):
         def __init__(self, *a, **k):
-            self.profile, self.context, self.page = k.get("profile_dir"), _Ctx(), object()
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-    egress = {"ip": "1.1.1.1"}
+            seen.append(k.get("incognito"))
+    orig = (PR.WingBrowser, proxy_pool.rank_proxy_or_skip, bl.resolve_egress_ip, bl.is_blocked)
     try:
-        config.RANK_PROXY_PRECHECK_EGRESS = True
-        PR._RANK_PROFILE_ROOT = tempfile.mkdtemp()
         PR.WingBrowser = _CM
-        bl.resolve_egress_ip = lambda browser, log=None: egress["ip"]
+        proxy_pool.rank_proxy_or_skip = lambda log: (None, True)
+        bl.resolve_egress_ip = lambda browser, log=None: "1.1.1.1"
         bl.is_blocked = lambda ip, data=None: False
-        px = "http://u;sessid.s01:p@gw:10000"
-        ran = lambda b, e: False
-        PR._run_on_egress(False, px, ran, lambda m: None)            # 새 프로필 → 비우고 시작
-        assert cleared == ["cookies"] and ("Storage.clearDataForOrigin", "https://www.coupang.com") in sent, (cleared, sent)
-        PR._run_on_egress(False, px, ran, lambda m: None)            # 같은 IP → 흔적 유지
-        assert cleared == ["cookies"], f"같은 IP 면 비우지 않음: {cleared}"
-        egress["ip"] = "2.2.2.2"
-        PR._run_on_egress(False, px, ran, lambda m: None)            # 업체가 IP 를 바꿈 → 비움
-        assert cleared == ["cookies", "cookies"], f"IP 바뀌면 비움: {cleared}"
+        PR._rank_single_open(False, lambda b, e: False, lambda m: None)
+        PR._run_on_egress(False, "http://u;sessid.s01:p@gw:10000", lambda b, e: False, lambda m: None)
+        assert seen == [True, True], seen
     finally:
-        config.RANK_PROXY_PRECHECK_EGRESS = saved
-        (PR.WingBrowser, bl.resolve_egress_ip, bl.is_blocked, PR._RANK_PROFILE_ROOT) = orig
+        (PR.WingBrowser, proxy_pool.rank_proxy_or_skip, bl.resolve_egress_ip, bl.is_blocked) = orig
+
+    class _Stop(Exception):
+        pass
+    got: list = []
+
+    def popen(args, **k):
+        got.append(args)
+        raise _Stop
+    olds = (BR.subprocess.Popen, BR._kill_profile_chrome, BR.find_chrome)
+    try:
+        BR.subprocess.Popen, BR._kill_profile_chrome, BR.find_chrome = popen, (lambda p: 0), (lambda: "chrome")
+        for flag in (True, False):
+            try:
+                with WingBrowser(tempfile.mkdtemp(), port=1, incognito=flag):
+                    pass
+            except _Stop:
+                pass
+        assert "--incognito" in got[0] and "--incognito" not in got[1], got
+    finally:
+        BR.subprocess.Popen, BR._kill_profile_chrome, BR.find_chrome = olds
 
 
 def main() -> None:
@@ -750,7 +745,7 @@ def main() -> None:
         test_drive_rank_conn_not_block,
         test_drive_rank_conn_streak_stop,
         test_drive_rank_profile_per_ip,
-        test_rank_identity_follows_ip,
+        test_rank_incognito,
     ]
     for test in tests:
         test()

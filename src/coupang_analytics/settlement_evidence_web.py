@@ -248,8 +248,8 @@ def _sales_one(T, b, ws: date, we: date, menu: str, tag: str, out: Path, noted: 
             except Exception as exc:                  # 그 창만 다시(3번 다 실패하면 올림 — 호출부가 실패 기록)
                 last = exc
                 why = f" · 덮개: {_overlay_note(page)}" if "intercepts pointer events" in str(exc) else ""
-                if why and attempt == 3:              # 공지를 못 찾은 덮개(output50 16계정 · 정체 미확인) = 화면 캡처(T-200 ①)
-                    why += f" · 원인 기록 {screen_note(T, page, out.parent.name, '판매분석_덮개')}"
+                if attempt == 3:                      # 세 번 다 실패 = 화면 캡처(덮개 T-200 ① · 메뉴를 눌러도 내려받기 시작 안 함 D-468)
+                    why += f" · 원인 기록 {screen_note(T, page, out.parent.name, '판매분석_덮개' if why else '판매분석_받기실패')}"
                 T.log(f"  ⚠ 판매분석 {ws}~{we} {menu} 받기 실패({attempt}/3) — {exc.__class__.__name__}{why}")
                 time.sleep(random.uniform(*GAP))
     finally:
@@ -578,6 +578,26 @@ def _open_adcenter(T, b, label: str):
     return q, ""
 
 
+AD_MONTH = "text=/\\d{4}년 \\d{2}월/ >> visible=true"   # 보이는 월 칸만 — 12-02 부터 첫 글자가 숨은 요소(aria-live)라 30초 헛기다림(D-468)
+AD_MONTH_WAIT = 30000                                  # 월 칸이 보일 때까지(밀리초)
+
+
+def _pick_month(T, q, label: str, ym: str) -> bool:
+    """월별 보고서의 월 칸을 열어 그 달을 고름. 선택지 없음 = False · 보이는 월 칸이 없음 = 화면 기록을 남기고 실패."""
+    try:
+        q.locator(AD_MONTH).first.click(timeout=AD_MONTH_WAIT)
+    except PwTimeout as exc:
+        raise RuntimeError(f"광고센터 월 칸을 못 누름({q.url}) — 원인 기록 {screen_note(T, q, label, '광고센터_월칸')}") from exc
+    time.sleep(1.5)
+    opt = q.locator(f"text=/^\\s*{ym[:4]}년 {ym[4:]}월\\s*$/ >> visible=true")
+    if not opt.count():
+        q.keyboard.press("Escape")
+        return False
+    opt.last.click()
+    time.sleep(1)
+    return True
+
+
 def adcenter_monthly(T, b, label: str, start: date, end: date, out: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     (q, none), n, skipped = _open_adcenter(T, b, label), 0, []
@@ -586,15 +606,9 @@ def adcenter_monthly(T, b, label: str, start: date, end: date, out: Path) -> dic
         return _res(EV.NONE, none)
     try:
         for ym, _, _ in EV.month_windows(start, end):
-            q.locator("text=/\\d{4}년 \\d{2}월/").first.click()
-            time.sleep(1.5)
-            opt = q.get_by_text(f"{ym[:4]}년 {ym[4:]}월", exact=True)
-            if not opt.count():                       # 이번 달은 아직 선택지 없음(지난달까지)
-                q.keyboard.press("Escape")
+            if not _pick_month(T, q, label, ym):      # 이번 달은 아직 선택지 없음(지난달까지)
                 skipped.append(ym)
                 continue
-            opt.last.click()
-            time.sleep(1)
             q.get_by_role("button", name="보고서 만들기").first.click()
             time.sleep(10)
             _pdf(b, q, out / f"쿠팡광고센터_월별광고비정산내역보고서_{ym}_화면인쇄.pdf")

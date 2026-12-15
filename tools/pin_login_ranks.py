@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -813,9 +814,11 @@ class _FakeSubmitPage:
     nav_on_enter=True 면 Enter 가 검색 네비를 성공시킨 것으로 보고 location.href 를 /np/search?q=kw 로 바꾼다
     (실제 Enter 통과 재현). evaluate 가 location.href 를 묻는 JS 면 현재 href 를, 그 외(=_SUBMIT_JS 폴백)면
     submit_fallback 을 센다 — '네비가 됐는데도 폼 재제출' 을 관측한다."""
-    def __init__(self, kw: str, nav_on_enter: bool):
+    def __init__(self, kw: str, nav_on_enter: bool, slow: bool = False, destroyed: bool = False):
         from urllib.parse import quote
         self._kw, self._nav, self._quote = kw, nav_on_enter, quote
+        self._slow, self._leaving, self._watch = slow, False, False   # slow = 검색은 나갔는데 응답이 아직(주소 그대로)
+        self._destroyed = destroyed           # 출발 뒤 첫 읽기가 응답까지 멈췄다가 오류(실제 Chrome 실측)
         self._href = "https://www.coupang.com/"
         self.enter_pressed = 0
         self.submit_fallback = 0
@@ -824,12 +827,20 @@ class _FakeSubmitPage:
     def _press(self, key):
         if key == "Enter":
             self.enter_pressed += 1
-            if self._nav:
+            self._leaving = self._watch and self._nav   # 표시를 Enter 앞에 걸었을 때만 '떠남'이 보임
+            if self._nav and not self._slow:
                 self._href = f"https://www.coupang.com/np/search?q={self._quote(self._kw)}&page=1"
 
     def evaluate(self, js, *a):
-        if "location.href" in js:
-            return self._href
+        if js == PR._STARTED_JS:
+            if self._destroyed:
+                self._destroyed, self._leaving = False, False   # 새 화면 = 표시 없음
+                time.sleep(config.RANK_SUBMIT_CONFIRM_SEC + 0.1)
+                raise RuntimeError("Execution context was destroyed, most likely because of a navigation")
+            return [self._href, self._leaving]
+        if js == PR._WATCH_LEAVE_JS:
+            self._watch = True
+            return None
         self.submit_fallback += 1   # _SUBMIT_JS = 버튼클릭/폼submit 폴백
         return True
 
@@ -851,6 +862,20 @@ def pin_submit_no_double_on_nav():
         _REAL_SUBMIT_SEARCH(SimpleNamespace(page=pg), "무선 이어폰")
         _check(pg.enter_pressed == 1, "Enter 1회 입력")
         _check(pg.submit_fallback == 0, "네비 확인됨 → 폼 submit 폴백 미발생(이중요청 없음)")
+    finally:
+        config.RANK_SUBMIT_CONFIRM_SEC = saved
+
+
+def pin_submit_slow_response_once():
+    print("[핀 Q3] 자동제출 — 검색은 나갔는데 응답이 2초보다 늦음(주소 그대로) → 다시 제출 안 함(D-467 · 12-15 재현 = 요청 2번)")
+    saved = getattr(config, "RANK_SUBMIT_CONFIRM_SEC", 2.0)
+    try:
+        config.RANK_SUBMIT_CONFIRM_SEC = 0.3
+        for destroyed in (False, True):
+            pg = _FakeSubmitPage("무선 이어폰", nav_on_enter=True, slow=True, destroyed=destroyed)
+            again = _REAL_SUBMIT_SEARCH(SimpleNamespace(page=pg), "무선 이어폰")
+            _check(pg.enter_pressed == 1 and pg.submit_fallback == 0 and again is False,
+                   f"느린 응답({'읽기가 멈췄다 오류' if destroyed else '떠나는 중 표시'}) = 요청 1번(버튼 제출 {pg.submit_fallback})")
     finally:
         config.RANK_SUBMIT_CONFIRM_SEC = saved
 
@@ -1190,6 +1215,7 @@ def main() -> int:
         pin_rank_skip_optionless()
         pin_rank_skip_suspended()
         pin_submit_no_double_on_nav()
+        pin_submit_slow_response_once()
         pin_submit_fallback_on_no_nav()
         pin_rank_delay_override()
         pin_sales_excel_menu()
