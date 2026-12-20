@@ -1,7 +1,7 @@
 # coupang-analytics
 
 쿠팡 셀러 운영 자동화 데스크톱 도구. 관리 계정들의 **상품별 × 일자별** 지표를 수집해
-"상품별 노출 및 판매 현황" 워크북을 생성한다. 정책·구조의 단일 기준은 [designs/DESIGN.md](designs/DESIGN.md).
+"상품별 노출 및 판매 현황" 워크북을 생성한다. 구조 설명은 [designs/DESIGN.md](designs/DESIGN.md), 규칙은 현행판 [docs/CURRENT_RULES.md](docs/CURRENT_RULES.md).
 
 ## 수집 지표
 

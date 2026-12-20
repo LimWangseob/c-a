@@ -1,6 +1,6 @@
 ---
 name: feature-settlement-status-monitoring
-description: 정산 자동 다운로드 = 18:00 앱과 함께 기동·①완료까지 대기·다 받으면/다음 날 17:55 종료(D-021)·앱을 사람이 끄면 함께 종료(D-020)·정산 탭 시작/중지 + heartbeat 상태 카드
+description: 정산 자동 다운로드 = 앱과 함께 기동·①완료까지 대기·다 받으면 종료(시간표 = 현행판 8·9절)·앱을 사람이 끄면 함께 종료(D-020)·정산 탭 시작/중지 + heartbeat 상태 카드
 metadata:
   node_type: memory
   type: project
@@ -8,11 +8,13 @@ metadata:
   modified: 2026-10-08T00:47:35.900Z
 ---
 
+**시간표(시작·회차 끝) = `D:\coupang-analytics\docs\CURRENT_RULES.md` 8·9절(D-372)** — 아래 18:00·17:55 는 그때 기록이며 지금 시각이 아님.
+
 **현행(2026-10-13 D-055)**: 사람이 누른 앱 '전체실행'도 정산 watch 를 함께 띄움(`--since`=누른 시각 → 그 뒤 끝난 ①만 기다림). ① 단독 버튼은 안 띄움(① 완료 기록 없음). **Why**: 소유자 "전체실행 시 동시에·판매수집 대기 후 자동". **How to apply**: 정산이 안 받으면 `--since` 이후 단계 기록(sales/done)이 있는지부터 확인.
 
 정산 자동 다운로드(`tools/settlement_download.py`, console=False·창 없음)를 운용 PC에서 **앱으로 켜고/끄고·상태를 보는** 기능(2026-10-07 구현·게이트15+복잡도 초록·미라이브).
 
-## ⭐현행 = D-010(2026-10-09 소유자): ①판매수집 뒤 앱이 기동·다 받으면 종료
+## (옛 기록) D-010(2026-10-09 소유자 · D-020·D-021로 대체): ①판매수집 뒤 앱이 기동·다 받으면 종료
 - 18:00 `--auto` 앱 시작 시 `app_process.prepare_auto_start`: 이전 앱 창·정산 프로그램 종료 + 옛 정산 예약작업(인자 `watch`) 삭제 → reap 이 그 Chrome 정리. 예약작업·`tools/settlement_watch_register.ps1` 폐기(install.ps1 도 등록 안 함).
 - ①완료(야간 재시도 포함) 직후 `start_settlement_watch`(창 없음·`CREATE_BREAKAWAY_FROM_JOB` 우선 — 앱이 ③ 뒤 끝나도 정산 생존, 불가 시 경고). `--resume` 도 ①이 끝나 있으면 기동.
 - `cmd_watch`: ① 진행 중(_진행중.json 20분 내)엔 대기 → 바퀴 → `settlement_watch.plan_after_pass(stopped, work, pending, waits, idle)`: again(60s)/later(5분)/**done='✅ 모든 정산 파일 다운로드 완료'→종료**/stop(연속실패 중단)·giveup(진전없음 3바퀴)→기록 후 종료. `output/정산/로그/_완료.json`(키=①완료 시각)로 같은 ① 기준 재실행 방지. 배지 '완료'/'종료'.
@@ -40,6 +42,6 @@ metadata:
 
 관련: [[settlement-batch-download-decisions]] · [[runtime-ui-and-always-on]] · [[exe-packaging-deploy]] · [[code-health-regression-gate]]
 
-**2026-10-10 갱신(D-020·D-021, D-010 SUPERSEDED)**: 회차 18:00~다음 날 17:55(`settlement_watch.cycle_window`). 앱 main(`--auto`/`--resume`)이 시작하면서 `start_settlement_watch`(`watch --parent 앱PID`) → 정산은 이번 회차 ①완료 기록(`_실행단계.json` at≥회차 시작)까지 대기 → 받기 → 다 받으면 종료·17:55 종료. 무인이 스스로 끝나면(`_auto_quit`→`_앱정상종료.json`) 정산 계속, 사람이 닫음/작업관리자 종료면 `watch_parent`가 정산+Chrome 종료. 정산 탭 [정산 시작]도 같은 한 경로. ⚠ install.ps1 예약작업 13h 제한(E3)이 07:00 넘는 실행을 끊으면 정산도 함께 종료 — FEATURE_INVENTORY E3 수정 대기.
+**2026-10-10 갱신(D-020·D-021, D-010 SUPERSEDED · 시각은 뒤에 D-372로 바뀜)**: 회차 18:00~다음 날 17:55(`settlement_watch.cycle_window`). 앱 main(`--auto`/`--resume`)이 시작하면서 `start_settlement_watch`(`watch --parent 앱PID`) → 정산은 이번 회차 ①완료 기록(`_실행단계.json` at≥회차 시작)까지 대기 → 받기 → 다 받으면 종료·17:55 종료. 무인이 스스로 끝나면(`_auto_quit`→`_앱정상종료.json`) 정산 계속, 사람이 닫음/작업관리자 종료면 `watch_parent`가 정산+Chrome 종료. 정산 탭 [정산 시작]도 같은 한 경로. ⚠ install.ps1 예약작업 13h 제한(E3)이 07:00 넘는 실행을 끊으면 정산도 함께 종료 — FEATURE_INVENTORY E3 수정 대기.
 
 **2026-10-21 중복 실행 방지(D-091)**: 운용 PC 에 옛 정산 예약작업(로그온+매일 08:00·인자 watch)이 남아 매일 08:00 앱 없이 정산 재실행(35계정 재로그인·output 압축 시 `_watch.lock` 사용 중 오류·아침 비번 거부가 그날 18:00 수집 막음). 원인 = install.ps1 은 '자동실행 등록=Y' 때만 지움(덮어쓰기 업데이트로는 남음) + '이미 완료' 키 = ①완료 시각인데 ③ 끝에 단계 기록이 done 으로 바뀌어 불일치. 수정 = 같은 회차(--since 반영) 완료면 종료(`already_done(…, cycle_start)`) · 18:00 시작(`prepare_auto_start`)이 인자 watch 예약작업 삭제. output 압축 시 잠금 파일 오류 = 정산 실행 중 → '모든 항목에 같은 작업'+건너뛰기(0바이트).
