@@ -1,6 +1,6 @@
 # DECISIONS_INDEX
 
-자동 생성 파일(직접 수정 금지). 원문과 근거는 docs/DECISIONS.md.
+자동 생성 파일(직접 수정 금지). 원문과 근거는 docs/DECISIONS.md(최근)·docs/decisions/DECISIONS_*.md(옛 부분).
 표시: A=유효 · P=일부 대체 · S=전부 대체 · R=폐기 · ?=상태 확인 필요 · 참고=상태 줄에 적힌 관련 번호
 
 - D-001 A [SESSION_KIT] 세션 관리 전역 일원화 (2026-10-08, R1) · 참고 D-179

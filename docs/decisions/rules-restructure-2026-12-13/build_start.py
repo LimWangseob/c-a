@@ -11,7 +11,7 @@ from pathlib import Path
 
 R = Path('D:/coupang-analytics')
 CR = (R / 'docs/CURRENT_RULES.md').read_text(encoding='utf-8').splitlines()
-DEC = (R / 'docs/DECISIONS.md').read_text(encoding='utf-8')
+DEC = '\n'.join(p.read_text(encoding='utf-8') for p in [*sorted((R / 'docs/decisions').glob('DECISIONS_*.md')), R / 'docs/DECISIONS.md'])  # 옛 부분 + 최근(D-069)
 
 
 def heads():
