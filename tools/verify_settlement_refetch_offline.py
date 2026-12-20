@@ -205,6 +205,7 @@ def r4_milk_review():
         m = ad / f"{ACCT}_밀크런_202609.xlsx"
         m.parent.mkdir(parents=True)
         m.write_bytes(b"broken")
+        first_at = m.stat().st_mtime_ns
         rows = [FC._row(FC.SUSPECT, "밀크런", ACCT, "", "202609", "머리글", "", "", FC.YES, m, "칸 없음"),
                 FC._row(FC.SUSPECT, "리뷰 이벤트", ACCT, "", "누계", "리뷰 캠페인", 4440, 0, FC.YES, base / "v.json", "x")]
         s = RF.plan(base, rows, D("2026-11-18"))
@@ -214,6 +215,7 @@ def r4_milk_review():
         s = RF.plan(base, rows[:1], D("2026-11-19"))
         assert s["대기"] == 1, s
         m.write_bytes(b"broken")                                         # 다시 받았는데 같은 내용
+        os.utime(m, ns=(first_at + 10**9,) * 2)                          # 다시 받은 시각 = 1초 뒤(같은 순간에 쓰이면 '대기'로 보여 간헐 실패)
         s = RF.plan(base, rows[:1], D("2026-11-20"))
         assert s["같은 결과"] == 1 and m.exists(), (s, "같은 결과 = 다시 옮기지 않음")
         assert len(list((ad / RF.MILK_KEEP).iterdir())) == 1
@@ -222,17 +224,18 @@ def r4_milk_review():
 
 def r5_source_checks_flow():
     print("[R5] 정산 실행 끝 source_checks — 받기 의심 → 자동 재받기 표시 → 다시받을목록 쓰기 · 처리기록 한 줄")
-    import settlement_download as TD
+    import settlement_dl_collect as COLL
+    import settlement_dl_core as CORE
     recs: list = []
     log = SimpleNamespace(record=lambda *a, **k: recs.append(a), error=lambda *a, **k: recs.append(("ERR",) + a))
     with tempfile.TemporaryDirectory() as td:
         base, f, led = live_base(td)
-        saved = (TD.BASE, TD.FILES, TD.LOG)
+        saved = (CORE.BASE, CORE.FILES, CORE.LOG)
         try:
-            TD.BASE, TD.FILES, TD.LOG = base, base / "파일", log
-            TD.source_checks(web=False)
+            CORE.BASE, CORE.FILES, CORE.LOG = base, base / "파일", log
+            COLL.source_checks(web=False)
         finally:
-            TD.BASE, TD.FILES, TD.LOG = saved
+            CORE.BASE, CORE.FILES, CORE.LOG = saved
         assert list(rjson(led)["라이브정산"]) == ["202601"], rjson(led)
         assert not [r for r in recs if r[0] == "ERR"], recs
         line = [r for r in recs if r[1] == "자동 다시 받기"]
@@ -242,7 +245,8 @@ def r5_source_checks_flow():
 
 def r6_cost_overwrite_keeps_old():
     print("[R6] 비용 리포트 다시 받기 = 같은 이름 덮어씀 → 덮어쓰기 전 값 수집일별 보관(D-335)")
-    import settlement_download as TD
+    import settlement_dl_core as CORE
+    import settlement_dl_fetch as FETCH
     from coupang_analytics import settlement_files as SF
     with tempfile.TemporaryDirectory() as td:
         costs = Path(td) / "비용"
@@ -252,14 +256,14 @@ def r6_cost_overwrite_keeps_old():
         age(old, "2026-11-07")
         raw = Path(td) / "raw.xlsx"
         raw.write_bytes(b"new")
-        saved = (TD.COSTS, TD.LOG, SF.read_sheets, SF.assert_no_pii, SF.rg_cost_totals)
+        saved = (CORE.COSTS, CORE.LOG, SF.read_sheets, SF.assert_no_pii, SF.rg_cost_totals)
         log = SimpleNamespace(record=lambda *a, **k: None, saved=lambda *a, **k: None)
         try:
-            TD.COSTS, TD.LOG = costs, log
+            CORE.COSTS, CORE.LOG = costs, log
             SF.read_sheets, SF.assert_no_pii, SF.rg_cost_totals = (lambda p: {}), (lambda s: None), (lambda s, e: {})
-            TD._keep_cost(raw, job(report="보관비"), "A", "f.xlsx")
+            FETCH._keep_cost(raw, job(report="보관비"), "A", "f.xlsx")
         finally:
-            TD.COSTS, TD.LOG, SF.read_sheets, SF.assert_no_pii, SF.rg_cost_totals = saved
+            CORE.COSTS, CORE.LOG, SF.read_sheets, SF.assert_no_pii, SF.rg_cost_totals = saved
         assert old.read_bytes() == b"new"
         assert [p.name for p in (costs / "수집일별보관" / "f.xlsx").iterdir()] == ["2026-11-07.xlsx.gz"]
     ok("새 파일 = 같은 이름 · 11-07 값 = 비용\\수집일별보관\\f.xlsx\\2026-11-07.xlsx.gz")

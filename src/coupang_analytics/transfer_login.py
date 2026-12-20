@@ -189,7 +189,8 @@ def logged_in(a, pws: list, hidden: bool, log):
 def _judge(b, a, pws: list, hidden: bool, log) -> tuple[str, str]:
     """로그인 코드·판정은 앱 ①과 같음 → (결과, 사유)."""
     from . import login_pacer, login_today
-    from .pipeline_sales import LoginBlocked, LoginCredentialError, _login_with_candidates
+    from .pipeline_sales import LoginBlocked, LoginCredentialError
+    from .pipeline_login import _login_with_candidates
     try:
         with login_pacer.settle_scope():           # D-465 셀독전환자도 정산 쉼(차단 뒤 10분)을 기록·지킴(소유자 12-14 18:35)
             ok = _login_with_candidates(b, a, pws, log, login=True, semi=not hidden)

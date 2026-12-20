@@ -246,18 +246,21 @@ def v6_cli():
     sys.path.insert(0, str(ROOT / "tools"))
     from types import SimpleNamespace
     import settlement_download as TD
+    import settlement_dl_accounts as ACCTS
+    import settlement_dl_collect as COLL
+    import settlement_dl_core as CORE
     recs: list = []
     log = SimpleNamespace(record=lambda *a, **k: recs.append(a), saved=lambda *a, **k: recs.append(("saved",) + a))
     page = FakePage(on_goto=[Resp("https://wing.coupang.com/tenants/rfm/v2/home/banner", {"endDate": "2026-12-01"})])
     acct = SimpleNamespace(account_id="acc1")
-    saved = (TD.BASE, TD.LOG, TD.name_of)
+    saved = (CORE.BASE, CORE.LOG, ACCTS.name_of)
     with tempfile.TemporaryDirectory() as td:
         try:
-            TD.BASE, TD.LOG, TD.name_of = Path(td), log, (lambda a: "A")
+            CORE.BASE, CORE.LOG, ACCTS.name_of = Path(td), log, (lambda a: "A")
             for src in ("SV-RG-HOME", "SV-SALES-F", "없는출처"):
-                TD.cmd_view(acct, SimpleNamespace(page=page), SimpleNamespace(source=src), [])
+                COLL.cmd_view(acct, SimpleNamespace(page=page), SimpleNamespace(source=src), [])
         finally:
-            TD.BASE, TD.LOG, TD.name_of = saved
+            CORE.BASE, CORE.LOG, ACCTS.name_of = saved
         assert list((Path(td) / "자료출처" / SV.DIRNAME / "SV-RG-HOME" / "acc1").glob("*.json.gz")), "저장"
     kinds = [(r[2], r[3].split(" ")[0]) for r in recs if r[0] != "saved"]
     assert kinds == [(TD.RL.OK, "SV-RG-HOME"), (TD.RL.WAIT, "SV-SALES-F"), (TD.RL.FAIL, "모르는")], kinds

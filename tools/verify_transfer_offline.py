@@ -240,6 +240,7 @@ def t6_busy_lock():
 def t7_check_one_mapping():
     print("[T7] 계정 하나 판정 — 앱 ①과 같은 로그인 함수 결과 → 성공·실패(비번 오류·2단계 인증)·차단·건너뜀 · 브라우저는 항상 닫음")
     from coupang_analytics import browser as BR, login_today as LT, pipeline_sales as PS
+    from coupang_analytics import pipeline_login as PL
     closed = []
 
     class FakeB:
@@ -256,7 +257,7 @@ def t7_check_one_mapping():
 
         def classify_login(self):
             return FakeB.code
-    orig = (BR.WingBrowser, PS._login_with_candidates, LT.reasons_today)
+    orig = (BR.WingBrowser, PL._login_with_candidates, LT.reasons_today)
     a = _accts()[0]
     cases = [(lambda *x, **k: True, ("success", ""), (TL.OK, "로그인 됨")),
              (lambda *x, **k: (_ for _ in ()).throw(PS.LoginBlocked()), ("blocked", ""), TL.BLOCK),
@@ -270,13 +271,13 @@ def t7_check_one_mapping():
         BR.WingBrowser = FakeB
         LT.reasons_today = lambda **k: {"acc1": LT.PW_WRONG}
         for fn, code, want in cases:
-            PS._login_with_candidates = fn
+            PL._login_with_candidates = fn
             FakeB.code = code
             st, why = TL.check_one(a, [PW], False, lambda m: None)
             got.append((st, why))
             assert (st, why) == want if isinstance(want, tuple) else st == want, (code, st, why)
     finally:
-        BR.WingBrowser, PS._login_with_candidates, LT.reasons_today = orig
+        BR.WingBrowser, PL._login_with_candidates, LT.reasons_today = orig
     assert "비밀번호 오류" in got[2][1] and "비밀번호가 다릅니다" in got[2][1], got[2]
     assert "2단계 인증" in got[3][1] and "비밀번호 맞음" in got[3][1], got[3]
     assert closed == [False] * len(cases), "보이는 창·매번 닫음"

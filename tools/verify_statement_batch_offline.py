@@ -31,7 +31,10 @@ except AttributeError:
 
 import openpyxl  # noqa: E402
 
-import settlement_download as TD  # noqa: E402
+import settlement_dl_core as CORE  # noqa: E402
+import settlement_dl_rounds as ROUND  # noqa: E402
+import settlement_dl_session as SESS  # noqa: E402
+import settlement_dl_watch as WATCH  # noqa: E402
 from coupang_analytics import app_process as AP  # noqa: E402
 from coupang_analytics import settlement_statement_context as SC  # noqa: E402
 from coupang_analytics import settlement_stats as SS  # noqa: E402
@@ -100,7 +103,7 @@ def _workdir():
 
 
 def _stats_file(name: str, current: bool = True) -> Path:
-    p = TD.BASE / name
+    p = CORE.BASE / name
     p.parent.mkdir(parents=True, exist_ok=True)
     wb = openpyxl.Workbook()
     wb.active.title = "정산"
@@ -121,8 +124,8 @@ def _inputs() -> None:
 def _done(key: str, fails: dict | None = None, write_fails: bool = True) -> None:
     fails = fails or {}
     if write_fails:
-        SB.write_failures(TD.DONE_FAILS_FILE, key, fails)
-    W.write_done(TD.DONE_FILE, key, "done", "✅ 다 받음", failed=len(fails))
+        SB.write_failures(ROUND.DONE_FAILS_FILE, key, fails)
+    W.write_done(ROUND.DONE_FILE, key, "done", "✅ 다 받음", failed=len(fails))
 
 
 def _fake_job(kind: str):
@@ -161,7 +164,7 @@ def _batch(cycle: str, jobs: dict | None = None, **kw) -> int:
     keep = {k: sys.modules.get(k) for k in jobs}
     sys.modules.update(jobs)
     try:
-        return _patched([(SB, "RUNNER", _inproc), (SB, "SHEET_CLIENT", kw.pop("client", FakeSheet))], lambda: SB.run_batch(cycle, TD.DONE_FILE, TD.DONE_FAILS_FILE,
+        return _patched([(SB, "RUNNER", _inproc), (SB, "SHEET_CLIENT", kw.pop("client", FakeSheet))], lambda: SB.run_batch(cycle, ROUND.DONE_FILE, ROUND.DONE_FAILS_FILE,
                                                                        echo=lambda m: None, **kw))
     finally:
         for k, v in keep.items():
@@ -257,7 +260,7 @@ def b2_same_cycle_once_and_diff():
 
 def _late(rel: str, stats: Path, sec: int) -> None:
     """정산 자료 하나를 집계보다 sec 초 뒤(음수 = 앞)에 받은 것으로."""
-    p = TD.BASE / rel
+    p = CORE.BASE / rel
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(b"x")
     os.utime(p, (stats.stat().st_mtime + sec,) * 2)
@@ -305,7 +308,7 @@ def b8_stale_stats():
         sys.modules.update(jobs)
         try:
             _patched([(SB, "RUNNER", _broken_stats), (SB, "SHEET_CLIENT", FakeSheet)],
-                     lambda: SB.run_batch(key, TD.DONE_FILE, TD.DONE_FAILS_FILE, echo=lambda m: None))
+                     lambda: SB.run_batch(key, ROUND.DONE_FILE, ROUND.DONE_FAILS_FILE, echo=lambda m: None))
         finally:
             for k, v in keep.items():
                 if v is None:
@@ -456,10 +459,10 @@ def _watch(start, pending, *, fails=None, crash_after_done=False):
 
     def one(args):
         n["pass"] += 1
-        TD.LOG = RLG.RunLog(TD.BASE, now=clock["now"], echo=lambda m: None)
-        TD.LOG.heartbeat = lambda *a, **k: None
-        TD.TRIES.begin_pass(f"p{n['pass']}")
-        TD.REST_PLAN.clear()
+        CORE.LOG = RLG.RunLog(CORE.BASE, now=clock["now"], echo=lambda m: None)
+        CORE.LOG.heartbeat = lambda *a, **k: None
+        CORE.TRIES.begin_pass(f"p{n['pass']}")
+        ROUND.REST_PLAN.clear()
         clock["now"] += timedelta(minutes=3)
         return False, 0
 
@@ -473,17 +476,17 @@ def _watch(start, pending, *, fails=None, crash_after_done=False):
         spawned.append(cmd)
         return SimpleNamespace(pid=4321), None, ""
     args = SimpleNamespace(parent=0, ledger_synced=True, until="", until_at=None, hidden=False, manual=False, start=None)
-    log0 = RLG.RunLog(TD.BASE, now=clock["now"], echo=lambda m: None)
+    log0 = RLG.RunLog(CORE.BASE, now=clock["now"], echo=lambda m: None)
     log0.heartbeat = lambda *a, **k: None
-    patches = [(TD, "datetime", FakeDT), (TD.time, "sleep", fake_sleep), (TD, "_one_pass", one), (TD, "_rest_pass", one),
-               (TD, "_pending_jobs", lambda: pending(n["pass"])), (TD, "_watch_wait_reason", lambda *a, **k: ("", None)),
-               (TD, "_between_passes", lambda: None), (TD, "_cycle_sources", lambda a: None),
-               (TD, "_evidence_sweep", lambda a, act: None), (TD, "_watch_failures", lambda: dict(fails or {})),
-               (TD, "LOG", log0), (TD, "TRIES", None), (AP, "_spawn_detached", spawn)]
+    patches = [(CORE, "datetime", FakeDT), (SESS.time, "sleep", fake_sleep), (ROUND, "_one_pass", one), (ROUND, "_rest_pass", one),
+               (ROUND, "_pending_jobs", lambda: pending(n["pass"])), (WATCH, "_watch_wait_reason", lambda *a, **k: ("", None)),
+               (WATCH, "_between_passes", lambda: None), (WATCH, "_cycle_sources", lambda a: None),
+               (WATCH, "_evidence_sweep", lambda a, act: None), (ROUND, "_watch_failures", lambda: dict(fails or {})),
+               (CORE, "LOG", log0), (CORE, "TRIES", None), (AP, "_spawn_detached", spawn)]
     if crash_after_done:
         patches.append((W, "write_done", done_then_crash))
     try:
-        _patched(patches, lambda: TD.cmd_watch(args))
+        _patched(patches, lambda: WATCH.cmd_watch(args))
     except Crash as exc:
         return spawned, exc
     return spawned, None
@@ -494,15 +497,15 @@ def w1_watch_spawn():
     with _workdir():
         t0 = RealDT(2026, 11, 21, 2, 0)
         spawned, err = _watch(t0, lambda k: 0, fails={"홍길동-길동상사-acc2": "로그인"})
-        done = W.read_done(TD.DONE_FILE)
+        done = W.read_done(ROUND.DONE_FILE)
         assert err is None and done and done["result"] == "완료", (err, done)
         assert len(spawned) == 1 and spawned[0][-3:] == ["statements", "--cycle", done["key"]], spawned
         assert spawned[0][1] == str(ROOT / "tools" / "settlement_download.py"), spawned       # 개발 = python tools/…
-        f = json.loads(TD.DONE_FAILS_FILE.read_text(encoding="utf-8"))
+        f = json.loads(ROUND.DONE_FAILS_FILE.read_text(encoding="utf-8"))
         assert f == {"key": done["key"], "accounts": {"홍길동-길동상사-acc2": "로그인"}}, f
     with _workdir():
         spawned, err = _watch(RealDT(2026, 11, 21, 22, 0), lambda k: 1)               # 생성 대기가 24:00 까지 남음
-        assert err is None and not spawned and not TD.DONE_FILE.exists(), spawned
+        assert err is None and not spawned and not ROUND.DONE_FILE.exists(), spawned
     ok("완료 = 띄움(개발 = python tools/settlement_download.py statements --cycle) · 실패 이름 먼저 · 미완료 = 안 띄움")
 
 
@@ -511,8 +514,8 @@ def w2_crash_then_resume():
     with _workdir():
         t0 = RealDT(2026, 11, 21, 2, 0)
         spawned, err = _watch(t0, lambda k: 0, crash_after_done=True)
-        assert isinstance(err, Crash) and not spawned and W.read_done(TD.DONE_FILE), (err, spawned)
-        key = W.read_done(TD.DONE_FILE)["key"]
+        assert isinstance(err, Crash) and not spawned and W.read_done(ROUND.DONE_FILE), (err, spawned)
+        key = W.read_done(ROUND.DONE_FILE)["key"]
         spawned, err = _watch(t0 + timedelta(minutes=10), lambda k: 0)                 # 재시작 = 이미 끝남 분기
         assert err is None and len(spawned) == 1 and spawned[0][-3:] == ["statements", "--cycle", key], spawned
         SB._write_json(SB.RECORD, {"cycle": key, "result": "정상 완료"})               # 배치가 돌고 기록을 남김

@@ -31,6 +31,7 @@ from coupang_analytics import config  # noqa: E402
 from coupang_analytics import login_pacer as LP  # noqa: E402
 from coupang_analytics import login_today as LT  # noqa: E402
 from coupang_analytics import pipeline_sales as PS  # noqa: E402
+from coupang_analytics import pipeline_login as PL  # noqa: E402
 from coupang_analytics.input_list import Account  # noqa: E402
 
 T0 = datetime(2026, 12, 14, 10, 0, 0).timestamp()
@@ -125,13 +126,13 @@ def p2_submit_only(tmp: Path):
     try:
         acc = Account("acc1", "대표", "가게A")
         alive = FakeB(clk, auth=True)
-        assert PS._ensure_login(alive, acc, "pw1", lambda m: None, login=True) is True
+        assert PL._ensure_login(alive, acc, "pw1", lambda m: None, login=True) is True
         assert alive.submits == [] and clk.slept == [] and not path.exists(), (alive.submits, clk.slept)
         ok("세션 재사용 계정 = 제출 0 · 대기 0 · 공용 기록 안 건드림")
         lines = []
         b1, b2 = FakeB(clk), FakeB(clk)
-        assert PS._login_with_candidates(b1, acc, ["pw1"], lines.append, login=True, semi=False) is True
-        assert PS._login_with_candidates(b2, Account("acc2", "대표", "가게B"), ["pw2"], lines.append,
+        assert PL._login_with_candidates(b1, acc, ["pw1"], lines.append, login=True, semi=False) is True
+        assert PL._login_with_candidates(b2, Account("acc2", "대표", "가게B"), ["pw2"], lines.append,
                                          login=True, semi=False) is True
         assert b1.submits == [T0] and b2.submits == [T0 + GAP], (b1.submits, b2.submits)
         assert clk.slept == [GAP], clk.slept
@@ -148,30 +149,32 @@ def p2_submit_only(tmp: Path):
 
 def p3_settle_rest(tmp: Path):
     print("[P3] 정산 로그인 차단 → 10분 쉼 · 정산만 따름 · ①(정산 밖)은 간격만")
-    import settlement_download as TD
+    import settlement_dl_accounts as ACCTS
+    import settlement_dl_core as CORE
+    import settlement_dl_session as SESS
     from coupang_analytics import settlement_retry as TR
     clk = Clock(T0 + 1000)
     path = tmp / "p3" / "login_pace.json"
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps({"last_submit": T0 + 1000 - 200}), encoding="utf-8")   # 200초 전 마지막 제출
     old = LP.use(pacer(path, clk))
-    saved = (PS._login_with_candidates, TD.LOG, TD.TRIES, TD.name_of, TD.log)
+    saved = (PL._login_with_candidates, CORE.LOG, CORE.TRIES, ACCTS.name_of, CORE.log)
     lines, waits = [], []
 
     def blocked(*_a, **_k):
         raise PS.LoginBlocked()
 
     def submit_probe(b, a, pws, log, **_k):     # 실제 제출 직전 훅만 부름(대기 기록)
-        waits.append(PS.login_pacer.before_submit(log))
+        waits.append(PL.login_pacer.before_submit(log))
         return True
     try:
-        TD.LOG = SimpleNamespace(record=lambda *a, **k: None)
-        TD.TRIES, TD.name_of, TD.log = None, (lambda a: a.account_id), lines.append
-        PS._login_with_candidates = blocked
+        CORE.LOG = SimpleNamespace(record=lambda *a, **k: None)
+        CORE.TRIES, ACCTS.name_of, CORE.log = None, (lambda a: a.account_id), lines.append
+        PL._login_with_candidates = blocked
         try:
-            TD._login(FakeB(clk), Account("s1", "대표", "정산A"), ["p"], True)
+            SESS._login(FakeB(clk), Account("s1", "대표", "정산A"), ["p"], True)
             raise AssertionError("SessionSkip 안 남")
-        except TD.SessionSkip as exc:
+        except CORE.SessionSkip as exc:
             assert exc.kind == TR.BLOCK, exc.kind
         assert state(path)["rest_until"] == T0 + 1000 + config.LOGIN_SETTLE_REST_SEC == T0 + 1600
         assert any("[로그인 쉼] 정산 로그인 차단 → 10분 쉼(끝 10:26:40)" in x for x in lines), lines
@@ -180,28 +183,31 @@ def p3_settle_rest(tmp: Path):
         assert LP.before_submit(lambda m: None) == 0 and clk.slept == [], clk.slept
         ok("①·아침 보충(정산 밖) = 쉼 무시 · 공용 간격만(200초 지났으니 바로)")
         # 정산 다음 계정 = 쉼 끝까지 기다림(①이 방금 제출했으니 쉼 끝 뒤 간격은 이미 지남)
-        PS._login_with_candidates = submit_probe
-        TD._login(FakeB(clk), Account("s2", "대표", "정산B"), ["p"], True)
+        PL._login_with_candidates = submit_probe
+        SESS._login(FakeB(clk), Account("s2", "대표", "정산B"), ["p"], True)
         assert waits == [600.0] and clk.slept == [600.0] and clk.t == T0 + 1600, (waits, clk.slept)
         assert any("[로그인 쉼] 정산 로그인 차단 쉼 중 — 쉼 끝(10:26:40)까지 600초 대기" in x for x in lines), lines
         assert any("[로그인 쉼] 쉼 끝 — 로그인 계속" in x for x in lines), lines
         ok("정산 다음 제출 = 쉼 끝(600초)까지 기다린 뒤 · 로그 '쉼 중 … 대기'·'쉼 끝'")
         # 정산 _login 의 '로그인 미완료 + 차단 화면(akamai)' 도 차단(RL.BLOCK·TR.BLOCK) → 쉼
-        PS._login_with_candidates = lambda *a, **k: False
+        PL._login_with_candidates = lambda *a, **k: False
         try:
-            TD._login(FakeB(clk, code="akamai"), Account("s3", "대표", "정산C"), ["p"], True)
-        except TD.SessionSkip as exc:
+            SESS._login(FakeB(clk, code="akamai"), Account("s3", "대표", "정산C"), ["p"], True)
+        except CORE.SessionSkip as exc:
             assert exc.kind == TR.BLOCK
         assert state(path)["rest_until"] == clk.t + 600
         ok("정산 로그인 미완료 + 차단 화면(akamai/blocked) 도 쉼 기록")
     finally:
-        PS._login_with_candidates, TD.LOG, TD.TRIES, TD.name_of, TD.log = saved
+        PL._login_with_candidates, CORE.LOG, CORE.TRIES, ACCTS.name_of, CORE.log = saved
         LP.use(old)
 
 
 def p4_until(tmp: Path):
     print("[P4] 회차 끝(until) 전에 차례가 안 오면 기다리지 않음 → 정산 순회 '멈춤 시각' 중단")
-    import settlement_download as TD
+    import settlement_dl_accounts as ACCTS
+    import settlement_dl_core as CORE
+    import settlement_dl_rounds as ROUND
+    import settlement_dl_session as SESS
     from coupang_analytics import settlement_runlog as RLG
     clk = Clock(T0)
     path = tmp / "p4" / "login_pace.json"
@@ -236,16 +242,16 @@ def p4_until(tmp: Path):
         raise LP.PaceStop("[로그인 쉼] 정산 쉼 끝(10:05:00)이 멈춤 시각(10:01:40) 뒤 — 기다리지 않음")
         yield None
 
-    saved = (TD.session, TD.name_of, TD.TRIES, TD.LOG, TD.JOBS)
+    saved = (SESS.session, ACCTS.name_of, CORE.TRIES, CORE.LOG, CORE.JOBS)
     with tempfile.TemporaryDirectory() as t:
         try:
-            TD.session, TD.name_of, TD.TRIES = fake_session, (lambda a: a), None
-            TD.LOG, TD.JOBS = RLG.RunLog(t, echo=lambda m: None), Path(t) / "_요청기록.json"
-            rc = TD._run_accounts(["a1", "a2"], lambda *a: None, SimpleNamespace(until="", until_at=None,
+            SESS.session, ACCTS.name_of, CORE.TRIES = fake_session, (lambda a: a), None
+            CORE.LOG, CORE.JOBS = RLG.RunLog(t, echo=lambda m: None), Path(t) / "_요청기록.json"
+            rc = ROUND._run_accounts(["a1", "a2"], lambda *a: None, SimpleNamespace(until="", until_at=None,
                                                                               hidden=True, command="run"))
-            rows = [(r["계정"], r["단계"], r["결과"], r["사유"]) for r in TD.LOG.rows]
+            rows = [(r["계정"], r["단계"], r["결과"], r["사유"]) for r in CORE.LOG.rows]
         finally:
-            TD.session, TD.name_of, TD.TRIES, TD.LOG, TD.JOBS = saved
+            SESS.session, ACCTS.name_of, CORE.TRIES, CORE.LOG, CORE.JOBS = saved
     assert rc == 0 and visits == ["a1"], (rc, visits)
     assert any(r[0] == "(전체)" and r[1] == "중단" and r[2] == RLG.WAIT and "남은 계정은 다음 실행에서 이어감" in r[3]
                for r in rows), rows
@@ -310,30 +316,30 @@ def p7_transfer_rest(tmp: Path):
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps({"last_submit": T0 + 1000 - 200}), encoding="utf-8")
     old = LP.use(pacer(path, clk))
-    saved = PS._login_with_candidates
+    saved = PL._login_with_candidates
     lines, waits = [], []
 
     def blocked(*_a, **_k):
         raise PS.LoginBlocked()
 
     def submit_probe(b, a, pws, log, **_k):
-        waits.append(PS.login_pacer.before_submit(log))
+        waits.append(PL.login_pacer.before_submit(log))
         return True
     try:
-        PS._login_with_candidates = blocked
+        PL._login_with_candidates = blocked
         status, _why = TL._judge(FakeB(clk), Account("t1", "대표", "전환A"), ["p"], True, lines.append)
         assert status == TL.BLOCK and state(path)["rest_until"] == T0 + 1600, (status, state(path))
         ok("셀독전환자 LoginBlocked = 결과 '차단' 그대로 + 쉼 끝 = 지금 + 600초 기록")
-        PS._login_with_candidates = submit_probe
+        PL._login_with_candidates = submit_probe
         TL._judge(FakeB(clk, auth=True), Account("t2", "대표", "전환B"), ["p"], True, lines.append)
         assert waits == [600.0] and clk.t == T0 + 1600, (waits, clk.t)
         ok("셀독전환자 다음 제출 = 쉼 끝(600초)까지 기다림")
-        PS._login_with_candidates = lambda *a, **k: False
+        PL._login_with_candidates = lambda *a, **k: False
         TL._judge(FakeB(clk, code="akamai"), Account("t3", "대표", "전환C"), ["p"], True, lines.append)
         assert state(path)["rest_until"] == clk.t + 600
         ok("셀독전환자 로그인 미완료 + 차단 화면(akamai) 도 쉼 기록")
     finally:
-        PS._login_with_candidates = saved
+        PL._login_with_candidates = saved
         LP.use(old)
 
 

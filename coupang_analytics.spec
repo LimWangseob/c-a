@@ -45,7 +45,9 @@ _EXCLUDES = [
 # → pathex 에 'ui' 를 넣어 PyInstaller 가 이 모듈들을 찾게 하고, hiddenimports 로도 명시(누락=런타임
 #   ModuleNotFoundError). H_ui 가 정산/회사재고 UI 를 추가한 뒤 spec 미갱신으로 빠졌던 것(2026-09-29).
 _ui_hidden = hiddenimports + ["registry_ui", "registry_panel_qt", "stock_panel_qt",
-                              "settlement_status_panel_qt"]
+                              "settlement_status_panel_qt", "app_style_qt", "app_config_qt", "log_panel_qt",
+                              "settings_tab_qt", "sales_tab_qt", "keyword_tab_qt", "images_tab_qt", "input_load_qt",
+                              "run_tab_qt", "auto_run_qt"]   # 뒤 10개 = app_qt.py 나눔(D-068)
 
 # 메인 GUI 앱(콘솔 없음).
 a = Analysis(
@@ -75,7 +77,7 @@ a_diag = Analysis(
 # 동시 사용은 계정 잠금으로 방지. 정산 입력=셀독계정상품이력관리원장(설정 registry/url·D-103 · 옛 계정 파일은 settlement/account_source=file 일 때만).
 a_settle = Analysis(
     ["tools/settlement_download.py"],
-    pathex=["src"],
+    pathex=["src", "tools"],       # tools = 형제 모듈 settlement_dl_*(D-068 나눔 · 맨이름 import)
     binaries=binaries,
     # 정산서 배치(D-399) 차이 비교 도구 = 묶음 폴더 tools/ 에서 실행(statement_batch.tools_dir)
     datas=datas + [("tools/check_settlement_statements.py", "tools")],

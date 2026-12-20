@@ -507,7 +507,8 @@ def m13_probe_stop():
 def m14_live_fetch_days():
     print("[M14] 실제 조회 함수 = 창 한 번(로그인 한 번)에 받을 날마다 판매분석 하루 조회(시작일 = 끝일) · 날 사이 쉼")
     from types import SimpleNamespace
-    from coupang_analytics import browser, collector, pipeline_sales
+    from coupang_analytics import browser, collector
+    from coupang_analytics import pipeline_login as PL
     asked, sleeps, opened = [], [], []
 
     class FakeBrowser:
@@ -529,15 +530,15 @@ def m14_live_fetch_days():
 
         def is_suspended(self):
             return False
-    saved = (browser.WingBrowser, pipeline_sales._login_with_candidates, collector.fetch_sales_details, TM.time)
+    saved = (browser.WingBrowser, PL._login_with_candidates, collector.fetch_sales_details, TM.time)
     try:
         browser.WingBrowser = FakeBrowser
-        pipeline_sales._login_with_candidates = lambda b, a, pws, log, login, semi: True
+        PL._login_with_candidates = lambda b, a, pws, log, login, semi: True
         collector.fetch_sales_details = lambda page, f, t, log=None: (asked.append((f, t)), {"1": om("1", 1, 1)})[1]
         TM.time = SimpleNamespace(sleep=sleeps.append, monotonic=saved[3].monotonic)
         got, fresh = TM.fetch_live(Account("acc1", "대표", "가게A"), ["2026-11-21", "2026-11-20"], None, lambda m: None)
     finally:
-        browser.WingBrowser, pipeline_sales._login_with_candidates, collector.fetch_sales_details, TM.time = saved
+        browser.WingBrowser, PL._login_with_candidates, collector.fetch_sales_details, TM.time = saved
     check(asked == [("2026-11-21", "2026-11-21"), ("2026-11-20", "2026-11-20")], f"날마다 하루 조회 {asked}")
     check(sorted(got) == ["2026-11-20", "2026-11-21"] and opened == [False] and fresh is False,
           f"창 한 번(보이는 창) · 날별 결과 {sorted(got)} {opened}")

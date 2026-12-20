@@ -25,6 +25,7 @@ from coupang_analytics import collector as C  # noqa: E402
 from coupang_analytics import config  # noqa: E402
 from coupang_analytics import daily_snapshot as DS  # noqa: E402
 from coupang_analytics import pipeline_sales as PS  # noqa: E402
+from coupang_analytics import pipeline_login as PL  # noqa: E402
 from coupang_analytics import wing_coupons as WC  # noqa: E402
 from coupang_analytics.input_list import Account  # noqa: E402
 
@@ -339,10 +340,11 @@ def s7_wiring():
         def is_suspended(self):
             return False   # 정상 계정(정지 아님) — 정지 게이트 통과
 
-    saved = {k: getattr(PS, k) for k in ("WingBrowser", "_login_with_candidates", "_discover_products", "_dump_raw",
+    saved = {k: getattr(PS, k) for k in ("WingBrowser", "_discover_products", "_dump_raw",
                                          "_record_sales_periods", "_record_sales_history", "_record_sales_backfill")}
+    saved_login = PL._login_with_candidates
     PS.WingBrowser = FakeWing
-    PS._login_with_candidates = lambda *a, **k: True
+    PL._login_with_candidates = lambda *a, **k: True
     PS._dump_raw = lambda *a, **k: None
     PS._record_sales_periods = lambda *a, **k: order.append("periods")
     PS._record_sales_history = lambda *a, **k: order.append("history")
@@ -370,6 +372,7 @@ def s7_wiring():
         WC.record_day = orig_rec
         for k, v in saved.items():
             setattr(PS, k, v)
+        PL._login_with_candidates = saved_login
     assert any("[쿠폰] ⚠" in m and "status=500" in m for m in logs), logs
     ok("브라우저 닫기 전·부가 조회 뒤·실패 비치명·반환 그대로")
 

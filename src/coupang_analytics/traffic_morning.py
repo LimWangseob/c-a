@@ -334,8 +334,9 @@ def fetch_live(a, days: list[str], get_password, log) -> tuple[dict, bool]:
     반환 ({날 ISO: {VID: OptionMetric}}, 새로 로그인했나). 상품조회·재고·원문 보관·판매 기록은 하지 않음 · 조회 사이 쉼 = ① 기간 조회와 같음."""
     from . import collector
     from .browser import WING_URL, WingBrowser
-    from .pipeline_sales import (_PERIOD_GAP_SEC, AccountSuspended, LoginBlocked, LoginCredentialError,
-                                 _login_with_candidates, _pw_list, account_profile)
+    from .pipeline_sales import (
+        _PERIOD_GAP_SEC, AccountSuspended, LoginBlocked, LoginCredentialError, _pw_list, account_profile)
+    from .pipeline_login import _login_with_candidates
     pws = _pw_list(get_password(a.account_id) if get_password else None)
     with WingBrowser(profile_dir=account_profile(a.account_id), offscreen=False) as b:
         b.goto(WING_URL)

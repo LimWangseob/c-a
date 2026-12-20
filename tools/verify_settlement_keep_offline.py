@@ -91,23 +91,25 @@ def k1_helper():
 
 def k2_verify_json():
     print("[K2] 1번 검증자료 계정 json — 다음날 수집이 우대수수료 '이체 대기' 기록을 지워도 전날 값 남음(실측 23계정)")
-    import settlement_download as TD
+    import settlement_dl_accounts as ACCTS
+    import settlement_dl_collect as COLL
+    import settlement_dl_core as CORE
     from coupang_analytics import settlement_verify_collect as VC
     old = {"수집일": "2026-11-15", "favorable": {"202610": [{"status": "TRANSFER_WAIT", "transferDate": "-"}]}}
     new = {"수집일": "2026-11-18", "favorable": {"202610": [{"status": "TRANSFER_COMPLETE", "transferDate": "2026-11-17"}]},
            "조회 실패": []}
-    saved = (TD.VERIFY, TD.LOG, TD.name_of, TD._wing_files, VC.collect)
+    saved = (CORE.VERIFY, CORE.LOG, ACCTS.name_of, COLL._wing_files, VC.collect)
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "A.json"
         p.write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
         age(p, "2026-11-15")
         log = SimpleNamespace(record=lambda *a, **k: None, saved=lambda *a, **k: None)
         try:
-            TD.VERIFY, TD.LOG, TD.name_of, TD._wing_files = Path(td), log, (lambda a: "A"), (lambda n: [])
+            CORE.VERIFY, CORE.LOG, ACCTS.name_of, COLL._wing_files = Path(td), log, (lambda a: "A"), (lambda n: [])
             VC.collect = lambda *a, **k: json.loads(json.dumps(new))
-            TD.collect_verify(None, None, SimpleNamespace(start=D("2026-01-01")))
+            COLL.collect_verify(None, None, SimpleNamespace(start=D("2026-01-01")))
         finally:
-            TD.VERIFY, TD.LOG, TD.name_of, TD._wing_files, VC.collect = saved
+            CORE.VERIFY, CORE.LOG, ACCTS.name_of, COLL._wing_files, VC.collect = saved
         assert json.loads(p.read_text(encoding="utf-8"))["favorable"]["202610"][0]["status"] == "TRANSFER_COMPLETE", "최신 파일 = 새 값"
         k = kept(p)
         assert list(k) == ["2026-11-15.json.gz"], k

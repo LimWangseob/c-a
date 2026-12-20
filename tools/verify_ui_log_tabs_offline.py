@@ -33,6 +33,7 @@ except AttributeError:
 from PySide6 import QtWidgets  # noqa: E402
 
 import app_qt  # noqa: E402
+import auto_run_qt  # noqa: E402
 import settlement_status_panel_qt as SSP  # noqa: E402
 import transfer_panel_qt  # noqa: E402
 from coupang_analytics import statement_batch as SB  # noqa: E402
@@ -44,7 +45,7 @@ SB.STATUS, SB.LOGS = Path(_TMP) / "정산서" / "_현재상태.txt", Path(_TMP) 
 app_qt.App._load_saved_secrets = lambda self: None  # 키·비번 저장소 안 읽음
 app_qt.App._probe_gsheet_links = lambda self, *a, **k: None   # 구글시트 연결 확인(네트워크) 안 함
 app_qt.App._auto_load_input = lambda self: self.log("시작줄-입력읽기")   # 시작 때 줄(어느 탭 작업도 아님)
-app_qt.power.keep_awake = lambda on: None
+auto_run_qt.power.keep_awake = lambda on: None
 QA = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
@@ -276,8 +277,8 @@ def s10_timelimit_self_quit(w):
     """D-461 — 무인 앱이 예약 작업 시간 제한(24:00) 전 지난 칸 보충 중이면 멈춤 신호 + 판정 '시간 제한 종료(①②③ 완료)'.
     ①②③ 도중(지난 칸 보충 아님)·사람 실행(무인 아님)이면 안 함. 지난 칸 보충 동안만 CATCHUP 표시."""
     from coupang_analytics import pipeline_stages as PS, run_result as RR
-    saved_at, saved_auto = app_qt.TIMELIMIT_AT, w.auto
-    app_qt.TIMELIMIT_AT = (0, 0)                      # 지금 시각이 언제든 '5분 전'이 지난 것으로
+    saved_at, saved_auto = auto_run_qt.TIMELIMIT_AT, w.auto
+    auto_run_qt.TIMELIMIT_AT = (0, 0)                      # 지금 시각이 언제든 '5분 전'이 지난 것으로
     try:
         w._semi_stop = threading.Event()
         w.auto = True
@@ -293,7 +294,7 @@ def s10_timelimit_self_quit(w):
         assert RR.verdict(crashed="", stopped=True, failed=False, unfilled=0) == RR.TIMELIMIT_VERDICT
         assert "시간 제한 종료(①②③ 완료)" in RR.TIMELIMIT_VERDICT
     finally:
-        app_qt.TIMELIMIT_AT, w.auto = saved_at, saved_auto
+        auto_run_qt.TIMELIMIT_AT, w.auto = saved_at, saved_auto
         PS.CATCHUP["on"], RR.TIMELIMIT["on"] = False, False
     assert RR.verdict(crashed="", stopped=True, failed=False, unfilled=0) == "사람 중지 --> 중단", "평소 중지 = 사람 중지"
     seen = []

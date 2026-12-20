@@ -229,7 +229,7 @@ def _close_promo(T, page, label: str, noted: set) -> None:
 
 
 def _sales_one(T, b, ws: date, we: date, menu: str, tag: str, out: Path, noted: set | None = None) -> Path:
-    from . import collector as C
+    from . import collector_report as CR
     last = None
     page = b.page
     noted = set() if noted is None else noted
@@ -240,7 +240,7 @@ def _sales_one(T, b, ws: date, we: date, menu: str, tag: str, out: Path, noted: 
     try:
         for attempt in range(1, 4):                   # 메뉴 미노출·다운로드 지연 = 화면 다시 열어 최대 3번(실측)
             try:
-                got = C.download_report(page, ws.isoformat(), we.isoformat(), out_dir=out / "_받는중", log=T.log, menu=menu)
+                got = CR.download_report(page, ws.isoformat(), we.isoformat(), out_dir=out / "_받는중", log=T.log, menu=menu)
                 dst = out / f"쿠팡_판매분석_{tag}_{ws:%Y%m%d}-{we:%Y%m%d}.xlsx"
                 shutil.copyfile(got, dst)
                 shutil.rmtree(got.parent, ignore_errors=True)

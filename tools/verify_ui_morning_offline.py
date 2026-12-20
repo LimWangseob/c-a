@@ -40,12 +40,13 @@ def m7_app_tick():
     sys.path.insert(0, str(ROOT / "ui"))
     from PySide6 import QtWidgets
     import app_qt
+    import auto_run_qt
     tmp = Path(tempfile.mkdtemp(prefix="d374_ui_"))
     app_qt.app_output_dir = lambda: tmp
     app_qt.App._load_saved_secrets = lambda self: None
     app_qt.App._probe_gsheet_links = lambda self, *a, **k: None
     app_qt.App._merge_output_marketing = lambda self, il: None
-    app_qt.power.keep_awake = lambda on: None
+    auto_run_qt.power.keep_awake = lambda on: None
     il = SimpleNamespace(accounts=[SimpleNamespace(account_id="acc1", business_name="가게A", products=[])],
                          errors=[], struck=[])
     loads = LOADS = []
@@ -63,9 +64,9 @@ def m7_app_tick():
         @classmethod
         def now(cls, tz=None):
             return cls.cur
-    app_qt.datetime = CLOCK = Clock
+    auto_run_qt.datetime = CLOCK = Clock
     state = {"owed": True, "done": True, "due": False, "why": ""}
-    TM_ = app_qt.traffic_morning
+    TM_ = auto_run_qt.traffic_morning
     TM_.owed_today = lambda now, out_dir="output": state["owed"]
     TM_.sales_done = lambda now, out_dir="output": state["done"]
     TM_.daily_due = lambda now, out_dir="output": state["due"]
@@ -114,8 +115,9 @@ def m7_app_tick():
 def m8_no_reread_while_locked():
     print("[M8] 다른 창·무인 실행이 파이프라인 잠금을 쥔 동안 = 관리대장 다시 읽지 않음 · ⏸ 하루 한 번 · 풀리면 시작")
     import app_qt
+    import auto_run_qt
     from coupang_analytics.registry_lock import registry_lock
-    TM_ = app_qt.traffic_morning
+    TM_ = auto_run_qt.traffic_morning
     w = app_qt.App(auto=False)
     w._contractor_timer.stop()
     w.run_bg = lambda task, *a, **k: task()
@@ -141,7 +143,8 @@ def m8_no_reread_while_locked():
 def m9_missed_line_before_quit():
     print("[M9] 무인 앱이 기다리다 23:00 을 넘김 = ❌ '아침 보충 못 함' 줄을 남긴 뒤 종료")
     import app_qt
-    TM_ = app_qt.traffic_morning
+    import auto_run_qt
+    TM_ = auto_run_qt.traffic_morning
     w = app_qt.App(auto=True)
     w._contractor_timer.stop()
     quits, order = [], []

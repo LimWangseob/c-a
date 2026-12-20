@@ -228,24 +228,28 @@ def _ev(acct, ch, kind, sd, ps, pe, reports=()):
 
 def s5_store_and_request():
     print("[S5] 저장 = output/정산_셀독전환/정산 · 지급 내역 2026-01-01~ · 계정당 30건 · 원장 파일 있으면 요청 안 함")
-    import settlement_download as TD
+    import settlement_dl_core as CORE
+    import settlement_dl_fetch as FETCH
+    import settlement_dl_session as SESS
+    import settlement_dl_transfer as TRANS
     from coupang_analytics import settlement_runlog as RL
     from coupang_analytics import settlement_store as STORE
-    saved = {k: getattr(TD, k) for k in ("BASE", "JOBS", "FILES", "COSTS", "AMOUNTS", "VERIFY", "AMOUNTS_FROM",
-                                         "REUSE_FROM", "LOG", "read_events", "_request_one")}
+    saved = [(CORE, k, getattr(CORE, k)) for k in ("BASE", "JOBS", "FILES", "COSTS", "AMOUNTS", "VERIFY", "AMOUNTS_FROM",
+                                                   "REUSE_FROM", "LOG")]
+    saved += [(FETCH, k, getattr(FETCH, k)) for k in ("read_events", "_request_one")]
     saved_store = {k: getattr(STORE, k) for k in ("BASE", "JOBS", "FILES", "COSTS", "AMOUNTS", "FORECAST", "VERIFY")}
     cwd = os.getcwd()
     with tempfile.TemporaryDirectory() as d:
         os.chdir(d)
         try:
-            assert TD.REUSE_FROM is None, "정산 계정(원장) 실행은 재사용 없음 — 지금 동작 그대로"
-            TD._use_transfer_store()
+            assert CORE.REUSE_FROM is None, "정산 계정(원장) 실행은 재사용 없음 — 지금 동작 그대로"
+            TRANS._use_transfer_store()
             base = Path("output") / "정산_셀독전환" / "정산"
-            assert TD.BASE == base and STORE.BASE == base and TD.JOBS == base / "_요청기록.json"
-            assert TD.FILES == STORE.FILES == base / "파일" and TD.COSTS == base / "파일" / "비용"
-            assert TD.AMOUNTS == STORE.AMOUNTS == base / "쿠팡지급내역" and STORE.FORECAST == base / "정산예정기록.jsonl"
-            assert TD.VERIFY == base / "검증자료" and TD.AMOUNTS_FROM == TS.FROM == date(2026, 1, 1)
-            assert TD.REUSE_FROM == Path("output") / "정산" / "파일"
+            assert CORE.BASE == base and STORE.BASE == base and CORE.JOBS == base / "_요청기록.json"
+            assert CORE.FILES == STORE.FILES == base / "파일" and CORE.COSTS == base / "파일" / "비용"
+            assert CORE.AMOUNTS == STORE.AMOUNTS == base / "쿠팡지급내역" and STORE.FORECAST == base / "정산예정기록.jsonl"
+            assert CORE.VERIFY == base / "검증자료" and CORE.AMOUNTS_FROM == TS.FROM == date(2026, 1, 1)
+            assert CORE.REUSE_FROM == Path("output") / "정산" / "파일"
             STORE.save_amounts("사업자1-acc1", "윙", [{"정산일": "2026-01-30", "기간 시작": "2026-01-05", "기간 끝": "2026-01-11",
                                                        "지급비율": 70, "최종지급액": 1000}])
             assert (base / "쿠팡지급내역" / "사업자1-acc1_윙.json").exists()
@@ -259,9 +263,9 @@ def s5_store_and_request():
                            (date(2026, 1, 12) + timedelta(days=7 * k)).isoformat(),
                            (date(2026, 1, 18) + timedelta(days=7 * k)).isoformat()) for k in range(40)]
             asked_range, requested = [], []
-            TD.read_events = lambda b, nm, s, e, amounts_from=None: (asked_range.append((s, amounts_from)), events)[1]
-            TD._request_one = lambda b, j, nm: (requested.append(j.period_start), f"r{len(requested)}")[1]
-            TD.LOG = RL.RunLog(TD.BASE, echo=lambda m: None)
+            FETCH.read_events = lambda b, nm, s, e, amounts_from=None: (asked_range.append((s, amounts_from)), events)[1]
+            FETCH._request_one = lambda b, j, nm: (requested.append(j.period_start), f"r{len(requested)}")[1]
+            CORE.LOG = RL.RunLog(CORE.BASE, echo=lambda m: None)
 
             class A:
                 pass
@@ -272,27 +276,27 @@ def s5_store_and_request():
             assert args.cap == TS.CAP == 30 and args.start == TS.FROM
             jobs: list = []
             import time as _t
-            real_sleep, TD.time.sleep = _t.sleep, lambda s: None
+            real_sleep, SESS.time.sleep = _t.sleep, lambda s: None
             # S5 는 요청·재사용 로직만 검증(멈춤 시각 past_until 은 S3 가 모킹된 now 로 덮음) → 여기선 벽시계 의존을 없앤다.
             # 안 그러면 게이트가 23:50(UNTIL_DEFAULT) 이후에 돌 때 cmd_request 가 첫 요청 전 break 해 requested 가 빈다(실측 11-10 17:54).
-            real_past_until, TD.past_until = TD.past_until, lambda a: False
+            real_past_until, FETCH.past_until = FETCH.past_until, lambda a: False
             try:
-                TD.cmd_request(TS.settle_account(_accts(1)[0]), None, args, jobs)
+                FETCH.cmd_request(TS.settle_account(_accts(1)[0]), None, args, jobs)
             finally:
-                TD.time.sleep = real_sleep
-                TD.past_until = real_past_until
+                SESS.time.sleep = real_sleep
+                FETCH.past_until = real_past_until
             assert asked_range == [(date(2026, 1, 1), date(2026, 1, 1))], asked_range
             assert len(requested) == 30 and "2026-01-05" not in requested, (len(requested), requested[:3])
             reused = [j for j in jobs if j.period_start == "2026-01-05"]
             assert reused and reused[0].status == SJ.ST_DONE and reused[0].file, reused
-            assert (TD.FILES / reused[0].file).exists() and reused[0].file.startswith("대표1-사업자1-acc1_")
-            assert any(r["단계"] == "받기" and "원장" in r["사유"] for r in TD.LOG.rows), TD.LOG.rows
-            saved_jobs = SJ.load_jobs(TD.JOBS)
+            assert (CORE.FILES / reused[0].file).exists() and reused[0].file.startswith("대표1-사업자1-acc1_")
+            assert any(r["단계"] == "받기" and "원장" in r["사유"] for r in CORE.LOG.rows), CORE.LOG.rows
+            saved_jobs = SJ.load_jobs(CORE.JOBS)
             assert len([j for j in saved_jobs if j.status == SJ.ST_REQUESTED]) == 30
         finally:
             os.chdir(cwd)
-            for k, v in saved.items():
-                setattr(TD, k, v)
+            for m, k, v in saved:
+                setattr(m, k, v)
             for k, v in saved_store.items():
                 setattr(STORE, k, v)
     ok("경로 7개 전환·원장 폴더 안 씀 · 조회 2026-01-01~ · 41건 중 원장 파일 1건 복사(요청 안 함) · 요청 30건(상한)")

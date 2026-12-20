@@ -126,8 +126,8 @@ def main(argv: list[str]) -> int:
     from coupang_analytics.browser import WingBrowser
     from coupang_analytics.credstore import CredStore
     from coupang_analytics.input_list import Account
-    from coupang_analytics.pipeline_sales import (LoginBlocked, LoginCredentialError, _ensure_login,
-                                                  account_profile)
+    from coupang_analytics.pipeline_sales import LoginBlocked, LoginCredentialError, account_profile
+    from coupang_analytics.pipeline_login import _ensure_login
 
     def log(m: str) -> None:
         print(config.format_log(m))

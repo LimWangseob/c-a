@@ -362,10 +362,11 @@ def test_semi_block_rotate_signal() -> None:
     """③ 반자동 _semi_on_miss(D-030·2026-10-13): 차단 시 회전 가능하면 halted(새 IP 로 다음 키워드부터)·회전 불가면
     halted 아님(다음 키워드 계속) — 둘 다 쿨다운 sleep 없음. 연결 장애는 차단 집계에 안 넣고 halt_reason='conn'."""
     from coupang_analytics import pipeline_ranks as PR
-    orig_can, orig_sleep = PR.rotation_can_rotate, PR._interruptible_sleep
+    from coupang_analytics import pipeline_ranks_page as RP
+    orig_can, orig_sleep = PR.rotation_can_rotate, RP._interruptible_sleep
     slept: list = []
     try:
-        PR._interruptible_sleep = lambda *a, **k: slept.append(a)
+        RP._interruptible_sleep = lambda *a, **k: slept.append(a)
         PR.rotation_can_rotate = lambda: True
         st = PR._SemiState()
         PR._semi_on_miss(st, "kw", {"marker": "사용권한", "file": "x"}, False, lambda m: None)
@@ -378,7 +379,7 @@ def test_semi_block_rotate_signal() -> None:
         PR._semi_on_miss(st, "kw", {"marker": "사용권한"}, False, lambda m: None)
         assert st.halted is False and st.blocked_total == 1 and st.pass_trouble and not slept, (st, slept)
     finally:
-        PR.rotation_can_rotate, PR._interruptible_sleep = orig_can, orig_sleep
+        PR.rotation_can_rotate, RP._interruptible_sleep = orig_can, orig_sleep
 
 
 def test_semi_dead_ip() -> None:
@@ -386,8 +387,9 @@ def test_semi_dead_ip() -> None:
     마지막 바퀴가 전부 그런 IP 라 '진전 없음'으로 오판해 빈 칸 12개 남기고 마침): 검색창 없음 = 키워드를 미루지 않고 증거
     남긴 뒤 새 IP·이번 바퀴 '장애 있음'(일찍 안 마침)·회전 불가면 기존 미로딩 처리·성공 없이 _DEAD_STREAK_STOP 번이면 마침."""
     from coupang_analytics import pipeline_ranks as PR
-    orig = (PR.rotation_can_rotate, PR._save_block_evidence, PR._semi_search_one, PR._semi_prep_product,
-            PR._unfilled, PR._connection_down)
+    from coupang_analytics import pipeline_ranks_page as RP
+    orig = (PR.rotation_can_rotate, RP._save_block_evidence, PR._semi_search_one, PR._semi_prep_product,
+            PR._unfilled, RP._connection_down)
     ev: list = []
 
     class _B:
@@ -399,9 +401,9 @@ def test_semi_dead_ip() -> None:
         ev.append((kw, marker))
         return {"file": "x"}
     try:
-        PR._save_block_evidence = _evidence
+        RP._save_block_evidence = _evidence
         PR.rotation_can_rotate = lambda: True
-        PR._connection_down = lambda b: False
+        RP._connection_down = lambda b: False
         st = PR._SemiState()
         assert PR._semi_on_dead(st, _B(), "kw", lambda m: None) is True
         assert (st.halted, st.halt_reason, st.dead_total, st.rotations, st.pass_trouble, st.gave_up) == \
@@ -426,8 +428,8 @@ def test_semi_dead_ip() -> None:
         st = PR._SemiState(dead_streak=PR._DEAD_STREAK_STOP - 1)
         assert PR._semi_on_dead(st, _B(), "", lambda m: None) is True and st.gave_up and st.halted
     finally:
-        (PR.rotation_can_rotate, PR._save_block_evidence, PR._semi_search_one, PR._semi_prep_product,
-         PR._unfilled, PR._connection_down) = orig
+        (PR.rotation_can_rotate, RP._save_block_evidence, PR._semi_search_one, PR._semi_prep_product,
+         PR._unfilled, RP._connection_down) = orig
 
 
 def test_semi_dead_ip_denied_is_block() -> None:
@@ -436,13 +438,14 @@ def test_semi_dead_ip_denied_is_block() -> None:
     그 egress 를 차단 이력에 남김 · 흐름(바로 새 IP·키워드 미룸·15번 연속 마침 D-090)과 검색 간격은 그대로."""
     from types import SimpleNamespace as NS
     from coupang_analytics import pipeline_ranks as PR
+    from coupang_analytics import pipeline_ranks_page as RP
     from coupang_analytics import proxy_blocklist as bl
     denied = NS(inner_text=lambda sel: "Access Denied · You don't have permission to access this server.", title=lambda: "Access Denied")
     browser = NS(page=denied, context=NS(browser=NS(contexts=[NS(pages=[denied])])), to_front=lambda: None)
-    orig = (PR.rotation_can_rotate, PR._save_block_evidence)
+    orig = (PR.rotation_can_rotate, RP._save_block_evidence)
     ev: list = []
     try:
-        PR._save_block_evidence = lambda pg, kw, marker: ev.append(marker) or {"file": "x"}
+        RP._save_block_evidence = lambda pg, kw, marker: ev.append(marker) or {"file": "x"}
         PR.rotation_can_rotate = lambda: True
         st = PR._SemiState()
         assert PR._semi_on_dead(st, browser, "kw", lambda m: None) is True
@@ -451,7 +454,7 @@ def test_semi_dead_ip_denied_is_block() -> None:
         st = PR._SemiState(dead_streak=PR._DEAD_STREAK_STOP - 1)        # 15번 연속 마침 규칙은 그대로
         assert PR._semi_on_dead(st, browser, "", lambda m: None) is True and st.gave_up
     finally:
-        PR.rotation_can_rotate, PR._save_block_evidence = orig
+        PR.rotation_can_rotate, RP._save_block_evidence = orig
     saved = (config.PROXY_ENABLED, config.RANK_PROXY_ROTATE_ON_BLOCK, config.RANK_PROXY_PRECHECK_EGRESS)
     orig = (PR.WingBrowser, proxy_pool.rank_proxy_pool_urls, bl.resolve_egress_ip, bl.is_blocked, bl.record)
     proxy_pool.reset_cache()
@@ -482,11 +485,12 @@ def test_drive_rank_conn_not_block() -> None:
     """drive_rank(2026-10-13): IP 확인 실패 = 연결 장애 → 검색 안 하고 다음 IP·차단 목록 기록 없음. 3번 연속이면
     쉬고(sleep) 다음 IP 는 확인 실패여도 실행. 검색 중 연결 장애(halt_reason 'conn')도 차단 기록 없음."""
     from coupang_analytics import pipeline_ranks as PR
+    from coupang_analytics import pipeline_ranks_page as RP
     from coupang_analytics import proxy_blocklist as bl
 
     saved = (config.PROXY_ENABLED, config.RANK_PROXY_ROTATE_ON_BLOCK, config.RANK_PROXY_PRECHECK_EGRESS)
     orig = (PR.WingBrowser, proxy_pool.rank_proxy_pool_urls, bl.resolve_egress_ip, bl.is_blocked, bl.record,
-            PR._interruptible_sleep)
+            RP._interruptible_sleep)
     proxy_pool.reset_cache()
     try:
         config.PROXY_ENABLED = True
@@ -498,7 +502,7 @@ def test_drive_rank_conn_not_block() -> None:
         recorded: list = []
         bl.record = lambda ip, reason="": recorded.append(ip)
         slept: list = []
-        PR._interruptible_sleep = lambda sec, *a, **k: slept.append(sec)
+        RP._interruptible_sleep = lambda sec, *a, **k: slept.append(sec)
         bl.resolve_egress_ip = lambda browser, log=None: None    # 에코 전부 실패(프록시 끊김)
         runs: list = []
 
@@ -530,7 +534,7 @@ def test_drive_rank_conn_not_block() -> None:
     finally:
         (config.PROXY_ENABLED, config.RANK_PROXY_ROTATE_ON_BLOCK, config.RANK_PROXY_PRECHECK_EGRESS) = saved
         (PR.WingBrowser, proxy_pool.rank_proxy_pool_urls, bl.resolve_egress_ip, bl.is_blocked, bl.record,
-         PR._interruptible_sleep) = orig
+         RP._interruptible_sleep) = orig
         proxy_pool.reset_cache()
 
 
@@ -538,11 +542,12 @@ def test_drive_rank_conn_streak_stop() -> None:
     """drive_rank(D-457 · output56 12-08 03:14~16:14 '연결 장애 109회 연속'·③ 안 끝남): 연결 장애 30번 연속 → 쉬지 않고
     멈춤(True) · 29번 뒤 성공 → 계속(False) · 한 IP 에서 한 건이라도 재면 연속 수 0 부터 · 쿠팡 차단은 안 셈."""
     from coupang_analytics import pipeline_ranks as PR
+    from coupang_analytics import pipeline_ranks_page as RP
     from coupang_analytics import proxy_blocklist as bl
 
     saved = (config.PROXY_ENABLED, config.RANK_PROXY_ROTATE_ON_BLOCK, config.RANK_PROXY_PRECHECK_EGRESS)
     orig = (PR.WingBrowser, proxy_pool.rank_proxy_pool_urls, bl.resolve_egress_ip, bl.is_blocked, bl.record,
-            PR._interruptible_sleep)
+            RP._interruptible_sleep)
     proxy_pool.reset_cache()
     try:
         config.PROXY_ENABLED = True
@@ -554,7 +559,7 @@ def test_drive_rank_conn_streak_stop() -> None:
         recorded: list = []
         bl.record = lambda ip, reason="": recorded.append(ip)
         slept: list = []
-        PR._interruptible_sleep = lambda sec, *a, **k: slept.append(sec)
+        RP._interruptible_sleep = lambda sec, *a, **k: slept.append(sec)
         assert PR._CONN_STREAK_STOP == 30, PR._CONN_STREAK_STOP
 
         # ① 프록시가 죽어 있음: IP 확인 실패 3번 + 실제 화면도 크롬 연결 오류(halt 'conn') → 30번째에서 멈춤
@@ -616,7 +621,7 @@ def test_drive_rank_conn_streak_stop() -> None:
     finally:
         (config.PROXY_ENABLED, config.RANK_PROXY_ROTATE_ON_BLOCK, config.RANK_PROXY_PRECHECK_EGRESS) = saved
         (PR.WingBrowser, proxy_pool.rank_proxy_pool_urls, bl.resolve_egress_ip, bl.is_blocked, bl.record,
-         PR._interruptible_sleep) = orig
+         RP._interruptible_sleep) = orig
         proxy_pool.reset_cache()
 
 
@@ -625,11 +630,12 @@ def test_drive_rank_profile_per_ip() -> None:
     프록시 주소(sessid)마다 순위 프로필 따로(data/chrome-rank/<sessid>)·이번 실행에 막힌 (주소, IP)는 그 주소의 IP 가
     바뀔 때까지 건너뜀·주소가 전부 막힌 IP 면 새 IP 를 기다림(헛 검색 없음)."""
     from coupang_analytics import pipeline_ranks as PR
+    from coupang_analytics import pipeline_ranks_page as RP
     from coupang_analytics import proxy_blocklist as bl
 
     saved = (config.PROXY_ENABLED, config.RANK_PROXY_ROTATE_ON_BLOCK, config.RANK_PROXY_PRECHECK_EGRESS)
     orig = (PR.WingBrowser, proxy_pool.rank_proxy_pool_urls, bl.resolve_egress_ip, bl.is_blocked, bl.record,
-            PR._interruptible_sleep)
+            RP._interruptible_sleep)
     proxy_pool.reset_cache()
     urls = ["http://u;sessid.s01:p@gw:10000", "http://u;sessid.s02:p@gw:10000"]
     sticky = {urls[0]: "1.1.1.1", urls[1]: "2.2.2.2"}     # 업체가 주소마다 일정 시간 같은 IP 를 줌
@@ -659,7 +665,7 @@ def test_drive_rank_profile_per_ip() -> None:
         def _sleep(sec, *a, **k):                         # 기다리는 동안 업체가 IP 를 새로 줌
             slept.append(sec)
             sticky[urls[0]], sticky[urls[1]] = "3.3.3.3", "4.4.4.4"
-        PR._interruptible_sleep = _sleep
+        RP._interruptible_sleep = _sleep
         runs: list = []
 
         def _always_blocked(b, e) -> bool:
@@ -678,7 +684,7 @@ def test_drive_rank_profile_per_ip() -> None:
     finally:
         (config.PROXY_ENABLED, config.RANK_PROXY_ROTATE_ON_BLOCK, config.RANK_PROXY_PRECHECK_EGRESS) = saved
         (PR.WingBrowser, proxy_pool.rank_proxy_pool_urls, bl.resolve_egress_ip, bl.is_blocked, bl.record,
-         PR._interruptible_sleep) = orig
+         RP._interruptible_sleep) = orig
         proxy_pool.reset_cache()
 
 

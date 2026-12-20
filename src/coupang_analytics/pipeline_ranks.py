@@ -9,9 +9,8 @@ from __future__ import annotations
 import hashlib
 import random
 import re
-import time
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 from . import config
@@ -23,11 +22,15 @@ from . import rank_schedule
 from .browser import WingBrowser
 from .kw_recommend import rank_label
 from .product_naming import rename_to_exposed
-from .rank import human_type_query, make_matcher
+from .rank import make_matcher
 from .pipeline_gsheet import push_gsheet, inject_company_stock   # track_ranks_stage 종료 시 결과 반영·회사재고 주입(한 방향·순환 없음)
 from .date_basis import ensure_sales_date_basis
 from .pipeline_paths import _PROFILE, _load_latest_wb, column_label, run_day_column
 from .workbook_sales import refresh_sales_sheet
+from . import pipeline_ranks_page as RP
+from .pipeline_ranks_page import (  # noqa: F401
+    _STARTED_JS, _WATCH_LEAVE_JS, _live_url, _looks_blocked, _search_q)
+from .pipeline_ranks_page import _DEAD, _DEAD_BLOCK, _DEAD_STREAK_STOP, _all_pages, _block_marker
 
 
 # ── egress 재회전 드라이버 (2026-10-02 · D-030 2026-10-10) ────────────────
@@ -181,7 +184,7 @@ def _next_round(prog: dict, log, should_stop) -> None:
     if prog["round"] > 1 and not prog["ran"]:
         log(f"  [프록시] ⏳ 주소 {len(prog['tried'])}개가 모두 이번 실행에 막힌 IP — 업체가 새 IP 를 줄 때까지 "
             f"{_FRESH_IP_WAIT_SEC // 60}분 대기(막힌 IP 로 검색 안 함)")
-        _interruptible_sleep(_FRESH_IP_WAIT_SEC, should_stop)
+        RP._interruptible_sleep(_FRESH_IP_WAIT_SEC, should_stop)
     prog["tried"], prog["round"], prog["ran"] = set(), prog["round"] + 1, False
     log(f"  [프록시] 풀 한 바퀴 다 씀 → {prog['round']}바퀴째(이번 실행에 막힌 IP 는 건너뜀)")
 
@@ -203,7 +206,7 @@ def _conn_trouble(prog: dict, log, should_stop) -> bool:
         return True
     log(f"  [프록시] 🔌 연결 장애 {prog['conn']}회 연속 — 프록시 업체 쪽 장애 추정 → {_CONN_WAIT_SEC // 60}분 쉬고 "
         "다음 IP 는 실제 검색 화면으로 판정")
-    _interruptible_sleep(_CONN_WAIT_SEC, should_stop)
+    RP._interruptible_sleep(_CONN_WAIT_SEC, should_stop)
     return False
 
 
@@ -279,262 +282,6 @@ def track_ranks_stage(out_dir: str = "output", on_log=None,
     _log_quality_summary(wb, log)   # 데이터 품질 자가점검(완료가 가리는 불완전 가시화·③ 최종 시점)
     return result
 
-def _search_q(url: str) -> str | None:
-    """검색결과 URL 이면 q(디코드·공백제거) 반환, 아니면 None."""
-    from urllib.parse import unquote
-    if "/np/search" not in url or "q=" not in url:
-        return None
-    for part in url.split("?", 1)[-1].split("&"):
-        if part.startswith("q="):
-            return unquote(part[2:]).replace("+", " ").replace(" ", "")
-    return None
-
-
-# 쿠팡 차단/권한없음 페이지 마커(실측: "요청하신 페이지의 사용권한이 없습니다 … 제한된 페이지").
-_BLOCK_PAGE_MARKERS = ("사용권한", "제한된", "Access Denied", "Denied", "죄송")
-
-
-def _block_marker(pg) -> str:
-    """현재 페이지가 쿠팡 차단/권한없음 안내 페이지면 **맞은 판정 단어**, 아니면 ''(사람이 그 창에서 봤을 화면)."""
-    try:
-        txt = pg.inner_text("body")[:400]
-    except Exception:
-        try:
-            txt = pg.title() or ""
-        except Exception:
-            return ""
-    return next((m for m in _BLOCK_PAGE_MARKERS if m in txt), "")
-
-
-def _looks_blocked(pg) -> bool:
-    return bool(_block_marker(pg))
-
-
-# 차단 판정 증거(2026-10-13): 판정 단어만으론 원인 확정이 안 됐다(10-12 밤 '밀키트' 569회 — 통제 실험이 따로 필요했음).
-_EVIDENCE_DIR = Path("output") / "_순위차단"
-_EVIDENCE_KEEP = 20
-
-
-def _save_block_evidence(pg, kw: str, marker: str) -> dict:
-    """차단 판정 순간의 화면 증거(판정 단어·주소·제목·본문 앞부분 txt + 캡처 png)를 최근 _EVIDENCE_KEEP 건만 남긴다.
-    반환 {marker, file} — 저장 실패는 {marker, error}(호출부가 로그에 그대로 남김·검색 흐름은 계속)."""
-    info = {"marker": marker}
-    try:
-        _EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
-        stem = f"{datetime.now():%m%d_%H%M%S_%f}_{re.sub(r'[^0-9A-Za-z가-힣]', '_', kw)[:20]}"
-        body = pg.inner_text("body")[:1500]
-        (_EVIDENCE_DIR / f"{stem}.txt").write_text(
-            f"키워드: {kw}\n판정 단어: {marker}\n주소: {_live_url(pg)}\n제목: {pg.title()}\n\n{body}", encoding="utf-8")
-        pg.screenshot(path=str(_EVIDENCE_DIR / f"{stem}.png"))
-        info["file"] = stem
-        for old in sorted(_EVIDENCE_DIR.glob("*.txt"))[:-_EVIDENCE_KEEP]:
-            old.unlink()
-            old.with_suffix(".png").unlink(missing_ok=True)
-    except Exception as exc:
-        info["error"] = f"{exc.__class__.__name__}: {str(exc)[:80]}"
-    return info
-
-
-# IP 불량(D-090) — 쿠팡 화면에 검색창이 없음 = 이 IP 로는 쿠팡이 안 열림(키워드 탓 아님).
-_DEAD = "dead"
-_DEAD_BLOCK = "dead_block"     # 검색창 없는 화면이 실제 쿠팡 접근차단 화면(Access Denied 등) — 흐름은 IP 불량, 기록은 차단(T-47)
-_SEARCH_BOX_JS = "() => !!document.querySelector(\"input[name='q'], input.headerSearchKeyword, #headerSearchKeyword\")"
-_SEARCH_BOX_WAIT_SEC = 15      # 느리게 뜨는 화면 여유(실측 10-20: 검색창 있는 IP 의 미로딩은 4건뿐)
-_DEAD_STREAK_STOP = 15         # 성공 없이 IP 불량이 이만큼 이어지면 쿠팡 화면 구조 변경 의심 → ③ 마침(실측 최대 연속 5)
-
-
-def _search_box_present(browser) -> bool:
-    """창(모든 탭)에 쿠팡 검색창이 있나 — _SEARCH_BOX_WAIT_SEC 까지 기다림. 크롬 연결 오류 화면이면 바로 False."""
-    deadline = time.time() + _SEARCH_BOX_WAIT_SEC
-    while True:
-        for pg in _all_pages(browser):
-            try:
-                if pg.evaluate(_SEARCH_BOX_JS):
-                    return True
-            except Exception:
-                continue
-        if time.time() >= deadline or _connection_down(browser):
-            return False
-        time.sleep(1.0)
-
-
-def _connection_down(browser) -> bool:
-    """창이 크롬 연결 오류 페이지(chrome-error://)면 True — 프록시 경로 장애(쿠팡 차단 아님·2026-10-13 구분)."""
-    try:
-        return any(_live_url(pg).startswith("chrome-error://") for pg in _all_pages(browser))
-    except Exception:
-        return False   # 창 상태를 못 읽음 = 판정 불가 → 일반 미로딩으로 처리(연결 장애로 단정 안 함)
-
-
-def _live_url(pg) -> str:
-    """페이지의 **현재 렌더러 실제 URL**(location.href 직접 읽기).
-
-    실측(2026-09-11): connect_over_cdp 장기 연결에서 사용자가 창에서 직접 검색하면 Playwright 가 그
-    네비게이션 이벤트를 놓쳐 캐시된 `pg.url` 이 이전(홈) URL 로 **고착**되는 일이 있다(별도 연결로는 최신
-    q 가 보이는데 앱은 "입력 대기 중"만 반복). 캐시 대신 렌더러에서 location.href 를 직접 읽어 이를 회피.
-    """
-    try:
-        u = pg.evaluate("() => location.href")
-        if u:
-            return u
-    except Exception:
-        pass
-    try:
-        return pg.url or ""
-    except Exception:
-        return ""
-
-
-# 반자동 자동입력 — 뜬 창의 검색창에 키워드를 **사람처럼 한 글자씩 실제 키보드로** 친다(붙여넣기 아님).
-# ⚠️ 쿠팡은 붙여넣기/즉시 채움(비신뢰 input)을 감지해 차단하므로 반드시 타이핑(rank.human_type_query 재사용).
-def _prefill_search(browser, kw: str) -> bool:
-    """뜬 창의 보이는 검색창에 kw 를 **사람처럼 한 글자씩 실제 키보드로 타이핑**(붙여넣기 아님, 제출은 안 함).
-
-    ⚠️ 쿠팡은 붙여넣기/즉시 채움(비신뢰 input)을 감지해 차단하고 실제 키입력만 통과시킨다(실측) → 반드시 타이핑.
-    browser.page(앞 창) 우선, 실패 시 다른 탭. 성공 True(실패 시 호출부가 복사 폴백 안내)."""
-    pages = _all_pages(browser)
-    try:
-        if browser.page in pages:
-            pages = [browser.page] + [p for p in pages if p is not browser.page]
-    except Exception:
-        pass
-    for pg in pages:
-        try:
-            human_mouse.approach_search(pg)   # 타이핑 직전 커서를 검색창으로(사람처럼)
-            if human_type_query(pg, kw):
-                return True
-        except Exception:
-            continue
-    return False
-
-
-# 자동제출 폴백 — Enter 가 폼을 안 넘길 때 검색버튼 클릭 또는 폼 submit.
-_SUBMIT_JS = r"""() => {
-  const input = document.querySelector("input[name='q'], input.headerSearchKeyword");
-  if (!input) return false;
-  const btn = document.querySelector(
-      "form [type='submit'], button[type='submit'], [class*='searchButton'], [class*='search-btn']");
-  if (btn) { btn.click(); return true; }
-  if (input.form) { input.form.submit(); return true; }
-  return false;
-}"""
-
-
-# 검색이 이미 출발했는지 — Enter 앞에 '이 페이지를 떠남' 표시를 걸어 두고 읽는다(주소는 응답이 와야 바뀌어 늦음).
-_WATCH_LEAVE_JS = """() => { window.__leaving = false;
-  window.addEventListener('beforeunload', () => { window.__leaving = true; }); }"""
-_STARTED_JS = "() => [location.href, window.__leaving === true]"
-
-
-def _search_started(page, want: str) -> bool:
-    """Enter 로 검색이 출발했나 — 이미 검색 주소로 바뀌었거나(q 일치), 응답을 기다리며 이 페이지를 떠나는 중.
-    읽기 오류도 출발로 본다: 출발하면 이 읽기가 응답까지 멈췄다가 'context was destroyed' 로 끝난다(실제 Chrome·프록시 실측
-    12-15 · 2.5·4초). 여기서 '아님'으로 보면 2초가 이미 지나 새로 뜬 결과 화면에서 버튼을 눌러 또 검색한다."""
-    try:
-        href, leaving = page.evaluate(_STARTED_JS)
-    except Exception:
-        return True
-    return leaving is True or _search_q(href) == want
-
-
-def _submit_search(browser, kw: str) -> bool:
-    """자동제출 — 프리필된 검색창에서 Enter(사이트 자체 JS로 검색=사람 조작에 가장 가까움). 실패 시 버튼/폼 폴백.
-
-    ⚠ 이중 검색요청 방지(2026-10-02·D-467): Enter 뒤 RANK_SUBMIT_CONFIRM_SEC 동안 **검색이 출발했는지**(_search_started)
-    확인해, 출발했으면 버튼/폼 제출을 하지 않는다. 예전엔 주소가 바뀐 것만 봐서 응답이 2초보다 늦으면 이미 보낸 검색을
-    한 번 더 보냈다(12-15 재현: 응답 2.5·4·8초 = 요청 2번). Enter 가 폼을 못 넘긴 화면일 때만 버튼/폼으로 제출한다.
-    반환 = 버튼/폼으로 제출했나(종료 요약 집계). 성공 여부(결과 로드)는 이후 _wait_results_loaded 로 판정한다.
-    """
-    try:
-        browser.page.evaluate(_WATCH_LEAVE_JS)
-    except Exception as exc:
-        print(config.format_log(f"[순위] 검색 출발 표시 못 검({exc.__class__.__name__}) — 주소로만 확인"))
-    try:
-        browser.page.keyboard.press("Enter")
-    except Exception:
-        pass
-    want = kw.replace(" ", "")
-    deadline = time.time() + max(0.0, getattr(config, "RANK_SUBMIT_CONFIRM_SEC", 2.0))
-    while True:
-        if _search_started(browser.page, want):
-            return False
-        if time.time() >= deadline:
-            break
-        time.sleep(0.1)
-    try:   # Enter 로 안 넘어가는 화면 — 그때만 검색버튼/폼 제출(진짜 폴백)
-        browser.page.evaluate(_SUBMIT_JS)
-    except Exception:
-        pass
-    return True
-
-
-def _wait_results_loaded(browser, kw: str, should_stop, timeout: float):
-    """자동제출 후 kw 검색결과가 **완전히 로드**될 때까지 대기(사람 안내 없음). (pg, blocked) 반환.
-
-    URL q==kw + document.readyState=='complete' + 상품 존재를 모두 만족해야 결과로 인정(로딩 중/전환 중 오독 방지
-    = '결과를 기다림'). 상품 0인데 차단 페이지 마커면 blocked=True. 타임아웃/중지면 (None, blocked).
-    """
-    from .rank import extract_items
-    want = kw.replace(" ", "")
-    deadline = time.time() + timeout
-    blocked = False
-    while time.time() < deadline:
-        if should_stop():
-            return None, blocked
-        for pg in _all_pages(browser):
-            if _search_q(_live_url(pg)) != want:
-                continue
-            try:
-                if pg.evaluate("() => document.readyState") != "complete":
-                    continue     # 아직 로딩 중 → 기다림
-            except Exception:
-                continue
-            try:
-                items = extract_items(pg)
-            except Exception:
-                items = []
-            if items:
-                return pg, False
-            marker = _block_marker(pg)
-            if marker:                # 확정 차단 페이지 → 증거 남기고 데드라인(40s) 안 기다리고 즉시 반환(빠른 반응)
-                return None, _save_block_evidence(pg, kw, marker)
-        time.sleep(1.0)
-    return None, blocked
-
-
-def _interruptible_sleep(total_sec: float, should_stop, log=None, resume_label: str = "") -> None:
-    """긴 쿨다운 대기 — should_stop 을 주기적으로 확인해 **즉시 중지 가능**, 5분마다 남은시간 하트비트 로그.
-
-    자리 비운 사용자가 '멈춘 줄 알고 4시간 방치'하지 않도록, 대기 중임을 로그로 계속 알린다.
-    """
-    end = time.time() + total_sec
-    next_beat = 0.0
-    while time.time() < end:
-        if should_stop():
-            return
-        if log and time.time() >= next_beat:
-            mins = max(0, int((end - time.time()) // 60) + 1)
-            log(f"    ⏳ 쿨다운 대기 중… 약 {mins}분 후 자동 재개{resume_label}")
-            next_beat = time.time() + 300     # 5분마다 하트비트
-        time.sleep(min(5.0, max(0.5, end - time.time())))
-
-
-def _all_pages(browser):
-    """연결된 브라우저의 **모든 컨텍스트×모든 탭**(방어적). 단일 컨텍스트라도 전부 순회. 실패 시 browser.page."""
-    ctxs = []
-    try:
-        b = browser.context.browser
-        ctxs = list(b.contexts) if b else [browser.context]
-    except Exception:
-        ctxs = [browser.context] if browser.context else []
-    pages = []
-    for ctx in ctxs:
-        try:
-            pages.extend(ctx.pages)
-        except Exception:
-            continue
-    return pages or [browser.page]
-
 
 # 반자동 창 식별용 — 우리가 연 창에만 하단 빨간 띠(모든 페이지·검색결과에 계속 표시). 다른 Chrome 창엔 없어
 # 여러 창 중 이 창을 한눈에 찾게 한다. Akamai 탐지와 무관(우리 창 UI 표식일 뿐, 지문위조·행동위장 아님).
@@ -604,7 +351,7 @@ def _track_ranks_semi(wb, path, log, should_stop, date_label: str | None = None,
     def _run_semi(browser, egress) -> bool:
         st.halted, st.halt_reason, st.miss_streak = False, "", 0   # 새 egress → 이어서(누적 카운터·미룬 키워드 유지)
         _semi_browser_prep(browser)
-        if not _connection_down(browser) and not _search_box_present(browser) and _semi_on_dead(st, browser, "", log):
+        if not RP._connection_down(browser) and not RP._search_box_present(browser) and _semi_on_dead(st, browser, "", log):
             return not st.gave_up and not should_stop()   # 검색 전에 IP 불량 판정 → 키워드 소모 없이 새 IP(D-090)
         while not should_stop():
             _semi_one_pass(st, browser, wb, path, date_label, should_stop, log)
@@ -706,7 +453,7 @@ def _semi_summary_log(st: _SemiState, log) -> None:
     log(f"== [순위요약] 검색 {st.submitted}번(Enter 가 안 먹어 버튼으로 보낸 것 {st.resubmits}번) · 같은 화면에서 함께 읽음 {st.shared}건 ==")
     if st.blocked_total:
         log("== [순위요약] ⚠ 차단 발생 — 검색간격(설정 탭 '순위 간격' · config RANK_NAV_DELAY) 상향 검토 · "
-            f"증거 화면 = {_EVIDENCE_DIR} ==")
+            f"증거 화면 = {RP._EVIDENCE_DIR} ==")
     else:
         log("== [순위요약] 차단 0 — 현재 검색간격 유지 ==")
 
@@ -767,7 +514,7 @@ def _semi_track_product(st: _SemiState, browser, wb, biz, pname, date, path, sho
             # 검색 **사이** 사람속도 간격(버스트 없이 차단 회피). 검색 앞에 두어 마지막 검색 뒤엔
             # 대기 안 함(자투리 제거). 중단형이라 대기 중 '반자동 중지'도 즉시 반응.
             d = random.uniform(config.RANK_NAV_DELAY_MIN_SEC, config.RANK_NAV_DELAY_MAX_SEC)
-            _interruptible_sleep(d, should_stop)
+            RP._interruptible_sleep(d, should_stop)
             if should_stop() or st.halted:
                 break
         browser.to_front()   # 키워드마다 창을 앞으로(다른 창에 가려 못 찾는 것 방지)
@@ -779,7 +526,7 @@ def _semi_track_product(st: _SemiState, browser, wb, biz, pname, date, path, sho
             st.deferred.add((biz, pname, kw))   # 못 잰 키워드는 이번 바퀴 끝 뒤 빈 칸 재검색에서 다시(차단·IP 불량 공통)
             if blocked == _DEAD and _semi_on_dead(st, browser, kw, log):
                 break        # 이 IP 버림 — 새 IP 는 다음 키워드부터(D-090)
-            _semi_on_miss(st, kw, False if blocked == _DEAD else blocked, _connection_down(browser), log)
+            _semi_on_miss(st, kw, False if blocked == _DEAD else blocked, RP._connection_down(browser), log)
             continue
         st.miss_streak = st.dead_streak = 0   # 성공 → 연속 실패 리셋
         st.searched += 1     # 종료 요약용 누적(리셋 안 함)
@@ -816,20 +563,20 @@ def _semi_search_one(st: _SemiState, browser, kw, should_stop, log):
 
     반환: (pg, blocked, aborted). blocked = 차단 증거 dict(판정 단어·증거 파일) 또는 False.
     aborted=True 면 pause 중 중지/halt(호출부가 키워드 루프 종료)."""
-    filled = _prefill_search(browser, kw)   # 사람처럼 한 글자씩 타이핑(붙여넣기 아님)
-    if not filled and not _connection_down(browser) and not _search_box_present(browser):
+    filled = RP._prefill_search(browser, kw)   # 사람처럼 한 글자씩 타이핑(붙여넣기 아님)
+    if not filled and not RP._connection_down(browser) and not RP._search_box_present(browser):
         return None, _DEAD, False           # 검색창 없음 = IP 불량(검색해도 결과 안 나옴 — 10-20 밤 92/92·D-090)
     # 타이핑이 이미 사람 리듬(글자별 미세 랜덤)을 재현 → 다 치고 **짧게 멈춘 뒤** 검색(사람 패턴).
     pause = random.uniform(0.5, 1.4)
     log(f"     ⌨ 「{kw}」 한 글자씩 자동 타이핑{'' if filled else '(검색창 못찾음→URL 폴백)'}"
         f" → {pause:.1f}s 뒤 자동검색(Enter)")
-    _interruptible_sleep(pause, should_stop)   # 다 치고 잠깐 멈춤(중지 반응 유지)
+    RP._interruptible_sleep(pause, should_stop)   # 다 치고 잠깐 멈춤(중지 반응 유지)
     if should_stop() or st.halted:
         return None, False, True
     st.submitted += 1
-    st.resubmits += bool(_submit_search(browser, kw))   # 앱이 Enter(제출) — 검색이 출발 안 했을 때만 버튼/폼(이중요청 방지)
+    st.resubmits += bool(RP._submit_search(browser, kw))   # 앱이 Enter(제출) — 검색이 출발 안 했을 때만 버튼/폼(이중요청 방지)
     st.measured_any = True               # 실제 검색 발생 → 다음 키워드는 '검색 사이' 간격 적용
-    pg, blocked = _wait_results_loaded(browser, kw, should_stop, config.RANK_SEMI_AUTO_WAIT_SEC)
+    pg, blocked = RP._wait_results_loaded(browser, kw, should_stop, config.RANK_SEMI_AUTO_WAIT_SEC)
     return pg, blocked, False
 
 
@@ -846,7 +593,7 @@ def _semi_on_dead(st: _SemiState, browser, kw: str, log) -> bool:
         st.blocked_total += 1
     else:
         st.dead_total += 1
-    ev = _save_block_evidence(browser.page, kw or "홈", f"검색창 없음·{denied}" if denied else "검색창 없음")
+    ev = RP._save_block_evidence(browser.page, kw or "홈", f"검색창 없음·{denied}" if denied else "검색창 없음")
     where, evf = f"「{kw}」 " if kw else "", ev.get("file") or ev.get("error", "없음")
     if denied:
         log(f"  [반자동] {where}쿠팡 접근차단 화면(판정 단어 '{denied}' · 검색창 없음) = 이 IP 차단 → 차단 이력에 기록 · 증거 {evf}")
@@ -856,7 +603,7 @@ def _semi_on_dead(st: _SemiState, browser, kw: str, log) -> bool:
         st.gave_up = st.halted = True
         st.halt_reason = _DEAD
         log(f"  ❌ [순위] 성공 없이 검색창 없는 화면(IP 불량·접근차단) {st.dead_streak}번 연속 — 쿠팡 화면 구조 변경·프록시 전체 불량·차단 의심 → "
-            f"순위 마침(증거 화면 {_EVIDENCE_DIR} 확인 필요)")
+            f"순위 마침(증거 화면 {RP._EVIDENCE_DIR} 확인 필요)")
         return True
     if not rotation_can_rotate():
         return False

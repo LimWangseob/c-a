@@ -31,13 +31,15 @@ except AttributeError:
 from PySide6 import QtWidgets  # noqa: E402
 
 import app_qt  # noqa: E402
+import auto_run_qt  # noqa: E402
+import run_tab_qt  # noqa: E402
 
 _TMP = tempfile.mkdtemp(prefix="d366_reread_")
 app_qt.app_output_dir = lambda: Path(_TMP)          # 로그 파일 미러를 임시 폴더로
 app_qt.App._load_saved_secrets = lambda self: None  # 키·비번 저장소 안 읽음
 app_qt.App._probe_gsheet_links = lambda self, *a, **k: None
 app_qt.App._merge_output_marketing = lambda self, il: None   # 결과 구글시트 마케팅 읽기(네트워크) 안 함
-app_qt.power.keep_awake = lambda on: None
+auto_run_qt.power.keep_awake = lambda on: None
 QA = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
@@ -108,9 +110,10 @@ def _patch_boxes():
 
 
 def s1_button_run_rereads_before_confirm(w):
-    app_qt.master_exists = lambda: True               # 결과 파일 있음(복원·첫 실행 경로 안 탐)
-    app_qt.resumable_progress = lambda: None
-    app_qt.restore_master_from_gsheet = lambda *a, **k: (_ for _ in ()).throw(AssertionError("복원 호출됨"))
+    for m in (run_tab_qt, auto_run_qt):
+        m.master_exists = lambda: True               # 결과 파일 있음(복원·첫 실행 경로 안 탐)
+        m.resumable_progress = lambda: None
+        m.restore_master_from_gsheet = lambda *a, **k: (_ for _ in ()).throw(AssertionError("복원 호출됨"))
     LEDGER.sheet, LEDGER.fail = _il("새대장", 5), False   # 앱 켠 뒤 대장이 바뀜(상품 3 → 5)
     before, boxes = LEDGER.calls, _patch_boxes()
     for keywords_off in (True, False):                # 판매 수집 · 전체 실행(날짜 지정도 같은 버튼 흐름)
@@ -142,11 +145,11 @@ def s2_button_run_read_fail_stops(w):
 
 def _contractor_env(w):
     built = []
-    app_qt.contractor_stage.daily_due = lambda now, out_dir="output": not built
-    app_qt.contractor_stage.wait_reason = lambda now, out_dir="output": ""
-    app_qt.contractor_stage.run_daily = lambda il, **k: built.append(il)
+    auto_run_qt.contractor_stage.daily_due = lambda now, out_dir="output": not built
+    auto_run_qt.contractor_stage.wait_reason = lambda now, out_dir="output": ""
+    auto_run_qt.contractor_stage.run_daily = lambda il, **k: built.append(il)
     w.run_bg = lambda task, *a, **k: task()          # 뒤 작업을 그 자리에서(시험용)
-    app_qt.datetime = Clock
+    auto_run_qt.datetime = Clock
     return built
 
 
@@ -190,9 +193,9 @@ def s5_no_reread_during_run(w):
     built = _contractor_env(w)
     run_il = w.input_list
     seen = {}
-    app_qt.backup_sources = lambda **k: None
+    run_tab_qt.backup_sources = lambda **k: None
     app_qt.App._registry_presync = lambda self, il, gs_in: (il, "")
-    app_qt.NaverAdApi = lambda creds: None
+    run_tab_qt.NaverAdApi = lambda creds: None
 
     def fake_run_stages(il, plan, **k):
         seen["calls"] = LEDGER.calls
@@ -201,8 +204,8 @@ def s5_no_reread_during_run(w):
         w._contractor_tick()                         # 실행 도중 06:00
         seen["after"] = LEDGER.calls
         return None
-    app_qt.run_stages = fake_run_stages
-    w._stages_task(run_il, app_qt.StagePlan(), object(), "sk", "", "")
+    run_tab_qt.run_stages = fake_run_stages
+    w._stages_task(run_il, run_tab_qt.StagePlan(), object(), "sk", "", "")
     assert seen["after"] == seen["calls"], "실행 도중엔 대장을 다시 읽지 않음(시작 때 읽은 대장으로 끝까지)"
     assert built == [run_il], "실행 도중 06:00 계약자 현황 = 실행 시작 때 읽은 대장으로"
     assert w.input_list is run_il

@@ -35,7 +35,8 @@ from coupang_analytics import gsheet_stats, gsheet_index  # noqa: E402
 from coupang_analytics.input_list import Account, InputList, Option, Product  # noqa: E402
 from coupang_analytics.report import OptionMetric  # noqa: E402
 from coupang_analytics.workbook import OutputWorkbook  # noqa: E402
-import simulate_pipeline as SIM  # noqa: E402  (가짜 키워드·순위·브라우저 재사용)
+import simulate_pipeline_common as COMMON  # noqa: E402
+import simulate_pipeline_part1 as PART1  # noqa: E402
 
 _OK = 0
 _FAIL = 0
@@ -123,11 +124,11 @@ def _metric_val(ws, base: str, metric: str, col: int):
 
 
 def main() -> int:
-    SIM._install_fakes()
+    PART1._install_fakes()
     P._login_and_discover = _rich_discover   # 정밀 수집 대역으로 덮어씀
     d = Path(tempfile.mkdtemp())
     # 운영 조합(①판매만→②키워드→③반자동 순위, D-022 B5) — ③ 이후 마스터를 검증한다
-    final = SIM._ops(_fixture(), d, date_from="2026-09-25", date_to="2026-09-25", date_label="2026-09-26",
+    final = COMMON._ops(_fixture(), d, date_from="2026-09-25", date_to="2026-09-25", date_label="2026-09-26",
                      resume=False)
     wb = openpyxl.load_workbook(final)
     print("=" * 70)

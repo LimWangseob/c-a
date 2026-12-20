@@ -15,21 +15,17 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import time
-from dataclasses import dataclass, field
 from datetime import date, datetime
-from pathlib import Path
-
-from playwright.sync_api import TimeoutError as PWTimeout
 
 from . import config
 from .input_list import Option, Product
 from .report import OptionMetric, parse_by_option
-
-_SALES_URL = ("https://wing.coupang.com/tenants/business-insight/sales-analysis"
-              "?start_date={f}&end_date={t}")
-_LOAD_WAIT_MS = 6000       # 데이터 안정화 대기
-_DOWNLOAD_WAIT_S = 150     # 비동기 리포트 생성·다운로드 폴링(최대 초)
+from .collector_model import sale_status_by_vid  # noqa: F401
+from .collector_model import (
+    InventoryFetchError, SalesFetchError, VendorInventoryFetchError, VendorInventoryListing,
+    VendorInventoryOption, _display_title, _option_label, _unique_labels, _uniquify_labels, kind_of,
+    sale_status_of)
+from . import collector_report as CR
 
 # ── 데이터 API 직접 조회(사람 클릭 없이) ──────────────────────────
 # 판매분석 화면이 표를 채울 때 쓰는 그 API(vi-detail-search)를 **같은 로그인 세션에서 same-origin
@@ -104,114 +100,6 @@ _VI_SEARCH_BASE = {
     "sortMethod": "SORT_BY_ITEM_LEVEL_UNIT_SOLD", "locale": "ko_KR",
     "countPerPage": _VI_PAGE_SIZE,
 }
-
-
-class SalesFetchError(Exception):
-    """판매분석 데이터 API 직접조회 실패(비200·파싱실패 등). 호출부가 로그 후 엑셀 다운로드로 폴백."""
-
-
-class InventoryFetchError(Exception):
-    """로켓그로스 재고현황 API 직접조회 실패(비200·파싱실패 등). 계약 계정에만 존재."""
-
-
-class VendorInventoryFetchError(Exception):
-    """상품조회/수정(vendor-inventory/search) 직접조회 실패(비200·success=false·파싱실패 등). vid 출처."""
-
-
-@dataclass
-class VendorInventoryOption:
-    """상품조회/수정 응답의 옵션(vendorInventoryItems[]) 레벨 필드.
-
-    vendor_item_id 가 vid(정체성) — 이후 시계열 추적의 앵커. registration_type 으로 둘다 판별
-    (한 리스팅에 RFM·NORMAL 옵션 혼재 → RFM 만 채택). ⚠ valid(VALID/INVALID)의 **의미는 미확정**
-    (캡처엔 값만·정의 없음). 삭제 상품은 요청 displayDeletedProduct=false 로 이미 제외되므로 INVALID≠폐기일
-    가능성이 큼 — 실데이터로 의미 파악 전엔 필터하지 않는다(라이브 로그로 관측)."""
-    vendor_item_id: str          # 옵션ID = vid(정체성 앵커)
-    item_name: str               # 옵션명(색상/사이즈/등급 라벨)
-    registration_type: str       # NORMAL(판매자배송)/RFM(로켓그로스) — 옵션 단위 둘다 판별
-    valid: str = ""              # VALID / INVALID (의미 미확정 — 라이브 관측 대상, 필터 안 함)
-    status: str = ""            # 옵션 승인/상태
-    sale_price: int = 0          # 판매가
-    vendor_inventory_item_id: str = ""   # 등록옵션ID(내부)
-    is_upbundle: bool = False    # 업번들(자동번들)=원상품 N개 묶음(upbundlingInfo.upBundling). 실입고 아님→추적 제외
-
-
-@dataclass
-class VendorInventoryListing:
-    """상품조회/수정 응답의 리스팅(productList[]) 레벨 필드 + 옵션 목록.
-
-    product_name=등록상품명(대장 매칭키) · vendor_inventory_id=등록상품ID(내부, 옵션 그룹핑키).
-    ⚠노출상품ID(productId)는 이 응답에 없음 → 그룹핑은 vendor_inventory_id 로(리스팅 단위).
-    product_status=ON_SALE/PARTIAL_ON_SALE/판매중지 — NORMAL 포함 전상품 판매상태(경고 개선 소스)."""
-    product_name: str            # 등록상품명(대장 매칭키)
-    vendor_inventory_id: str     # 등록상품ID(내부) = 옵션 그룹핑키
-    registration_type: str       # 리스팅 레벨 등록타입
-    product_status: str          # ON_SALE / PARTIAL_ON_SALE(부분판매중) / 판매중지
-    status: str = ""            # APPROVED 등
-    sale_started_at: str = ""    # 판매시작일(saleStartedAt) — 로켓그로스 입고일 근사 표기용(진짜 입고일 필드는 없음)
-    options: list[VendorInventoryOption] = field(default_factory=list)
-
-
-def kind_of(registration_types) -> str:
-    """옵션들의 registration_type 목록 → 상품 구분(순수·테스트 가능).
-
-    RFM=로켓그로스, NORMAL=판매자배송. 전부 RFM=로켓그로스 · RFM 없음=판매자배송 · **RFM과 NORMAL 섞임=둘 다**
-    (한 상품을 로켓그로스와 판매자배송으로 동시 운영). NORMAL 명시가 있어야 '둘 다'로 본다(빈 값은 판매자배송으로).
-    """
-    types = list(registration_types)
-    has_rfm = any(t == "RFM" for t in types)
-    has_seller = any(t == "NORMAL" for t in types)
-    if has_rfm and has_seller:
-        return config.KIND_BOTH
-    return config.KIND_CONTRACT if has_rfm else config.KIND_PERSONAL
-
-
-def sale_status_of(product_status: str) -> str:
-    """상품조회/수정 `productStatus` 원문 → 판매상태 문자열. 빈값이면 '' (미상).
-
-    **화면(상품조회/수정)의 판매/승인 상태와 일치하는 신뢰 소스**(라이브 실측 2026-09-20 nicoable/sg0141n).
-    실제 원문 enum → 해석: **ON_SALE=판매중 · PARTIAL_ON_SALE=부분판매중 · SUSPENDED=판매중지 ·
-    DRAFT=임시저장 · REJECTED=승인반려 · UNDER_REVIEW=검토중** (소유자 요구 2026-09-22: 임시저장·승인반려·
-    검토중을 판매중지로 묶지 말고 **정확히 표기**·라이브 nicoable 에서 UNDER_REVIEW 확인). 그 외 미인식 원문은
-    안전하게 판매중지로 본다. NORMAL(판매자배송) 상품도 이 필드로 커버.
-    ⚠ 계정 전체가 SUSPENDED 로 나올 수 있음(wellbing1107 처럼 '신규 등록 불가' 제한 계정) — 필드 정상."""
-    s = (product_status or "").strip()
-    if not s:
-        return ""
-    u = s.upper()
-    if "PARTIAL" in u or s.startswith("부분"):
-        return "부분판매중"
-    if u in ("ON_SALE", "ONSALE", "SALE", "SELLING", "ON") or s == "판매중":
-        return "판매중"
-    if "DRAFT" in u or s.startswith("임시"):
-        return "임시저장"
-    if "REJECT" in u or s.startswith("승인"):
-        return "승인반려"
-    if "REVIEW" in u or s.startswith("검토"):
-        return "검토중"
-    return "판매중지"   # SUSPENDED 등 그 외 미판매 상태
-
-
-def sale_status_by_vid(listings: list["VendorInventoryListing"], log=None) -> dict[str, str]:
-    """{옵션ID(vid): 판매상태문자열} — 상품조회 productStatus(**전 상품·판매자배송 포함**)를 옵션 vid 로 편다.
-
-    한 리스팅의 모든 옵션 vid 는 그 리스팅 productStatus 를 공유(리스팅 단위 상태). 값이 빈 리스팅은 제외.
-    관측한 **원문 productStatus → 해석** 대응표를 로그로 남긴다(계정별 실제 enum 확인용). 화면과 일치하는
-    판매상태 소스([[sale_status_of]])."""
-    out: dict[str, str] = {}
-    seen: dict[str, str] = {}
-    for listing in listings:
-        st = sale_status_of(listing.product_status)
-        seen[listing.product_status or "(빈값)"] = st or "(미상)"
-        if not st:
-            continue
-        for o in listing.options:
-            if o.vendor_item_id:
-                out[o.vendor_item_id] = st
-    if log and seen:
-        log("  [상품조회] 판매상태(productStatus→해석): "
-            + ", ".join(f"{k}={v}" for k, v in seen.items()))
-    return out
 
 
 # ── 응답 원문 보관(가공 없음·분석용, 소유자 2026-09-24) ───────────────────────────
@@ -648,184 +536,6 @@ def fetch_product_ids(page, vendor_inventory_ids, log=None) -> dict[str, str]:
     return pids
 
 
-def _folder_snapshot(d: Path) -> list[str]:
-    """폴더 내 파일명+크기 목록(진단용)."""
-    try:
-        return [f"{p.name}({p.stat().st_size}B)" for p in sorted(d.iterdir()) if p.is_file()][-8:]
-    except Exception as exc:
-        return [f"<목록실패:{exc.__class__.__name__}>"]
-
-
-def _fresh_download_dir(out: Path, log) -> Path:
-    """이번 다운로드 전용 빈 하위폴더를 만든다.
-
-    쿠팡은 매 계정 **같은 파일명**으로 리포트를 내려주는데, 직전 계정 파일이 폴더에 남아 있으면
-    이름 충돌로 새 파일이 안 생기거나(감지 실패), 그 파일을 우리가 파싱하며 잠가 삭제도 막힌다
-    (PermissionError, 라이브 실측). → 매 다운로드를 **격리된 빈 폴더**로 받아 충돌·잠금을 원천 차단.
-    파싱 직후 discover 가 그 폴더를 바로 지우므로 평소엔 쌓이지 않는다. 남은 옛 폴더가 있으면 조용히
-    정리(실행 중 OS 가 잠깐 파일을 잡아 실패해도 무해 — 다음 기회에 지워짐, 로그로 시끄럽게 하지 않음).
-    """
-    for old in out.glob("dl_*"):
-        shutil.rmtree(old, ignore_errors=True)
-    dl_dir = out / f"dl_{time.strftime('%Y%m%d_%H%M%S')}"
-    dl_dir.mkdir(parents=True, exist_ok=True)
-    return dl_dir
-
-
-def _wait_new_xlsx(dl_dir: Path, timeout: float, log, events, page) -> Path:
-    """빈 전용 폴더(dl_dir)에 완료된 .xlsx 가 나타날 때까지 대기.
-
-    폴더가 비어 있어 새 파일=이번 다운로드로 확정. 대기 중 폴더/이벤트를 6초마다 로그,
-    타임아웃 시 이벤트·기본 다운로드폴더·페이지 본문까지 남겨 원인을 좁힌다.
-    """
-    start = time.time()
-    deadline = start + timeout
-    log(f"  [수집] 다운로드 대기 시작(최대 {int(timeout)}s) — 감시 폴더: {dl_dir.name}")
-    last_report = 0.0
-    while time.time() < deadline:
-        done = list(dl_dir.glob("*.xlsx"))
-        part = list(dl_dir.glob("*.crdownload"))
-        if done:
-            newest = max(done, key=lambda p: p.stat().st_mtime)
-            size = newest.stat().st_size
-            time.sleep(1.0)
-            if size > 0 and newest.stat().st_size == size:      # 크기 안정 = 완료
-                log(f"  [수집] ✅ 다운로드 감지: {newest.name} ({size}B, {int(time.time()-start)}s 만에)")
-                return newest
-        if time.time() - last_report > 6:                       # 6초마다 진행 로그
-            state = "다운로드중(.crdownload)" if part else ("완료대기" if events else "미시작")
-            log(f"  [수집] …대기 {int(time.time()-start)}s · 상태={state} · 폴더={_folder_snapshot(dl_dir)} · 이벤트={events or '없음'}")
-            last_report = time.time()
-        time.sleep(1.0)
-    # 타임아웃 — 원인 단서 최대한 남김
-    log(f"  [수집] ⏱ 다운로드 타임아웃({int(timeout)}s). 폴더 최종={_folder_snapshot(dl_dir)}")
-    log(f"  [수집] 다운로드 이벤트 전체: {events or '없음 → 클릭이 다운로드를 트리거하지 못함(버튼/메뉴 오클릭 의심)'}")
-    home_dl = Path.home() / "Downloads"
-    other = [p.name for p in home_dl.glob("*.xlsx") if p.stat().st_mtime >= start - 5] if home_dl.exists() else []
-    if other:
-        log(f"  [수집] ⚠ 리포트가 기본 다운로드 폴더로 샜을 수 있음: {home_dl} → {other[-5:]} (CDP 경로 미적용 의심)")
-    log(f"  [수집] 페이지 본문(앞 180자): {_body_head(page)}")
-    raise TimeoutError("리포트 다운로드 대기 시간 초과")
-
-
-def download_report(page, date_from: str, date_to: str,
-                    out_dir: str | Path = "data/reports", log=None, menu: str = "상품별 판매") -> Path:
-    """판매분석 엑셀 다운로드 → 저장 파일 경로. 각 단계 로그. menu = 드롭다운 항목('상품별 판매'·'기간별 판매' —
-    실측 2026-10-14, 예전 이름 '상품별 판매 리포트'는 화면에 없음)."""
-    log = log or (lambda m: None)
-    out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    dl_dir = _fresh_download_dir(out, log)             # ① 격리 폴더: 잠금·이름충돌 차단
-    client = page.context.new_cdp_session(page)
-    # ② 다운로드 이벤트 구독 — 클릭이 실제 다운로드를 트리거했는지/완료됐는지 즉시 로그
-    events: list[str] = []
-
-    def _on_begin(p):
-        msg = f"시작:{p.get('suggestedFilename', '?')}"
-        events.append(msg)
-        log(f"  [수집] ▷ 다운로드 {msg} (url={str(p.get('url',''))[:60]})")
-
-    def _on_progress(p):
-        st = p.get("state", "?")
-        if st in ("completed", "canceled"):
-            events.append(f"진행:{st}")
-            log(f"  [수집] ▷ 다운로드 진행={st}")
-
-    client.send("Page.enable")
-    client.send("Browser.setDownloadBehavior", {
-        "behavior": "allow", "downloadPath": str(dl_dir.resolve()), "eventsEnabled": True})
-    client.on("Page.downloadWillBegin", _on_begin)
-    client.on("Browser.downloadProgress", _on_progress)
-    client.send("Page.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(dl_dir.resolve())})
-    log(f"  [수집] CDP 다운로드 폴더 지정: {dl_dir.resolve()}")
-
-    url = _SALES_URL.format(f=date_from, t=date_to)
-    log(f"  [수집] 판매분석 이동: {url}")
-    try:  # 데이터 API 응답 대기 → 데이터 로드 보장
-        with page.expect_response(lambda r: "vi-detail-search" in r.url, timeout=25000):
-            page.goto(url, wait_until="domcontentloaded", timeout=30000)
-        log("  [수집] vi-detail-search 응답 수신(데이터 로드됨)")
-    except PWTimeout:
-        log(f"  [수집] ⚠ vi-detail-search 25s 내 미수신 — 데이터 미로드 가능. 현재 URL: {page.url}")
-
-    try:
-        btn = page.get_by_text("엑셀 다운로드").first
-        btn.wait_for(state="visible", timeout=30000)
-    except PWTimeout:
-        log(f"  [수집] ✖ '엑셀 다운로드' 버튼 30s 내 못 찾음 — 페이지 구조 변경/데이터 없음 의심. "
-            f"URL: {page.url} · 본문: {_body_head(page)}")
-        raise
-    log("  [수집] '엑셀 다운로드' 버튼 발견 → 데이터 안정화 대기 후 클릭")
-    page.wait_for_timeout(_LOAD_WAIT_MS)
-    btn.click(no_wait_after=True)                     # 드롭다운(페이지 이동 아님)
-    log("  [수집] '엑셀 다운로드' 클릭 완료 → 드롭다운 메뉴 대기")
-
-    try:
-        item = page.get_by_text(menu).first
-        item.wait_for(state="visible", timeout=10000)
-    except PWTimeout:
-        log(f"  [수집] ✖ '{menu}' 메뉴 10s 내 못 찾음(드롭다운 미노출?). 본문: {_body_head(page)}")
-        raise
-    log(f"  [수집] '{menu}' 메뉴 발견 → 클릭(다운로드 트리거)")
-    item.click(no_wait_after=True)                    # 비동기 다운로드 트리거
-    return _wait_new_xlsx(dl_dir, _DOWNLOAD_WAIT_S, log, events, page)
-
-
-def _body_head(page) -> str:
-    try:
-        return page.inner_text("body")[:180].replace("\n", " ")
-    except Exception as exc:
-        return f"<본문읽기실패:{exc.__class__.__name__}>"
-
-
-def _uniquify_labels(raw: list[str]) -> list[str]:
-    """라벨 문자열들을 유일하게(중복이면 '_' 덧붙임). 단일 옵션 처리는 호출부 몫."""
-    labels, seen = [], set()
-    for r in raw:
-        lbl = r
-        while lbl in seen:
-            lbl += "_"
-        seen.add(lbl)
-        labels.append(lbl)
-    return labels
-
-
-def _option_label(name: str, vid: str) -> str:
-    """쿠팡 노출명 "{제품명}, {옵션1}, {옵션2}" 에서 **옵션 부분만**(첫 콤마 뒤) 추출(항목#2 2026-09-27).
-
-    블록명=등록상품명+옵션라벨인데, 옵션라벨을 노출명 전체로 쓰면 "등록명 (등록명, 블랙, …)" 처럼 제품명이 반복된다.
-    쿠팡 관례상 노출명 첫 콤마 앞=제목, 뒤=옵션·규격이므로 **콤마 뒤**를 라벨로. 콤마 없으면 원문(옵션정보 없음),
-    빈값이면 vid 꼬리 4자리."""
-    name = (name or "").strip()
-    if not name:
-        return vid[-4:]
-    head, _, tail = name.partition(",")
-    tail = tail.strip()
-    return tail if tail else name
-
-
-def _unique_labels(opts: list[OptionMetric]) -> list[str]:
-    """옵션 라벨을 유일하게. 단일 옵션은 "" (상품 전체), 복수는 옵션명(빈/중복은 ID 보정)."""
-    if len(opts) == 1:
-        return [""]
-    return _uniquify_labels([_option_label(o.option_name, o.option_id) for o in opts])
-
-
-def _display_title(product_name: str, opts: list[OptionMetric]) -> str:
-    """고객이 보는 전체 노출제목을 복원한다.
-
-    리포트 '상품명'(product_name)은 짧게 잘려오는 경우가 있어(예: '…화로'로 '테이블' 누락),
-    옵션명(option_name)의 **첫 콤마 앞 세그먼트**(= 제목, 그 뒤는 옵션·규격)를 후보로 삼아
-    가장 긴 제목을 쓴다. 예: '…화로 테이블, 우드, 48cm' → '…화로 테이블'.
-    """
-    cands = [product_name]
-    for o in opts:
-        seg = (o.option_name or "").split(",")[0].strip()
-        if seg:
-            cands.append(seg)
-    return max(cands, key=len)
-
-
 def discover(page, date_from: str, date_to: str, log=None) -> tuple[list[Product], dict[str, OptionMetric]]:
     """상품·옵션·vendorItemId 발견 + 옵션별 판매지표 반환.
 
@@ -838,7 +548,7 @@ def discover(page, date_from: str, date_to: str, log=None) -> tuple[list[Product
         metrics = fetch_sales_details(page, date_from, date_to, log)
     except SalesFetchError as exc:
         log(f"  [수집] ⚠ 데이터 API 직접조회 실패 — {exc} → 엑셀 다운로드로 폴백")
-        path = download_report(page, date_from, date_to, log=log)
+        path = CR.download_report(page, date_from, date_to, log=log)
         size = path.stat().st_size
         metrics = parse_by_option(path)
         shutil.rmtree(path.parent, ignore_errors=True)   # 파싱 끝난 다운로드 폴더 즉시 정리
