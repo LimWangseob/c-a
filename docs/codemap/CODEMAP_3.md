@@ -2,6 +2,9 @@
 
 | 모듈 | 줄 | 들어옴 | 나감 | 첫 docstring 줄 | 공개 함수·클래스 |
 |---|---|---|---|---|---|
+| output/_작업_261124_T166_상품군판정/스크립트/apply_owner_include3.py | 22 | 0 | 0 | T-166 ③ — 투자형 제로셀 3건 '제외' → '대상'(통제 세션 전달: 소유자 11-24 답 '넣기'). swmall255 계정 매칭 확인 필요는 근거에 따로 남김. |  |
+| output/_작업_261124_T166_상품군판정/스크립트/build_candidate.py | 64 | 0 | 0 | T-166 ③ 후보 판정표 만들기 — 옛 판정표(v4 기준) + Claude AI 판정(아래 NEW_*) → 같은 형식 json + 바뀐 줄 대조표 csv. |  |
+| output/_작업_261124_T166_상품군판정/스크립트/build_existing24.py | 90 | 0 | 0 | T-166 ③ 2) — 판정표에 없던 기존 유형 대상 계약 24건 '계약' 판정(Claude 2026-11-24 · 통제 세션 요청 2). |  |
 | output/_작업_261124_T166_상품군판정/스크립트/build_ruleout_conditional.py | 29 | 0 | 0 | T-166 ③ 4) 덧붙임 — '대상' 제안 유형(5종 11건)이 통제 세션에서 '대상'으로 확정되면 쓸 '계약' 판정(조건부 · Claude 2026-11-24). |  |
 | output/_작업_261124_T166_상품군판정/스크립트/build_ruleout_proposal.py | 66 | 0 | 0 | T-166 ③ 4) — '규칙 밖' 유형 목록 + 유형마다 대상/제외/확인 필요 '제안'(Claude 판단 · 확정은 통제 세션). |  |
 | output/_작업_261124_T166_상품군판정/스크립트/build_zerosell22.py | 49 | 0 | 0 | T-166 ③ 추가 — 제로셀 대상 후보 22건 '계약' 판정(Claude 2026-11-24 · 통제 세션 요청). 후보 판정표에 더하고 대조표에 줄 추가. |  |
@@ -699,6 +702,3 @@
 | src/coupang_analytics/settlement_consignor_month_out.py | 315 | 16 | 6 | 위탁자 정산서 3차 형식 — 원 단위 상품표 · 9 계정 공통 반영 · 자동 검산 · 판단 문장 · 결과 dict 조립. | product_table(st, merged); rg_kinds(st, line6); common_row(cat); common_out(st); coupang_by_cat(st); cash_gap(cc); checks(st, out, lines8); month_status(pending, late) 외 5 |
 | src/coupang_analytics/settlement_consignor_month_sep.py | 76 | 6 | 5 | 위탁자 정산서 3차 형식 — 10 별도 입금(D-236 · 정산 금액에 넣음): 우대수수료 환급 2줄 + 추가지급 1줄(D-343 고정 3줄). | separate(st) |
 | src/coupang_analytics/settlement_consignor_month_unpaid.py | 147 | 9 | 2 | 위탁자 정산서 3차 형식 — 쿠팡이 청구했지만 아직 안 뺀 비용(광고·밀크런·물류비)의 갈래(T-201 · D-309 ① · D-443) · st = MonthState. | pct(v); final_done(st, ch); later_paid(st, ch); no_money(st, ch); cost_state(st, rest); scale(st, col, cat, k); cfs_rest(st, chk, tot_all); milk_settle(st, total, by_date, path) |
-| src/coupang_analytics/settlement_consignor_month_wingad.py | 208 | 9 | 2 | 위탁자 정산서 3차 형식 — 5 광고비 중 쿠팡이 지급 줄에서 이미 뺀 금액의 달·위치와 아직 안 뺀 몫(T-186). `settlement_consignor_month_calc.ads` 가 부름 · st = MonthState. | ad_months(bills, lines, rg); ad_deducted(st, rg_lines, as_is) |
-| src/coupang_analytics/settlement_consignor_pdf.py | 253 | 7 | 5 | 위탁자별 정산서 PDF 묶기(D-260 · 소유자 11-16 "PDF로 위탁자별 파일 다시 내보내줘"). | class ConsignorPdfError; summary_title(d); ordered(ds); month_summary_sheet(ds, issued); pdf_name(ds); consignor_pdf(session, clients, ds, issued, out_dir); load_data(folder, accounts, months); run(folder, sheets, issued, out_dir, session, client_for, accounts, months, log) |
-| src/coupang_analytics/settlement_docs.py | 479 | 23 | 2 | 정산 월자료(D-161 2단계 · D-170 소급 단계 · D-171) — 조회만으로 받는 달 단위 근거 자료와 RG 반품내역. | due_months(kind, today); months_after(lag_days, today); call_html(page, method, path, body); parse_invoice_table(html, head); fetch_purchase_tax(html_call, f, t, gap); fetch_consign_tax(html_call, f, t, gap, max_pages); fetch_live(call, ym, gap); fetch_order_detail(call, f, t, gap) 외 6 |

@@ -142,6 +142,9 @@
 | output/_배포검증/R279_261215/cmp_entry.py | 44 | 0 | 0 | exe 진입 스크립트(CArchive 's' 항목) 함수 바이트코드 ↔ 저장소 소스 컴파일 결과 대조 + R273·R274 기호 확인. | funcs(code, prefix); names(code) |
 | output/_배포검증/R279_261215/cmp_incognito.py | 15 | 0 | 0 | exe 의 app_qt 상수까지 소스와 같은지 + [순위 조회] 창이 incognito 인자를 넘기는지(인자 이름 = 상수 묶음 안). | walk(k) |
 | output/_배포검증/R279_261215/contents_check.py | 17 | 0 | 0 | 배포 zip 운용 자료·평문 비번/키 검사. 사용: py -3.12 -X utf8 contents_check.py <zip> |  |
+| output/_배포검증/R280_261220/cmp_entry.py | 44 | 0 | 0 | exe 진입 스크립트(CArchive 's' 항목) 함수 바이트코드 ↔ 저장소 소스 컴파일 결과 대조 + R273·R274 기호 확인. | funcs(code, prefix); names(code) |
+| output/_배포검증/R280_261220/cmp_toc.py | 16 | 0 | 0 | 새 exe 3개의 모듈 목록·_internal 파일 목록 ↔ 지난 배포(R279) 대조 — 빠진 것이 없는지. 사용: python cmp_toc.py <옛 zip> <새 dist 폴더> | toc(p) |
+| output/_배포검증/R280_261220/contents_check.py | 17 | 0 | 0 | 배포 zip 운용 자료·평문 비번/키 검사. 사용: py -3.12 -X utf8 contents_check.py <zip> |  |
 | output/_배포검증/rezip_utf8.py | 68 | 0 | 0 | R132 배포 zip(tar · 한글 이름 cp949 · UTF-8 표시 없음)을 내용 그대로 UTF-8 표시 zip 으로 다시 쓰고 대조. | old_name(info); sha(z, info); rewrite(src, dst); verify(src, dst) |
 | output/_분석_261012/결과시트/gs_audit.py | 201 | 0 | 0 | 결과 구글시트 전체 점검(읽기 전용 덤프 기준). 오류 = 목표 결과가 안 나온 모든 경우(전역 규칙). | add(level, kind, sheet, target, msg); cell(r, i); blocks_of(vals) |
 | output/_분석_261012/결과시트/gs_dump.py | 34 | 0 | 5 | 결과 구글시트 전체 값 + 관리대장(계정·상품·판매중지만, 비밀번호 미보관) 읽기 전용 덤프. |  |
@@ -699,6 +702,3 @@
 | output/_분석_261130_output50/scripts/T201/t201_base.py | 86 | 0 | 6 | T-201 재현 기반 — 사본(output50) 자료로 저장소(worktree) 코드를 오프라인 import → 계정 전부 account_source 를 pickle 로 저장 + 모든 계정×달 정산 결과 기록. | load_sources(); run(srcs) |
 | output/_분석_261130_output50/scripts/T201/t201_diff.py | 37 | 0 | 0 | res_base.json ↔ res_new.json 비교 — 정산금액·5~8 줄 변화, 검산 실패 전후. 인자: 폴더 · 새 태그(기본 new). |  |
 | output/_분석_261130_output50/scripts/T201/t201_peek.py | 25 | 0 | 4 | pickle 원천으로 몇 계정×달만 새 코드로 계산해 검산 줄·판단(밀크런·광고·물류비) 출력. 인자: 폴더 · 계정:달 … |  |
-| output/_분석_261130_output50/scripts/T201/t201_seldoc_g.py | 17 | 0 | 0 | 상품군 정산서 파일들 → 계약별 G 최종 지급액('정산서' 시트 'G 최종 지급액' 줄의 세 번째 숫자 = 합). 인자: 폴더들. | g_of(p) |
-| output/_분석_261130_output50/T201_셀독_2회판독/s1_수집.py | 79 | 0 | 0 |  |  |
-| output/_분석_261130_output50/T201_셀독_2회판독/s2_계약DB.py | 24 | 0 | 0 |  |  |
