@@ -13,6 +13,7 @@ import shutil
 import time
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from coupang_analytics import daily_snapshot  # noqa: E402
@@ -245,6 +246,12 @@ def _get_bytes(b, url: str, text_ok: bool = False) -> bytes:
         raise API.SiteChangedError(f"파일 받기 실패: {r.status} {r.headers.get('content-type')} · 주소 {u.netloc}{u.path[:100]}"
                                    f" · {_fail_text(body)}")
     return body
+
+
+def web_tools() -> SimpleNamespace:
+    """광고센터·증빙 화면 단계(settlement_evidence_web 의 T)에 넘기는 도구 묶음 — 받기 모듈을 나눈 뒤 이름이 여러 모듈에 있어
+    한 모듈을 통째로 넘기면 빠짐(R280 · 광고비 51계정 AttributeError 12-21). BASE = 부를 때 값(셀독전환은 저장 폴더가 다름)."""
+    return SimpleNamespace(goto=SESS.goto, api=SESS.api, log=CORE.log, _get_bytes=_get_bytes, BASE=CORE.BASE, GAP_SEC=GAP_SEC)
 
 
 def _fail_text(body: bytes) -> str:

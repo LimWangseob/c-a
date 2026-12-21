@@ -1,4 +1,4 @@
-"""정산 런타임 검증 — p84_bi_notices_all_closed ~ p90_promo_box_x_only (9개).
+"""정산 런타임 검증 — p84_bi_notices_all_closed ~ p93_web_tools_complete (10개).
 
 verify_settlement_runtime_offline.py 에서 분리(800줄 상한 D-068 · 행동 불변). 실행은 verify_settlement_runtime_offline.py 하나로 한다(게이트 목록도 그 파일).
 """
@@ -571,3 +571,52 @@ def p90_promo_box_x_only():
     finally:
         CR.download_report, EW.time.sleep = olds
     ok("덮개 위 상자 X 1개 = 그것만 누르고 받음(메뉴 상자 건너뜀) · 금지 버튼만·X 2개 = 안 누름 + 맨 위 캡처·상자 글자 기록 계정당 1번")
+
+
+def p93_web_tools_complete():
+    print("[P93] R280 광고비 51계정 실패(12-21) — 받기 모듈을 나눈 뒤 광고센터·증빙 화면 단계(settlement_evidence_web)에 넘긴 도구 묶음에"
+          " goto·log 등이 없었음 = 실제 부르는 길(collect_ads·cmd_evidence)로 넘긴 묶음에 그 모듈이 쓰는 이름이 전부 있음")
+    import ast
+    import inspect
+    from types import SimpleNamespace
+    import settlement_dl_collect as COLL
+    import settlement_dl_core as CORE
+    import settlement_dl_evidence as EVID
+    import settlement_dl_fetch as FETCH
+    import settlement_dl_session as SESS
+    from coupang_analytics import settlement_ads as AD
+    from coupang_analytics import settlement_evidence_web as EW
+    used = {n.attr for n in ast.walk(ast.parse(inspect.getsource(EW)))
+            if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "T"}
+    assert {"goto", "api", "log", "_get_bytes", "BASE"} <= used, used
+    acc = SimpleNamespace(account_id="x1", owner="가", business="나", biz_name="나", rep_name="가")
+    seen: dict = {}
+
+    def step(label):
+        return lambda T, *a, **k: seen.__setitem__(label, T) or {"결과": "정상", "내용": "", "파일": 0}
+    steps = ("missing_week_costs", "refund_request", "sales_originals", "wing_statements", "wallet", "rg_ad_milkrun",
+             "adcenter_monthly", "refund_fetch")
+    errors: list = []
+    lg = SimpleNamespace(record=lambda *a, **k: None, saved=lambda *a, **k: None, remaining=lambda *a, **k: None,
+                         error=lambda *a: errors.append(a))
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp) / "정산_셀독전환"                      # 저장 폴더는 실행 중 바뀜(셀독전환) — 부를 때 값이어야 함
+        args = SimpleNamespace(out=tmp, redo=True, start=D("2026-11-01"), end=D("2026-11-30"), until=None)
+
+        def fake_collect(call, *a, **k):
+            call("POST", AD.GQL, {})
+            return {"남은 달": 0}
+
+        def body():
+            COLL.collect_ads(acc, None, args)
+            EVID.cmd_evidence(acc, None, args, [])
+        _patched([(CORE, "LOG", lg), (CORE, "BASE", base), (CORE, "ORIGINALS", None), (CORE, "TRIES", None),
+                  (EVID.ACCTS, "name_of", lambda a: "가-나-x1"), (AD, "collect", fake_collect), (COLL, "ad_call", lambda *a: {}),
+                  (COLL, "cmd_run", lambda *a, **k: None), (FETCH, "past_until", lambda a: False),
+                  (EW, "open_adcenter", lambda T, b, label: seen.__setitem__("광고비", T) or SimpleNamespace(close=lambda: None)),
+                  *[(EW, n, step(n)) for n in steps]], body)
+        assert not errors and set(seen) == {"광고비", *steps}, (errors, sorted(seen))
+        for label, T in seen.items():
+            assert not [n for n in used if not hasattr(T, n)], (label, sorted(n for n in used if not hasattr(T, n)))
+            assert (T.goto, T.api, T._get_bytes, T.log, T.BASE) == (SESS.goto, SESS.api, FETCH._get_bytes, CORE.log, base), label
+    ok(f"광고비 1 · 증빙 {len(steps)}단계에 넘긴 묶음 = 쓰는 이름 {len(used)}개 전부 있음 · 저장 폴더 = 부를 때 값")

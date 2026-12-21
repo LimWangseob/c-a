@@ -4,7 +4,6 @@ settlement_download.py 에서 분리(800줄 상한 D-068 · 행동 불변). 시�
 """
 from __future__ import annotations
 
-import sys
 import time
 from pathlib import Path
 
@@ -44,7 +43,7 @@ def cmd_evidence(a, b, args, jobs: list) -> dict:
     반환 = 단계 결과(멈춤 시각으로 시작 안 한 단계 = '멈춤' 표시 — 자동 증빙 연속 실패 셈에서 뺌 D-365 ⑤)."""
     from coupang_analytics import settlement_evidence as EV
     from coupang_analytics import settlement_evidence_web as EW
-    name, mod = ACCTS.name_of(a), sys.modules[__name__]
+    name, mod = ACCTS.name_of(a), FETCH.web_tools()
     folder = EV.account_folder(Path(args.out), name)
     CORE.ORIGINALS = folder / EV.ORIG
     steps: dict = {}

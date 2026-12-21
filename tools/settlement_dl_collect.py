@@ -7,7 +7,6 @@ from __future__ import annotations
 import glob
 import json
 import random
-import sys
 import time
 from datetime import date, timedelta
 from pathlib import Path
@@ -244,7 +243,7 @@ def collect_ads(a, b, args) -> None:
     def call(method: str, path: str, body):
         nonlocal q
         if q is None:
-            q = EW.open_adcenter(sys.modules[__name__], b, name)
+            q = EW.open_adcenter(FETCH.web_tools(), b, name)
         return ad_call(q, method, path, body)
     try:
         s = AD.collect(call, lambda url: FETCH._get_bytes(b, url), CORE.VERIFY / "광고", SF._token(name, "계정명"), min(args.start, AD.FROM),

@@ -43,7 +43,8 @@ from verify_settlement_runtime_part9 import (  # noqa: E402
 from verify_settlement_runtime_part10 import (  # noqa: E402
     p84_bi_notices_all_closed, p85_adcenter_onboarding_is_none, p86_adcenter_unpaid_notice_closed,
     p87_ads_refetch_keeps_old_until_new, p88_refund_finished_months_only, p89_adcenter_no_account_not_failure,
-    p90_promo_box_x_only, p91_login_command_otp_wait, p92_adcenter_visible_month_and_sales_note)
+    p90_promo_box_x_only, p91_login_command_otp_wait, p92_adcenter_visible_month_and_sales_note,
+    p93_web_tools_complete)
 
 
 def main():
@@ -135,6 +136,7 @@ def main():
     p92_adcenter_visible_month_and_sales_note()
     p90_promo_box_x_only()
     p91_login_command_otp_wait()
+    p93_web_tools_complete()
     print("정산 런타임 오프라인 검증 통과")
 
 
