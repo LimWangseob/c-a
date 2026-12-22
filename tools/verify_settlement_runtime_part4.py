@@ -303,7 +303,12 @@ def p54_result_summary():
         lg.record("D-4", "받기", RLG.OK, "다시 받음", channel="윙", settle_date="2026-11-10")      # 같은 일 = 풀림
         lg.record("E-5", "조회", RLG.WAIT, "확인 필요 — 받기 방법 미확인 정산주기 1", channel="윙")
         lg.remaining("E-5", "판매분석", 30, "일")
+        lg.remaining("B-2", "판매분석", 355, "일")                                  # D-469 비밀번호 오류 계정 몫 = 따로 줄
+        lg.remaining("B-2", "광고", 13, "달")
         b = RLG.result_block(lg, pending=3)
+        assert "비밀번호 오류로 못 받는 소급(비밀번호 고치면 받음): 판매분석 355일(1계정) · 광고 13달(1계정)" in b, b
+        assert b[-1].endswith("남은 소급 판매분석 150일(2계정) · 월자료 6달(1계정) · 쿠팡 파일 생성·요청 대기 3건"
+                              " · 비밀번호 오류 몫 판매분석 355일(1계정) · 광고 13달(1계정)"), b[-1]
         j = " | ".join(b)
         assert b[0] == "===== [실행 결과 종합] =====" and b[1] == "판정: 일부 실패 --> 확인 필요", b[:2]
         assert "전체 작업 계정: 5개 — A-1, B-2, C-3, D-4, E-5" in b

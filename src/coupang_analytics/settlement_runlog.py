@@ -202,10 +202,11 @@ def _grouped(rows: list[dict]) -> list[str]:
     return [f"  - {s} {res} {len(a)}건: {', '.join(dict.fromkeys(a))}" for (s, res), a in sorted(by.items())]
 
 
-def _left_text(left: dict, pending: int) -> str:
+def _left_text(left: dict, pending: int, skip=(), only=None) -> str:
+    """남은 소급 합 — skip = 뺄 계정(비밀번호 오류 · D-469) · only = 이 계정만(비밀번호 오류 몫 따로 셈)."""
     tot: dict = {}
     for (acct, kind), (n, unit) in left.items():
-        if n > 0:
+        if n > 0 and acct not in skip and (only is None or acct in only):
             t = tot.setdefault((kind, unit), [0, 0])
             t[0] += n
             t[1] += 1
@@ -235,7 +236,9 @@ def result_block(src, *, pending: int = 0, stopped: bool = False, note: str = ""
     pw, human = login_problems(rows)
     fails = open_failures(rows)
     waits = [r for r in rows if r["결과"] == WAIT]
-    left = _left_text(src.left, pending)
+    left = _left_text(src.left, pending, skip=set(pw))                       # D-469 받을 수 있는 계정만
+    pw_left = _left_text(src.left, 0, only=set(pw)) if pw else ""
+    pw_left = "" if pw_left in ("없음", "확인 못 함(소급 단계를 돌지 않음)") else pw_left
     out = [f"===== [{title}] =====", f"판정: {judge}" + (f" — {note}" if note else ""),
            f"전체 작업 계정: {len(accts)}개" + (f" — {', '.join(accts)}" if accts else ""),
            f"비밀번호 오류로 수집 안 된 계정: {len(pw)}개" + (f" — {', '.join(pw)} ({PW_HINT})" if pw else ""),
@@ -244,8 +247,10 @@ def result_block(src, *, pending: int = 0, stopped: bool = False, note: str = ""
            f"대기·확인 필요(다음 바퀴·다음 회차에 다시): {len(waits)}건", *_grouped(waits),
            *susp_lines,
            f"남은 소급: {left}",
+           *([f"비밀번호 오류로 못 받는 소급(비밀번호 고치면 받음): {pw_left}"] if pw_left else []),
            f"이번 실행에서 받은 파일: {len(src.files)}개",
            *[f"  - {a}: {p}" + (f" ({m})" if m else "") for a, p, m in src.files],
            f"==> {judge} · 계정 {len(accts)} · 비밀번호 오류 {len(pw)} · 사람 조치 {len(human)} · 오류 {len(fails)} · "
-           + (f"정지 계정 대기 {n_susp} · " if susp else "") + f"받은 파일 {len(src.files)} · 남은 소급 {left}"]
+           + (f"정지 계정 대기 {n_susp} · " if susp else "") + f"받은 파일 {len(src.files)} · 남은 소급 {left}"
+           + (f" · 비밀번호 오류 몫 {pw_left}" if pw_left else "")]
     return out
