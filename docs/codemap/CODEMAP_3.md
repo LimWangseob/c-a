@@ -42,6 +42,18 @@
 | output/_점검_261218_T187/scripts/t187b.py | 69 | 0 | 0 |  | det(r) |
 | output/_점검_261218_T187/scripts/t187c.py | 79 | 0 | 0 |  | fn(p) |
 | output/_점검_261218_T187/scripts/vship.py | 18 | 0 | 2 |  |  |
+| output/_점검_261220_T130예정줄/scripts/0_풀기.py | 15 | 0 | 0 | output_1.zip(12-15 10:58 운용 PC)에서 7계정 비용 리포트·로켓그로스 지급내역만 원본 폴더에 푼다(원본 zip 은 읽기만). |  |
+| output/_점검_261220_T130예정줄/scripts/10_시트별.py | 20 | 0 | 3 | 10_시트별.py — 관리 상품의 주기 비용을 리포트 시트(비용 종류)별로 나눔(직전 3주기 포함 · VAT 포함). |  |
+| output/_점검_261220_T130예정줄/scripts/11_보고서.py | 100 | 0 | 0 |  |  |
+| output/_점검_261220_T130예정줄/scripts/1a_구현때_계산_사본.py | 63 | 0 | 7 | 1_계산.py <코드 폴더> <나갈 json> <계정ID …> — 계정 하나씩 저장 표본(ctx_2.pkl · output44 · 기준일 2026-11-23)으로 옛 엑셀 위탁정산서 계산만 돌려 | cells(A, aid) |
+| output/_점검_261220_T130예정줄/scripts/2_예정대실제.py | 36 | 0 | 6 | 2_예정대실제.py <R257 코드 폴더> <나갈 json> — 예정(기준일 2026-11-23 · ctx_2.pkl · R257 코드) ↔ 실제(12-15 운용 자료의 비용 리포트·지급내역 원문). |  |
+| output/_점검_261220_T130예정줄/scripts/3_줄보기.py | 19 | 0 | 2 |  |  |
+| output/_점검_261220_T130예정줄/scripts/4_상품별.py | 35 | 0 | 5 | 4_상품별.py <R257 코드> — 계정·주기마다 등록상품별 로켓그로스 판매(판매분석) ↔ 비용 리포트 금액(관리 여부 표시). |  |
+| output/_점검_261220_T130예정줄/scripts/5_대조.py | 77 | 0 | 6 | 5_대조.py <R257 코드> — 예정 줄 관리 물류비 ↔ 실제(12-15 지급내역 원문 + 비용 리포트). | units(acct) |
+| output/_점검_261220_T130예정줄/scripts/6_가습기.py | 7 | 0 | 0 |  |  |
+| output/_점검_261220_T130예정줄/scripts/7_독립합산.py | 29 | 0 | 0 | 7_독립합산.py — 엔진 함수 없이 openpyxl 로 새 주기 비용 리포트를 다시 더해 5_대조.json 의 주기 비용·관리 비용과 비교. |  |
+| output/_점검_261220_T130예정줄/scripts/8_관리판정_지금.py | 25 | 0 | 3 | 8_관리판정_지금.py — 11-23 관리 판정(R257) ↔ 12-15 결과 엑셀(관리대장 기준 D-427) VID 로 새 주기 비용 상품 판정이 달라지는지. |  |
+| output/_점검_261220_T130예정줄/scripts/9_방식비교.py | 59 | 0 | 4 | 9_방식비교.py <R257 코드> — 이번 27주기(지급 끝난 줄)에서 다른 예상 방식이면 실제와 얼마나 달랐나(사후 계산 · 후보 참고용). |  |
 | output/_정산서_261116_안재영/_scripts/s00_ledger.py | 42 | 0 | 1 | 0단계 — output38 관리대장 사본(11-15)의 sg0141n 부분이 입력 ledger.json(11-13 복사본)과 같은지 대조. | entry(a); main() |
 | output/_정산서_261116_안재영/_scripts/s00_stats.py | 48 | 0 | 5 | 0단계 — 정산집계를 지금 저장소 코드(master · R193 코드)로 output38 정산 폴더에서 다시 만든다(오프라인). | main() |
 | output/_정산서_261116_안재영/_scripts/s00_stats_1103.py | 48 | 0 | 5 | 대조용(11-03 기준 재현) — s00_stats.py 와 같고 읽는 폴더만 output30(11-03 · 샘플 원천) · 출력 _cache/대조_1103/. | main() |
@@ -601,7 +613,7 @@
 | output/_통제_261118_재개준비/윙화면_sg0141n/_s/top_products.py | 36 | 0 | 0 |  |  |
 | output/_통제_261119_T96/v5_같은달RG원문.py | 114 | 0 | 0 | T-96 ② — 검산2 n4 V4 위에 '같은 categoryId 의 같은 달 로켓그로스 원문 비율(다른 계정 포함 · 이미 끝난 정산주기만)' 출처를 더해 215칸 회귀 포함 시험. | same_month_rg(x, m, strict); predict(d, v) |
 | output/_통제_261119_T96/w7_줄나누기_후보.py | 37 | 0 | 0 | WBpeak RG 물류비 줄 나누기 후보 시험: A 현행(전 기간 비율 하나) · B 줄 판매 달의 by_m 비율 · 기준 = FIFO(원문 정산주기 비용 · w5). |  |
-| src/coupang_analytics/__init__.py | 1 | 588 | 0 | coupang-analytics: 쿠팡 윙 판매통계 수집 + 검색 순위 추적. |  |
+| src/coupang_analytics/__init__.py | 1 | 595 | 0 | coupang-analytics: 쿠팡 윙 판매통계 수집 + 검색 순위 추적. |  |
 | src/coupang_analytics/account_suspend.py | 129 | 10 | 1 | 계정 정지(승인 반려) 감지 → 관리대장 계정아이디 칸 취소선 표기(가역) — 소유자 2026-11-11. | mark_suspended(account_id, vendor_code, out_dir, now); clear_suspended(account_id, out_dir); suspended_ids(out_dir); struck_accounts(rows, strike_grid); apply_strikes(client, sheet, rows, struck_now, unstrike, out_dir, log, dry_run) |
 | src/coupang_analytics/app_process.py | 315 | 33 | 3 | 앱·정산 프로그램 프로세스 제어 — D-010(소유자 2026-10-09). | settlement_watch_cmd(parent_pid, since, manual); start_settlement_watch(log, since, manual); transfer_login_cmd(retry, file); settle_login_cmd(account_id); start_settle_login(log, account_id); transfer_settle_cmd(parent_pid); start_transfer_settle(log, parent_pid); start_transfer_login(log, retry, file) 외 9 |
 | src/coupang_analytics/appconfig.py | 67 | 73 | 1 | 설정을 **프로젝트 루트의 config.json(보존 폴더)** 에 저장·관리 — 레지스트리(QSettings) 대체/병행. | load(); save(cfg); get(key, default); set(key, value); update(items); ensure_exists() |
@@ -690,15 +702,3 @@
 | src/coupang_analytics/settlement_confirmed_month.py | 131 | 3 | 5 | 쿠팡 확정 장부 월별 엑셀(`월별/{YYYY-MM}.xlsx`) — 계정·채널별 판매·수수료·정산대상·공제 항목별·최종지급·확정 여부·확정일·못 닫는 사유(D-419 ②). | rows(pairs); write(root, idx, ym, pairs, on_log) |
 | src/coupang_analytics/settlement_confirmed_read.py | 140 | 21 | 0 | 쿠팡 확정 장부(`output/정산확정`) 읽기 — 닫힌 달 = 장부 값, 안 닫힌 달 = 원본(D-419 ② · T-188). 장부 만들기 = `settlement_confirmed`. | class ConfirmedBroken; file_key(path); encode(body); decode(data); digest(data); case_path(root, aid, ym); use(root); sheets(path) 외 3 |
 | src/coupang_analytics/settlement_consignor_gsheet.py | 240 | 15 | 3 | 위탁자 정산서(3차 형식) → 구글시트 그리기 · 검산 · 탭 PDF 내보내기 (T-38 S3). | class StatementCheckError; class TabPlan; class StatementPlan[months, pdf_gids]; check(d); check_all(ds); month_label(d); tab_title(d); plan_tabs(ds) 외 5 |
-| src/coupang_analytics/settlement_consignor_gsheet_fixed.py | 291 | 5 | 2 | 위탁자 정산서(3차 형식 · 구글시트) 위탁자 탭 — 고정 형식(D-343): 항목 줄은 계정·달과 상관없이 늘 같은 자리 · 값 없으면 공란. | amt(v, **kw); fixed_shape(d); page1_groups(d, issued); page2_head(d, title); detail_pages(d, issued); consignor_sheet(d, issued) |
-| src/coupang_analytics/settlement_consignor_gsheet_layout.py | 339 | 21 | 0 | 위탁자 정산서(3차 형식 · 구글시트) 그리기 바탕 — 색·칸 서식·행 쌓기(Page)·쪽 나누기·Sheets API 요청 만들기. | class StatementLayoutError; col(x); tf(size, bold, color); cell(value, size, bold, color, bg, align, fmt, runs, wrap, valign, pad); amt(v, signed, size, bold, bg, color); won(v); class Page[row, spacer, height]; head(pg, title, sub, who) 외 11 |
-| src/coupang_analytics/settlement_consignor_gsheet_pages.py | 221 | 13 | 1 | 위탁자 정산서(3차 형식 · 구글시트) 공용 이름·금액 도우미 + 달 요약 탭(행 묶음 Page). | pending(d); shown_status(d); line_amounts(d); separate_total(d); coupang_took(d); who_line(d, issued); flow_sum(d, word); summary_values(d) 외 3 |
-| src/coupang_analytics/settlement_consignor_month.py | 171 | 28 | 10 | 위탁자 정산서 3차 형식(구글시트) — 숫자 만들기: 계정 1개 × 판매 달 1개 → 정산서 자료 dict + 자동 검산. T-38 계획 S2 | class ConsignorJudge; load_judge(inputs, added, names); lines_2025(led, aid); account_source(ctx, acct); sale_months(src); build_month(ctx, account, month, judge); failed_checks(data) |
-| src/coupang_analytics/settlement_consignor_month_calc.py | 517 | 33 | 5 | 위탁자 정산서 3차 형식 — 한 달 계산 상태(MonthState) + 1~4 판매(확정·정산 예정) + 5 광고비. T-38 S2(샘플 `s03_compute.py` Month 의 | jl(v); kst_day(iso); kst_month(iso); cum_round(xs, target); pct(x); month_end(m); class MonthState[managed, is_m, vid_pid, vid_managed, managed_vid …]; sales(st) 외 6 |
-| src/coupang_analytics/settlement_consignor_month_cost.py | 458 | 24 | 9 | 위탁자 정산서 3차 형식 — 6 창고·배송비 · 7 밀크런 · 8 재고 보상 · 6·7·8 상품 자료 전 금액 나누기 · 9 계정 공통 · 비중(10 별도 입금 = `_sep`). | logistics(st); milkrun(st); compensation(st); alloc_pending_costs(st); other_common(st); expect_values(st); reg_rows(inventory, mpids, is_mv); reg_month(rows, month) 외 2 |
-| src/coupang_analytics/settlement_consignor_month_dep.py | 228 | 14 | 4 | 위탁자 정산서 3차 형식 — 11 날짜별 입금 · '어디로 갔나요'. T-38 S2(샘플 `s03_compute.py` deposits·_dep_rows 를 나눔 · 계산식·순서 그대로). | hold_release_notes(line_info, month); deposits(st, lines8, applied); dep_rows(st, net_coupang, sep_int); flow(st, rows) |
-| src/coupang_analytics/settlement_consignor_month_milk.py | 79 | 7 | 0 | 위탁자 정산서 3차 형식 — 7 밀크런을 쿠팡이 뺀 지급 줄 찾기(T-179 ⑩). `settlement_consignor_month_cost.milkrun` 이 부름 · 순수 함수. | milk_months(files, lines) |
-| src/coupang_analytics/settlement_consignor_month_names.py | 78 | 3 | 1 | 위탁자 정산서 3차 형식 — 2쪽 상품 줄 묶기(AI 판정표 `상품이름_판정.json` · D-241 ③). T-38 S2(샘플 `s03_compute.py` | name_groups(st, active); candidate(st, pid) |
-| src/coupang_analytics/settlement_consignor_month_out.py | 315 | 16 | 6 | 위탁자 정산서 3차 형식 — 원 단위 상품표 · 9 계정 공통 반영 · 자동 검산 · 판단 문장 · 결과 dict 조립. | product_table(st, merged); rg_kinds(st, line6); common_row(cat); common_out(st); coupang_by_cat(st); cash_gap(cc); checks(st, out, lines8); month_status(pending, late) 외 5 |
-| src/coupang_analytics/settlement_consignor_month_sep.py | 76 | 6 | 5 | 위탁자 정산서 3차 형식 — 10 별도 입금(D-236 · 정산 금액에 넣음): 우대수수료 환급 2줄 + 추가지급 1줄(D-343 고정 3줄). | separate(st) |
-| src/coupang_analytics/settlement_consignor_month_unpaid.py | 147 | 9 | 2 | 위탁자 정산서 3차 형식 — 쿠팡이 청구했지만 아직 안 뺀 비용(광고·밀크런·물류비)의 갈래(T-201 · D-309 ① · D-443) · st = MonthState. | pct(v); final_done(st, ch); later_paid(st, ch); no_money(st, ch); cost_state(st, rest); scale(st, col, cat, k); cfs_rest(st, chk, tot_all); milk_settle(st, total, by_date, path) |
