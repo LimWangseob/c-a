@@ -209,9 +209,7 @@ def _perf(opts: dict, job, made: dict | None):
     pf = SS.read_statement(_statement(opts, job, made))
     if pf.aid != job.aid:
         raise SS.SeldocInputError(f"{PREFIX}{job.aid} 위탁정산서의 쿠팡 계정이 {pf.aid}")
-    if job.split and any(x for _, x in pf.extras):
-        raise SS.SeldocInputError(f"{PREFIX}{job.aid} 쿠팡 별도 보상(상품 구분 없음)은 계약별로 나눌 수 없음")
-    return pf
+    return pf                   # 계약이 여럿인 계정의 쿠팡 별도 보상 = 위탁정산서 계약 장이 나눈 그 계약 몫 그대로(D-475)
 
 
 def file_name(job, basis: str, stamp: str) -> str:

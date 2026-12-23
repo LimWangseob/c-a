@@ -6,7 +6,8 @@
 - 계약 1건 = 계정 관리 상품 전부가 그 계약(셀독 정산서가 예전부터 계정 1장을 그 계약 숫자로 읽음) → 계정 1장 계산을 그 계약 파일 이름으로.
 - 계약 2건 이상 = 계약마다 `settlement_seldoc_groups.ContractAccount`(그 계약 상품만 · 그 계약 체결일 기준) + 계약 미배정 상품 = 내부용 1장
   (구글시트·위탁자·계약자에게 안 나감 · D-445 ①) · 판정 없음·관리대장에 없음·결정 대기 상품도 미배정 장으로(위탁정산서는 막지 않음 ·
-  그 계정 셀독 정산서는 셀독 단계가 막음 = `blocks`) · 쿠팡 별도 보상(상품 구분 없음) = 어느 계약 장에도 안 넣고 확인 필요 줄(배정 규칙 없음).
+  그 계정 셀독 정산서는 셀독 단계가 막음 = `blocks`) · 쿠팡 별도 보상(상품 구분 없음) = 입금일 달 윙 상품 정산금 비율로 계약 장·미배정 장에 나눔
+  (D-475 · 소유자 12-24 07:31 · `settlement_contract_share`) · 그 달 비율로 못 나눔 = 어느 장에도 안 넣고 확인 필요 줄.
 - 파일 = `정산서_{계정ID}_계약_{문서ID}.xlsx`(셀독 정산서가 이 이름으로 읽음 · D-225 ①) · 미배정 = `정산서_{계정ID}_계약미배정.xlsx`.
 """
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from coupang_analytics import settlement_contract_share as CSH
 from coupang_analytics import settlement_contract_start as CS
 from coupang_analytics import settlement_seldoc_groups as G
 from coupang_analytics import settlement_statement_account as AC
@@ -59,9 +61,15 @@ def plan(ctx, acct: str, docs: list, issues: list, blocks: list, on_log=print) -
                           (getattr(ctx, "pid_store", None) or {}).get(aid),
                           (None if amounts is None else amounts.get(aid) or {}, dict(cs.amounts or {})), blocks)
     issues += [(aid, "", pid, why, name, amt) for pid, why, name, amt in notes]
-    for x in got[0].extra_rows():
-        issues.append((aid, "", "", f"쿠팡 별도 보상 {x.get('일자')} {x.get('내용') or ''} {x.get('금액', 0):,} = 계약 {len(docs)}건 계정 — "
-                                    "어느 계약 정산서에도 안 넣음(상품 구분 없는 입금 · 계약 배정 규칙 없음 · 확인 필요 D-473)", None, x.get("금액")))
+    share = got[1][0][1].g_share
+    for x in got[0].extra_rows():                   # 계정 1장 = 그 계정 별도 보상 전부 → 장마다 몫(D-475) · 못 나눈 달 = 확인 필요
+        ym, what = str(x.get("일자"))[:7], f"쿠팡 별도 보상 {x.get('일자')} {x.get('내용') or ''} {x.get('금액', 0):,}"
+        part = share.split(int(x.get("금액") or 0), ym)
+        if part is None:
+            issues.append((aid, "", "", f"{what} = 계약 {len(docs)}건 계정 — 어느 장에도 안 넣음({share.why_not(ym)} · 확인 필요 D-475)",
+                           None, x.get("금액")))
+        else:
+            on_log(f"{aid} {what} → " + " · ".join(f"{str(k)[:8]} {v:,}" for k, v in part.items()) + f"({CSH.RULE})")
     return got
 
 

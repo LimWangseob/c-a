@@ -47,9 +47,8 @@ def ship_split(ship_rows: list, order_pids: dict, mpids: set, returns: dict, is_
     return out
 
 
-def wing_month_weights(prows: list, month: str, opt2pid: dict) -> dict:
-    """상품 모르는 윙 배송비(같은 주문·반품 조회로도 못 찾음) 나눔(D-391 ④) = 그 달 상품별 윙 정산금액 몫 → 관리 몫 = 같은 달 윙 상품 정산금
-    관리 비율(다른 계정 반품 조회 줄 백테스트 오차 합 최소 · D-269) · 상품별 월별 줄(배송비·상품 미표기 줄 제외) · 합 0 = {}(나누지 않음)."""
+def wing_month_settle(prows: list, month: str, opt2pid: dict) -> Counter:
+    """그 달 상품별 윙 정산금액(원값) — 상품별 월별 줄(배송비·상품 미표기 줄 제외) · `wing_month_weights`·계약 장 나누기(D-475)가 같이 씀."""
     w: Counter = Counter()
     for p in prows:
         pid = str(p["등록상품ID"])
@@ -57,6 +56,13 @@ def wing_month_weights(prows: list, month: str, opt2pid: dict) -> dict:
             pid = opt2pid.get(pid[3:], pid)
         if str(p["월(매출인식)"])[:7] == month and pid != "배송비" and not pid.startswith("("):
             w[pid] += p["윙 정산금액"] or 0
+    return w
+
+
+def wing_month_weights(prows: list, month: str, opt2pid: dict) -> dict:
+    """상품 모르는 윙 배송비(같은 주문·반품 조회로도 못 찾음) 나눔(D-391 ④) = 그 달 상품별 윙 정산금액 몫 → 관리 몫 = 같은 달 윙 상품 정산금
+    관리 비율(다른 계정 반품 조회 줄 백테스트 오차 합 최소 · D-269) · 상품별 월별 줄(배송비·상품 미표기 줄 제외) · 합 0 = {}(나누지 않음)."""
+    w = wing_month_settle(prows, month, opt2pid)
     tot = sum(w.values())
     return {p: a / tot for p, a in w.items() if a} if tot else {}
 

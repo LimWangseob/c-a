@@ -121,6 +121,7 @@ def account_source(ctx, acct: str, a: Account | None = None) -> dict:
         "late": a.cut.late() if a.cut else {},     # {등록상품ID: 계약 달} 늦게 시작하는 계약 상품(D-472 · 그 달 앞 월 정산서 = 관리 밖)
         "u": [tuple(x) for x in a.u], "extras": a.extra_rows(), "L_gen": dict(a.L["gen"]),
         "contract": getattr(a, "g_doc", ""), "pids": set(a.g_pids) if hasattr(a, "g_pids") else None,     # 계약 1장(D-473) · None = 계정 1장
+        "share": (a.g_share, a.g_key) if getattr(a, "g_share", None) is not None else None,    # 상품 모르는 계정 전체 금액 나누기(D-475)
         "pur": dict(a.pur), "wconf": {k: tuple(v) for k, v in a.wconf.items()}, "own_judge": ctx.own_judge.get(a.aid, {}),
     }
 

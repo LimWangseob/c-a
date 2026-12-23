@@ -266,7 +266,7 @@ def issue(id_: str, reason: str, *, account: str = "", month: str = "", product:
 
 
 def _contract_issues(st: dict, names: dict) -> list:
-    """계약 1장 확인 필요(D-473) — 판정표 미배정 상품(내부용 장으로) · 판정표 갱신 필요 · 쿠팡 별도 보상 계약 배정 없음."""
+    """계약 1장 확인 필요(D-473) — 판정표 미배정 상품(내부용 장으로) · 판정표 갱신 필요 · 쿠팡 별도 보상을 그 달 비율로 못 나눔(D-475)."""
     return [issue(f"{aid}:상품:{pid}" if pid else aid, why, account=names.get(aid, aid), product=f"{pid} {name or ''}".strip(),
                   amount=amt, contract=doc) for aid, doc, pid, why, name, amt in st.get("contract_issues") or []]
 

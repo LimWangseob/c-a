@@ -167,7 +167,7 @@ def _refs(ws, r: int, ctx, a: dict) -> tuple[int, list]:
             r = flow(ws, r, k, round(x), "쿠팡이 계정 정산에서 뺀 위탁자 개인 대출 상환·체크카드 대금 · 관리 상품 몫 0 · 위 G 에서 빼지 않음",
                      fill="ref")
     for x in a["extras"]:
-        r = flow(ws, r, f"쿠팡 별도 보상 — {x['내용']}", x["금액"], f"{x['일자']} 대표계좌 입금 · 정산과 별도 · 상품 구분 정보 없음",
+        r = flow(ws, r, f"쿠팡 별도 보상 — {x['내용']}", x["금액"], x.get("근거") or f"{x['일자']} 대표계좌 입금 · 정산과 별도 · 상품 구분 정보 없음",
                  fill="ref")
     return r - 1, xs
 

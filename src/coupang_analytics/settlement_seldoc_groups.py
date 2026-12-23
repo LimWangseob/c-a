@@ -14,13 +14,15 @@ D-155 ① 원문 규칙: 상품군 실지급 = 정산서와 같은 규칙으로 
 계약 1장(D-473 · 소유자 12-23 21:51 "계약이 2건이면 2개가 생성되어야 함. 위탁정산서도 계약 기준임." · 22:29 "옛 계약 실적 0 그대로, 미배정 상품은
 따로 1장, 공제는 계약일 기준") = `ContractAccount` — 그 계약 상품만 · 누적 시작·지급 줄·밀크런 창·관리 시작 달 = 그 계약 체결일(계정 값 고정 안 함 ·
 D-155 ① 관리 시작 달 고정 부분 대체) · 상품 0건 계약 = 실적 0 장 · 계약 미배정 묶음 = 계정 기준일(가장 이른 체결일)로 내부용 1장(D-445 ① 그대로) ·
-장 합 ≠ 계정 1장(계약일 기준이라 · 검산 = 장마다). 위탁정산서 단계(`settlement_statement_contracts`)와 셀독 손 도구(`run`)가 같은 `contract_plan` 을 씀.
+장 합 ≠ 계정 1장(계약일 기준이라 · 검산 = 장마다) · 상품 모르는 계정 전체 금액(쿠팡 별도 보상) = 그 달 윙 상품 정산금 비율로 계약 장·미배정 장에
+나눔(D-475 · `settlement_contract_share`). 위탁정산서 단계(`settlement_statement_contracts`)와 셀독 손 도구(`run`)가 같은 `contract_plan` 을 씀.
 """
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
+from coupang_analytics import settlement_contract_share as CSH
 from coupang_analytics import settlement_contract_start as CS
 from coupang_analytics import settlement_statement_account as AC
 from coupang_analytics import settlement_statement_context as CTX
@@ -154,6 +156,8 @@ class GroupAccount(Account):
     """계정 하나의 계약 상품군 몫 — 위탁정산서 계산 그대로 · 관리 상품만 상품군으로 · 관리 시작 달 고정."""
 
     g_plan: list | None = None      # 예정 줄 물류비 관리 비율(plan_parts · None = 묶음 혼자 잰 값)
+    g_share: CSH.Share | None = None   # 상품 모르는 계정 전체 금액 나누기(D-475 · contract_plan 이 계약 장·미배정 장에 붙임 · 판정 '제외' 묶음 = None)
+    g_key: str = ""                    # 이 장 묶음 키(계약 문서ID · 미배정 = UNASSIGNED)
     plan_how = Account.plan_how + " — 계정 관리 몫을 계약 묶음끼리 이 비율로 나눔"
 
     def __init__(self, ctx, acct: str, pids: set, base: Account, inv: dict, plan: list | None = None, doc: str = ""):
@@ -165,6 +169,10 @@ class GroupAccount(Account):
 
     def is_mv(self, v: str) -> bool:
         return self._gf(v) if self._gf is not None else Account.is_mv(self, v)
+
+    def extra_rows(self) -> list:
+        """쿠팡 별도 보상(상품 구분 없음) = 이 장 몫만(D-475 · 그 달 윙 상품 정산금 비율) · 나누기 없음(판정 '제외' 묶음) = 없음."""
+        return self.g_share.extras(Account.extra_rows(self), self.g_key) if self.g_share is not None else []
 
     def plan_shares(self) -> list:
         return super().plan_shares() if self.g_plan is None else self.g_plan
@@ -183,8 +191,8 @@ class GroupAccount(Account):
 
 class ContractAccount(GroupAccount):
     """위탁정산서 계약 1장(D-473) — 그 계약 상품만 · 누적 시작·지급 줄 0(체결일 전에 끝난 줄)·밀크런 창·월 정산서 첫 달 = 그 계약 체결일 ·
-    관리 시작 달 = 그 계약 상품 첫 판매 달(계정 값 고정 안 함 · 소유자 22:29 '공제는 계약일 기준') · 쿠팡 별도 보상(상품 구분 없음) = 안 넣음
-    (계약이 여럿인 계정만 이 클래스 · 배정 규칙 없음 → 확인 필요 줄 · `settlement_statement_contracts`)."""
+    관리 시작 달 = 그 계약 상품 첫 판매 달(계정 값 고정 안 함 · 소유자 22:29 '공제는 계약일 기준') · 쿠팡 별도 보상(상품 구분 없음) = 이 계약 몫
+    (계약이 여럿인 계정만 이 클래스 · 그 달 윙 상품 정산금 비율 D-475 · 못 나눈 달 = 확인 필요 줄 `settlement_statement_contracts`)."""
 
     def __init__(self, ctx, acct: str, pids: set, base: Account, inv: dict, plan: list | None, doc: str):
         super().__init__(ctx, acct, pids, base, inv, plan, doc)
@@ -195,9 +203,6 @@ class ContractAccount(GroupAccount):
 
     def _start(self) -> None:
         Account._start(self)                        # GroupAccount 의 계정 값 고정을 건너뜀(그 계약 상품 첫 판매 달)
-
-    def extra_rows(self) -> list:
-        return []
 
     def run(self) -> dict:
         return {**super().run(), "contract": self.g_doc}
@@ -361,7 +366,18 @@ def contract_plan(ctx, acct: str, docs: list, judged: dict, inv: dict, held, not
     accs = [(doc, ContractAccount(ctx, acct, groups[doc], base, inv, plans[doc], doc)) for doc in docs]
     loose = GroupAccount(ctx, acct, free, base, inv, plans[UNASSIGNED]) if free else None
     excluded = GroupAccount(ctx, acct, rest, base, inv, plans[None]) if rest and free else None
+    _share(ctx, base, {**{d: groups[d] for d in all_docs}, **({UNASSIGNED: free} if free else {})}, accs, loose)
     return base, accs, loose, excluded
+
+
+def _share(ctx, base: Account, groups: dict, accs: list, loose) -> None:
+    """상품 모르는 계정 전체 금액 나누기(D-475)를 계약 장·미배정 장에 붙임 — 묶음 = 판정표 계약 전부(못 만드는 같은 계정 계약 포함) + 미배정 ·
+    판정 '제외' 상품 = 묶음 밖(금액 영향 0 · 어느 장에도 안 넣음)."""
+    share = CSH.Share(lambda: [dict(zip(ctx.st["data"]["상품별 월별"][0], r)) for r in base.prows], base.opt2pid, groups)
+    for doc, g in accs:
+        g.g_share, g.g_key = share, doc
+    if loose is not None:
+        loose.g_share, loose.g_key = share, UNASSIGNED
 
 
 def _account(ctx, acct: str, docs: list, judged: dict, inv: dict, out_dir: Path, held, notes: list, on_log, expose=None,

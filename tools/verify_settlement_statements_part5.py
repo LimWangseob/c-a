@@ -260,7 +260,7 @@ def test_d473_batch_keys() -> None:
 
 def test_d473_fav_unknown_hold() -> None:
     """D-473 월 형식 10 — 상품 모르는 주문 우대수수료 환급(계정 전체 금액 · D-241 ②) = 계약 장(계약 2건 이상)마다 넣으면 중복 →
-    계약 장에는 안 넣고 확인 필요 줄 · 계정 1장(pids None) = 예전 그대로 계정 전체 금액."""
+    나누기 자료 없음(D-475 '그 달 비율로 못 나눔'과 같음) = 계약 장에는 안 넣고 확인 필요 줄 · 계정 1장(pids None) = 예전 그대로 계정 전체 금액."""
     from coupang_analytics import settlement_consignor_month_sep as SEP
 
     def st(pids):
@@ -276,3 +276,60 @@ def test_d473_fav_unknown_hold() -> None:
     assert [round(v) for _, v in two.sep] == [100, 0, 0], two.sep
     assert len(two.fav_rows) == 1 and "40원" in two.sep_hold[0] and "확인 필요" in two.sep_hold[0], two.sep_hold
     print("test_d473_fav_unknown_hold OK")
+
+
+def _share():
+    """D-475 시험 계정 — 2026-08 윙 상품 정산금 dA(P1) 600 · dB(P2) 300 · 미배정(P3) 100 · 계약 전 결제(PRE P1) 500·배송비·묶음 줄 = 안 셈 ·
+    2026-09 = 묶음 합 0 · 2026-10 = dB 음수."""
+    from coupang_analytics import settlement_contract_share as CSH
+
+    def r(pid, ym, w):
+        return {"등록상품ID": pid, "월(매출인식)": ym, "윙 정산금액": w}
+    rows = [r("P1", "2026-08", 600), r("옵션 o2", "2026-08", 300), r("P3", "2026-08", 100), r("PRE:P1", "2026-08", 500),
+            r("배송비", "2026-08", 70), r("(여러 상품)", "2026-08", 9), r("P9", "2026-09", 50), r("P1", "2026-10", 80), r("P2", "2026-10", -5)]
+    return CSH.Share(lambda: rows, {"o2": "P2"}, {"dA": {"P1"}, "dB": {"P2"}, "dZ": set(), "미배정": {"P3"}})
+
+
+def test_d475_share() -> None:
+    """D-475(소유자 12-24 07:31 '추천대로') — 상품 모르는 계정 전체 금액 = 그 달 계약·미배정 상품 윙 상품 정산금 비율 · 끝전 = 가장 큰 장 ·
+    합 = 원금 · 상품 0건 계약 = 0 · 그 달 비율 없음(합 0·음수 묶음) = None(확인 필요 · 폴백 없음)."""
+    from coupang_analytics import settlement_seldoc_groups as G
+    sh = _share()
+    part = sh.split(3_414_944, "2026-08")
+    assert part == {"dA": 2_048_967, "dB": 1_024_483, "dZ": 0, "미배정": 341_494} and sum(part.values()) == 3_414_944, part
+    assert sh.split(100, "2026-09") is None and sh.split(100, "2026-10") is None and sh.split(100, "2026-11") is None
+    assert "비율로 못 나눔" in sh.why_not("2026-10") and sh.why_not("2026-08") == ""
+    ex = [{"일자": "2026-08-20", "내용": "화재 보상금", "금액": 3_414_944}, {"일자": "2026-09-03", "내용": "y", "금액": 7}]
+    got = sh.extras(ex, "dB")
+    assert [(x["내용"], x["금액"]) for x in got] == [("화재 보상금", 1_024_483)] and "D-475" in got[0]["근거"], got
+    assert sh.extras(ex, "dZ") == []
+    from coupang_analytics import settlement_contract_start as CS
+    acs = CS.Start("2026-03-02", "시험", {}, {"dA": "2026-03-02", "dB": "2026-05-14"})
+    ctx = SimpleNamespace(cstart={"x1": acs}, cstart_notes=[], extras={"x1": ex})
+    b = G.ContractAccount(ctx, "가-상회-x1", {"P2"}, SimpleNamespace(cs=acs), {}, None, "dB")
+    assert b.extra_rows() == []                                    # 나누기 안 붙은 묶음(판정 '제외') = 없음
+    b.g_share, b.g_key = sh, "dB"
+    assert [x["금액"] for x in b.extra_rows()] == [1_024_483]
+    print("test_d475_share OK")
+
+
+def test_d475_fav_unknown_share() -> None:
+    """D-475 월 형식 10 — 상품 모르는 주문 우대수수료 환급(계정 전체 40원) = 계약 장마다 그 달 비율 몫 · 날짜별 줄도 몫만큼 · 비율 없는 달 = 0 + 확인 필요."""
+    from coupang_analytics import settlement_consignor_month_sep as SEP
+
+    def st(month, key):
+        fav = {"rows": [{"orderId": "o1", "refundAmount": 100}, {"orderId": "o9", "refundAmount": 40}], "totalCount": 2}
+        d = {"v": {"favorable": {"k": fav}}, "add": {"줄": []}, "extras": [], "pids": {"P1"}, "share": (_share(), key)}
+        return SimpleNamespace(d=d, mk="k", m=month, basis="2026-11-30", order_pids={"o1": {"P1"}}, is_m=lambda p: p == "P1",
+                               is_mv={}, j=[])
+    got = {}
+    for key in ("dA", "dB", "미배정"):
+        s = st("2026-08", key)
+        SEP.separate(s)
+        got[key] = round(s.sep[1][1])
+        assert s.sep_hold == [] and abs(sum(a for *_x, a in s.fav_rows) - 100 - got[key]) < 1e-9, s.fav_rows
+    assert got == {"dA": 24, "dB": 12, "미배정": 4} and sum(got.values()) == 40, got
+    bad = st("2026-10", "dA")
+    SEP.separate(bad)
+    assert round(bad.sep[1][1]) == 0 and "40원" in bad.sep_hold[0] and "확인 필요" in bad.sep_hold[0], bad.sep_hold
+    print("test_d475_fav_unknown_share OK")
