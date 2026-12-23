@@ -116,6 +116,10 @@ def milk_settle(st, total: float, by_date: dict, path: str) -> None:
     rest = [(key, a) for xs in by_date.values() for key, a in xs if key not in mine]
     state = cost_state(st, total)
     if state == "확인 필요":
+        closed = _fifo_closed(st, found, total, rest)
+        if closed:
+            _milk_fifo(st, chk, total, *closed)
+            return
         st.j.append(f"확인 필요: 이 달 밀크런 {total:,.0f}원을 뺀 쿠팡 지급일을 원 단위로 못 찾음 — 날짜별 표에서 '아직 안 뺀 금액'으로 둠 · 달 끝 뒤 지급 줄 중 "
                     f"다른 달 밀크런으로 안 맞은 공제 {len(rest)}줄 {sum(a for _key, a in rest):,.0f}원(앞 해 몫이 섞였거나 아직 다 안 뺀 것일 수 있음)")
         return
@@ -126,6 +130,45 @@ def milk_settle(st, total: float, by_date: dict, path: str) -> None:
         st.j.append(f"7 밀크런 — {st.m} 밀크런 {total:,.0f}원은 쿠팡이 아직 다 안 뺌(그 달 최종액 회차 전이거나 뒤 달 지급 줄 없음) → 날짜별 표 '지급일 미정'(예정 · D-443)")
         return
     _milk_unpaid(st, chk, total, rest, took)
+
+
+def _skip(ls: list, amt: float) -> list:
+    """줄 [(key, 공제)] 앞에서 amt 만큼 떼고 남은 줄."""
+    out = []
+    for key, a in ls:
+        cut = min(a, amt)
+        amt -= cut
+        if a - cut > 0:
+            out.append((key, a - cut))
+    return out
+
+
+def _fifo_closed(st, found: dict, total: float, rest: list) -> tuple | None:
+    """FIFO 닫힘(D-474) — 원 단위로 못 찾은 달이라도 뒤 달 밀크런이 원 단위로 맞으면 그 지급일 전 청구는 다 갚은 것(쿠팡은 오래된 청구부터 갚음
+    D-316 ⑤ · 범위 전 몫과 한 줄에 섞여 원 단위로 안 맞음). 그 지급일 전 '다른 달에 안 맞은 달 끝 뒤 공제' ≥ 이 달 + 사이 달(못 찾은 달) 파일 합일 때만
+    → (위치 [(key, 몫)] = 늦은 줄부터 사이 달 몫을 뗀 뒤 이 달 몫, 닫은 달) · 안 맞음 = None(지금처럼 확인 필요)."""
+    later = sorted(m for m in found if m > st.m)
+    if not later:
+        return None
+    close = min(str(key[0]) for key, _a in found[later[0]])
+    files = st.d["milk_files"]
+    between = sum(files[m] for m in files if st.m < m < later[0] and m not in found)
+    pool = sorted((x for x in rest if str(x[0][0]) < close), key=lambda x: [str(k) for k in x[0]], reverse=True)
+    if sum(a for _key, a in pool) + TOL < total + between:
+        return None
+    return _upto(_skip(pool, between), total), later[0]
+
+
+def _milk_fifo(st, chk: dict, total: float, locs: list, closed: str) -> None:
+    """FIFO 닫힘(D-474) — 공제 = 파일 합 그대로(상품 열 안 바꿈 · 정산금액 같음) · 위치 = locs · 검산 통과."""
+    st.loc["milk"] += locs
+    st.milk.update(deducted=total)
+    chk["값"][1] = total
+    chk["차이"] = 0
+    chk["공제 지급일"] = " · ".join(sorted({str(key[0]) for key, _a in locs}))
+    chk["FIFO 닫힘"] = closed
+    st.j.append(f"7 밀크런 — {st.m} 밀크런 {total:,.0f}원 = 원 단위로 맞는 지급일은 없지만 뒤 달({closed}) 밀크런이 원 단위로 빠져 그 전 청구는 다 갚음"
+                f"(오래된 청구부터 D-316 ⑤ · 앞 청구와 한 줄에 섞임) → 다 빠짐 · 위치 = {chk['공제 지급일']} 줄(D-474)")
 
 
 def _milk_unpaid(st, chk: dict, total: float, rest: list, took: float) -> None:

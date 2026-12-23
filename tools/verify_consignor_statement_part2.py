@@ -1,4 +1,4 @@
-"""위탁자 정산서 검증 — test_t201_cost_unpaid ~ test_d261_e1_pending_not_negative (20개).
+"""위탁자 정산서 검증 — test_t201_cost_unpaid ~ test_d261_e1_pending_not_negative (21개).
 
 verify_consignor_statement_offline.py 에서 분리(800줄 상한 D-068 · 행동 불변). 실행은 verify_consignor_statement_offline.py 하나로 한다(게이트 목록도 그 파일).
 """
@@ -71,6 +71,39 @@ def test_t201_cost_unpaid() -> None:
     assert cfs(1_707).chk[0]["차이"] == 67_229                                                          # 뒤 줄이 판매 정산금을 지급함 = 확인 필요
     assert cfs(1_707, comp=1_707).chk[0]["미납"] == 67_229                                              # 지급이 재고 보상뿐(11-27 100% 줄) = 뺄 돈 없음 = 미납
     print("test_t201_cost_unpaid OK")
+
+
+def test_d474_milk_fifo_closed() -> None:
+    """D-474 FIFO 닫힘: 원 단위로 맞는 공제가 없는 달(범위 전 옛 청구와 한 줄에 섞임)이라도 뒤 달 밀크런이 원 단위로 빠졌고 그 지급일 전
+    다른 달에 안 맞은 달 끝 뒤 공제 ≥ 이 달 파일 합 → 다 빠짐(검산 통과 · 공제 열 그대로) · 뒤 달이 안 맞거나 그 전 공제가 모자라면 확인 필요 그대로.
+    기대값 = 실자료 꼴(1월 파일 29,700 · 03-12 줄(판매 01-26~31) 공제 3,194,505 · 2월 파일 35,200 = 04-06 줄 · 노트 T219_tellace83_202601_밀크런29700_원인_261224.md)."""
+    from coupang_analytics.settlement_consignor_month_cost import _milk_by_date
+    from coupang_analytics.settlement_consignor_month_unpaid import milk_settle as _milk_settle
+
+    def milk(lines: list, files: dict) -> SimpleNamespace:
+        st = SimpleNamespace(m="2026-01", d={"milk_files": files, "lines_2025": []}, lines=lambda: iter(lines), loc=defaultdict(list), chk=[], j=[],
+                             cols=defaultdict(lambda: [0.0] * 9), common=[], unpaid={})
+        st.cols["P1"][7] = -files["2026-01"]
+        _milk_settle(st, files["2026-01"], _milk_by_date(st), "f.xlsx")
+        return st
+
+    def lines(jan_milk: float, feb_milk: float, late: float = 0) -> list:
+        return [_rg_line("2026-03-05", "2026-01-26", "2026-01-31", 70, fin=2_389_802),
+                _rg_line("2026-03-12", "2026-01-26", "2026-01-31", 30, fin=5_647_530, totalMilkRunDeductionAmount=jan_milk),
+                _rg_line("2026-03-30", "2026-02-23", "2026-02-28", 70, fin=2_647_192),
+                _rg_line("2026-04-06", "2026-02-23", "2026-02-28", 30, fin=6_390_202, totalMilkRunDeductionAmount=feb_milk),
+                _rg_line("2026-04-20", "2026-03-09", "2026-03-15", 70, fin=1_000, totalMilkRunDeductionAmount=late)]
+    files = {"2026-01": 29_700, "2026-02": 35_200}
+    st = milk(lines(3_194_505, 35_200), files)
+    c = st.chk[0]
+    assert c["차이"] == 0 and c["값"] == [29_700, 29_700] and c["공제 지급일"] == "2026-03-12" and c["FIFO 닫힘"] == "2026-02", c
+    assert [(k[0], a) for k, a in st.loc["milk"]] == [("2026-03-12", 29_700)] and st.milk["deducted"] == 29_700, st.loc
+    assert st.cols["P1"][7] == -29_700 and not st.unpaid and not [j for j in st.j if j.startswith("확인 필요")], (st.cols, st.j)
+    st = milk(lines(3_194_505, 35_000), files)                       # 뒤 달이 원 단위로 안 맞음 = 닫힘 확인 안 됨 → 확인 필요 그대로
+    assert st.chk[0]["차이"] == 29_700 and not st.loc["milk"] and [j for j in st.j if j.startswith("확인 필요")], st.chk
+    st = milk(lines(20_000, 35_200, late=15_000), files)             # 닫힌 지급일 전 안 맞은 공제 20,000 < 29,700(뒤 04-20 줄은 안 셈) → 확인 필요
+    assert st.chk[0]["차이"] == 29_700 and not st.loc["milk"], st.chk
+    print("test_d474_milk_fifo_closed OK")
 
 
 def test_t179_cfs_no_line_period() -> None:
