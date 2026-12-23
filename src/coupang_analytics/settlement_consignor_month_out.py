@@ -307,7 +307,7 @@ def assemble(st: MonthState) -> dict:
                       "total_coupang": sum(x["coupang_amount"] for x in c_items), "total_applied": sum(applied)},
            "separate": [{"name": n, "amount": a} for n, a in sep_int],
            "settle_amount": settle, "pending_total": pending_total, "pending_detail": st.pend_info,
-           "pending_excluded": st.pend_check, "check_notes": st.late + st.hold + st.ad_check, "flow": fl, "deposits": rows}
+           "pending_excluded": st.pend_check, "check_notes": st.late + st.hold + st.ad_check + getattr(st, "sep_hold", []), "flow": fl, "deposits": rows}
     out["checks"] = checks(st, out, lines8)
     out["judgments"] = judgments(st, out)
     out["remarks"] = remarks(st, out)

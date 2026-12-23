@@ -13,8 +13,8 @@ SEP_NAMES = ("우대수수료 환급 (관리 상품 몫)", "우대수수료 환�
 
 
 # ── 10 별도 입금 ──
-def _fav_split(st: MonthState, rows: list) -> tuple[float, float, float]:
-    """우대수수료 환급 줄 → (관리 몫, 상품 모르는 주문 금액, 계정 전체) · 날짜별 표 줄(st.fav_rows)."""
+def _fav_split(st: MonthState, rows: list, hold: bool = False) -> tuple[float, float, float]:
+    """우대수수료 환급 줄 → (관리 몫, 상품 모르는 주문 금액, 계정 전체) · 날짜별 표 줄(st.fav_rows) · hold = 상품 모르는 주문을 안 넣음(계약 장 D-473)."""
     st.fav_rows = []
     m = unk = tot = 0.0
     for x in rows:
@@ -28,7 +28,8 @@ def _fav_split(st: MonthState, rows: list) -> tuple[float, float, float]:
             st.fav_rows.append((dt, x.get("transferStatus"), a * sh))
         else:
             unk += a
-            st.fav_rows.append((dt, x.get("transferStatus"), a))
+            if not hold:
+                st.fav_rows.append((dt, x.get("transferStatus"), a))
     return m, unk, tot
 
 
@@ -65,12 +66,15 @@ def separate(st: MonthState) -> None:
     """10 별도 입금 = 우대수수료 환급(D-236 · 정산 금액에 넣음) — 주문 → 상품 관리 몫 · 상품 모르는 주문 = 계정 전체 금액(D-241 ②)."""
     fav = (st.d["v"].get("favorable") or {}).get(st.mk) or {}
     rows = fav.get("rows") or []
-    m, unk, tot = _fav_split(st, rows)
+    hold = st.d.get("pids") is not None             # 계약 장(계약 2건 이상 계정 · D-473) = 상품 모르는 주문 금액을 계약마다 넣으면 중복
+    m, unk, tot = _fav_split(st, rows, hold)
     if (fav.get("totalCount") or 0) != len(rows):
         st.j.append(f"확인 필요: 우대수수료 환급 {st.mk} 목록 {len(rows)}줄 ≠ 쿠팡 전체 건수 {fav.get('totalCount')}")
     st.fav = {"계정 전체": tot, "관리 몫(주문 → 상품)": m, "상품 모르는 주문(계정 전체 금액 그대로)": unk, "건수": len(rows)}
-    st.sep = [(SEP_NAMES[0], m), (SEP_NAMES[1], unk), (SEP_NAMES[2], _additional(st))]     # 늘 3줄 · 값 없으면 0(D-343)
-    if round(unk):
+    st.sep = [(SEP_NAMES[0], m), (SEP_NAMES[1], 0.0 if hold else unk), (SEP_NAMES[2], _additional(st))]     # 늘 3줄 · 값 없으면 0(D-343)
+    st.sep_hold = [f"확인 필요 — 우대수수료 환급 중 상품 모르는 주문 {unk:,.0f}원 = 계약이 여럿인 계정이라 어느 계약 정산서에도 안 넣음"
+                   "(계정 전체 금액을 계약마다 넣으면 중복 · 계약 배정 규칙 없음 · D-241 ② · D-473)"] if hold and round(unk) else []
+    if round(unk) and not hold:
         st.j.append(f"우대수수료 환급 중 주문이 아직 정산 파일에 없는 {unk:,.0f}원 = 상품을 몰라 계정 전체 금액 그대로 10 에 넣음"
                     "(D-241 ② · 쿠팡 자료로 상품이 확인되면 그때 상품별로 나눔)")
     _sep_notes(st)

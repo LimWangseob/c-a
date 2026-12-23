@@ -75,7 +75,7 @@ def test_decision_types() -> None:
         why = _reasons(res)
         assert f"ga1:{e2}" not in why, why                                                  # 제외 확정 = 뺌(대상 확정 e1 = 아래 상품군 단계까지 감)
         assert why[f"ga1:{e3}"].startswith("확인 필요 — ") and "유형 판정표 '확인 필요'" in why[f"ga1:{e3}"], why                          # 확인 필요 유형 = 그 계약만 건너뜀
-        assert "상품군 정산서 없음" in why[f"ga1:{e1}"] and "상품군 정산서 없음" in why[f"ga1:{DOC_A}"], why   # ga1 계약 여럿 = 상품군만
+        assert "위탁정산서 계약 1장 없음" in why[f"ga1:{e1}"] and "위탁정산서 계약 1장 없음" in why[f"ga1:{DOC_A}"], why   # ga1 계약 여럿 = 상품군만
         (inp / SS.TYPES).write_text(json.dumps({"유형": {"운영대행": {"판정": "몰라"}}}, ensure_ascii=False), encoding="utf-8")
         bad = JOB.run_job({**opts, "out": Path(d) / "o3"}, lambda _m: None)
         assert bad["abort"] and "유형 판정표" in bad["abort"], bad                           # 모양 틀림 = 중단
@@ -275,10 +275,10 @@ def test_t189_contract_ended_seldoc() -> None:
 
     def run_groups(current: set, sc: str = "관리대장 상품") -> tuple:
         ctx = SimpleNamespace(current=current, accts=["이다라-다라커머스-da1"], periods={})
-        real = G._base, G.GroupAccount, G.book, G.CTX.load, G.SCOPE.inventory, G.ledger_pids
+        real = G._base, G.GroupAccount, G.ContractAccount, G.book, G.CTX.load, G.SCOPE.inventory, G.ledger_pids
         G._base = lambda _c, _a: SimpleNamespace(aid="da1", sc=sc, plan_in=None, opt2pid={}, vids=set(), vid_name={}, mnames=set(), marks={},
                                                  result={"mpids": set(), "pay_m": 0})
-        G.GroupAccount = lambda _c, _a, _p, _b, _i, _pl=None, _doc="": SimpleNamespace(unmapped=set(), run=lambda: {"pay_m": 0})
+        G.GroupAccount = G.ContractAccount = lambda _c, _a, _p, _b, _i, _pl=None, _doc="": SimpleNamespace(aid="da1", unmapped=set(), run=lambda: {"pay_m": 0})
         G.book = lambda _c, _a, dest: None
         G.CTX.load, G.SCOPE.inventory, G.ledger_pids = (lambda _a: ctx), (lambda _o: {}), (lambda *_a: set())
         glog: list = []
@@ -286,7 +286,7 @@ def test_t189_contract_ended_seldoc() -> None:
             with tempfile.TemporaryDirectory() as d:
                 return G.run(SimpleNamespace(managed_output=None), jobs, {}, Path(d), on_log=glog.append), glog
         finally:
-            G._base, G.GroupAccount, G.book, G.CTX.load, G.SCOPE.inventory, G.ledger_pids = real
+            G._base, G.GroupAccount, G.ContractAccount, G.book, G.CTX.load, G.SCOPE.inventory, G.ledger_pids = real
     (made, failed, notes), glog = run_groups({"ga1"})
     assert (made, failed) == ([], {}) and not notes.get("da1"), (made, failed, notes)
     assert any("da1" in x and "계약 종료" in x for x in glog), glog

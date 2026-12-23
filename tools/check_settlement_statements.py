@@ -95,7 +95,8 @@ def summ(d):
         rows = list(ws.iter_rows(values_only=True))
         for r in rows[4:]:
             if r[2]:
-                out[r[2]] = dict(zip(rows[3], r))
+                x = dict(zip(rows[3], r))
+                out[f"{r[2]}:{x['계약']}" if x.get("계약") else r[2]] = x     # 키 = 계정ID(+계약 1장 문서ID · D-473)
     return out
 
 

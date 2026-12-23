@@ -46,6 +46,7 @@ class Start:
     pdays: dict = field(default_factory=dict, compare=False, hash=False)   # {등록상품ID: 체결일} — day 와 다른 상품만(D-472)
     docs: dict = field(default_factory=dict, compare=False, hash=False)    # {문서ID: 체결일} — 판정표 대상 계약
     prods: dict = field(default_factory=dict, compare=False, hash=False)   # 판정표 '상품' 그 계정 원문(같은 노출상품 이어받기 D-444 · inherited)
+    amounts: dict = field(default_factory=dict, compare=False, hash=False)  # {문서ID: 계약금액}(DB · 계약 1장 블록 계약금 배정 D-447 · D-473)
 
     @property
     def month(self) -> str:
@@ -67,12 +68,16 @@ def _db_dates(seldoc_inputs: Path, notes: list) -> dict:
     contracts = SSRC.load_contracts(dbs[0])
     jd = json.loads(judge.read_text(encoding="utf-8"))
     by: dict = {}
+    amt: dict = {}
     for doc, j in (jd.get("계약") or {}).items():
         aid = str(j.get("계정ID") or "")
         if j.get("판정") == "대상" and aid:
             c = contracts.get(doc)
             by.setdefault(aid, {})[doc] = c.signed if c is not None and len(c.signed) == 10 else ""
-    return {aid: replace(_start(docs, (jd.get("상품") or {}).get(aid) or {}), prods=(jd.get("상품") or {}).get(aid) or {}) for aid, docs in by.items()}
+            if c is not None:
+                amt.setdefault(aid, {})[doc] = c.amount
+    return {aid: replace(_start(docs, (jd.get("상품") or {}).get(aid) or {}), prods=(jd.get("상품") or {}).get(aid) or {},
+                         amounts=amt.get(aid) or {}) for aid, docs in by.items()}
 
 
 def _start(docs: dict, prods: dict) -> Start:

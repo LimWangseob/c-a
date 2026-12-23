@@ -271,7 +271,7 @@ def test_run_job_abort() -> None:
     with tempfile.TemporaryDirectory() as d:
         logs: list[str] = []
         got = J.run_job({"output": d}, logs.append)
-        assert set(got) == {"ok", "skipped", "files", "abort", "sheet", "sheets", "accounts_dir"} and got["sheet"] is None, got
+        assert set(got) == {"ok", "skipped", "files", "abort", "sheet", "sheets", "accounts_dir", "contract_blocks"} and got["sheet"] is None, got
         assert got["accounts_dir"] is None, got
         assert (got["ok"], got["skipped"], got["files"]) == ([], [], []), got
         assert all(n in got["abort"] for n in CTX.REQUIRED) and "정산집계" in got["abort"] and "정산 폴더" in got["abort"], got

@@ -409,7 +409,7 @@ class Account(AccountBase):
                                  "u_sales", "um_sales", "um_settle", "ucheck", "settle_all", "settle_m", "pay_m", "ship", "ship_u", "ship_stats",
                                  "fav", "add", "addm", "sv")}
         out.update({"info": self.ctx.names[self.acct], "ok": self.L["ok"] and not self.bad, "why": why, "scope": self.sc, "scope_check": self.scope_check,
-                    "extras": self.ctx.extras.get(self.aid, []), "cstart": self.cs,
+                    "extras": self.extra_rows(), "cstart": self.cs,
                     "cut_moved": dict(self.cut.moved) if self.cut else {}})
         return out
 

@@ -11,8 +11,10 @@ D-155 ① 원문 규칙: 상품군 실지급 = 정산서와 같은 규칙으로 
 계정을 막지 않고 '계약 미배정' 묶음으로 따로 계산(내부용 파일 · 확인 필요 줄 · D-445 소유자 11-30 (나)) — 단 관리대장 블록 계약금과 계약금액이
 같은 이 계정 계약이 딱 하나면 그 계약(D-447 · `_대장계약금.json` · 판정표에 사람이 정한 계약이 먼저) · 관리대장 계열 출처(D-227 · D-230)와 판정표가 어긋남 = '판정표 갱신 필요' 한 줄(배정은 판정표만 · 자동 배정 없음).
 계약 종료 계정(D-427 · 지금 관리대장에 계정 없음) = 위탁정산서처럼 상품군 정산서도 안 만들고 실패·확인 필요로도 안 올림(안내 로그 한 줄).
-누적 시작(D-472 계약서별) = 상품마다 판정표 배정 계약 체결일(위탁정산서와 같은 지도 `settlement_contract_start` · 묶음 합 = 계정) · 계약 정산서
-'판매 기간' = 그 계약 체결일부터 · 판정표 밖에서 배정된 상품(D-444 이어받기·D-447 블록 계약금)은 날짜가 그 계약과 다르면 확인 필요 한 줄.
+계약 1장(D-473 · 소유자 12-23 21:51 "계약이 2건이면 2개가 생성되어야 함. 위탁정산서도 계약 기준임." · 22:29 "옛 계약 실적 0 그대로, 미배정 상품은
+따로 1장, 공제는 계약일 기준") = `ContractAccount` — 그 계약 상품만 · 누적 시작·지급 줄·밀크런 창·관리 시작 달 = 그 계약 체결일(계정 값 고정 안 함 ·
+D-155 ① 관리 시작 달 고정 부분 대체) · 상품 0건 계약 = 실적 0 장 · 계약 미배정 묶음 = 계정 기준일(가장 이른 체결일)로 내부용 1장(D-445 ① 그대로) ·
+장 합 ≠ 계정 1장(계약일 기준이라 · 검산 = 장마다). 위탁정산서 단계(`settlement_statement_contracts`)와 셀독 손 도구(`run`)가 같은 `contract_plan` 을 씀.
 """
 from __future__ import annotations
 
@@ -178,13 +180,27 @@ class GroupAccount(Account):
         b = self.g_base
         self.start, self.fs, self.active = b.start, b.fs, b.active
 
+
+class ContractAccount(GroupAccount):
+    """위탁정산서 계약 1장(D-473) — 그 계약 상품만 · 누적 시작·지급 줄 0(체결일 전에 끝난 줄)·밀크런 창·월 정산서 첫 달 = 그 계약 체결일 ·
+    관리 시작 달 = 그 계약 상품 첫 판매 달(계정 값 고정 안 함 · 소유자 22:29 '공제는 계약일 기준') · 쿠팡 별도 보상(상품 구분 없음) = 안 넣음
+    (계약이 여럿인 계정만 이 클래스 · 배정 규칙 없음 → 확인 필요 줄 · `settlement_statement_contracts`)."""
+
+    def __init__(self, ctx, acct: str, pids: set, base: Account, inv: dict, plan: list | None, doc: str):
+        super().__init__(ctx, acct, pids, base, inv, plan, doc)
+        day = (base.cs.docs or {}).get(doc) or ""
+        how = (f"계약 {doc[:8]} 체결일 {day}(셀독 계약 DB · 계약 1장 D-473) · 이 계약 상품만" if day else
+               f"계약일 없음 — 계약 {doc[:8]} 체결일이 셀독 계약 DB 에 없음 → 첫 판매부터(D-473) · 이 계약 상품만")
+        self.cs = CS.Start(day, how, docs={doc: day}, prods=base.cs.prods)
+
+    def _start(self) -> None:
+        Account._start(self)                        # GroupAccount 의 계정 값 고정을 건너뜀(그 계약 상품 첫 판매 달)
+
+    def extra_rows(self) -> list:
+        return []
+
     def run(self) -> dict:
-        """계약 묶음 = '판매 기간' 첫 줄이 그 계약 체결일(D-472 · 셀독 정산서가 읽음) · 계산 기준(지급 줄·자르기)은 계정 지도 그대로."""
-        out = super().run()
-        day = self.cs.docs.get(self.g_doc) if self.g_doc else None
-        if day:
-            out["cstart"] = CS.Start(day, f"계약 {self.g_doc[:8]} 체결일 {day}(셀독 계약 DB · 계약 건별 D-472) · 이 계약 상품만")
-        return out
+        return {**super().run(), "contract": self.g_doc}
 
 
 def plan_parts(base: Account, parts: list, vp: dict) -> list:
@@ -277,14 +293,16 @@ def _by_block(aid: str, free: set, judged: dict, vp: dict, amounts, doc_amt: dic
 UNASSIGNED = "계약미배정"                         # 계약 미배정 묶음 파일 이름 꼬리(내부용 · 셀독 정산서는 계약 문서ID 파일만 읽음)
 
 
-def _unassigned_book(ctx, acct: str, pids: set, base: Account, inv: dict, plan, out_dir: Path) -> int:
-    """계약 미배정 묶음 = 근거 없는 상품만의 상품군 계산(위탁정산서 규칙 그대로) → 내부용 파일(셀독 정산서·위탁자·계약자에게 안 나감) · G 반환."""
-    g = GroupAccount(ctx, acct, pids, base, inv, plan)
+def unassigned_path(folder: Path, aid: str) -> Path:
+    return folder / f"정산서_{aid}_{UNASSIGNED}.xlsx"
+
+
+def run_checked(g: GroupAccount) -> dict:
+    """묶음 계산 → 결과 · 등록상품을 못 찾는 관리 VID = 그 계정 중단(fallback 없음)."""
     a = g.run()
     if g.unmapped:
-        raise SeldocInputError(f"시작 전 중단 — {base.aid} 등록상품을 못 찾는 관리 VID {sorted(g.unmapped)}")
-    book(ctx, a, out_dir / f"정산서_{base.aid}_{UNASSIGNED}.xlsx")
-    return round(a["pay_m"])
+        raise SeldocInputError(f"시작 전 중단 — {g.aid} 등록상품을 못 찾는 관리 VID {sorted(g.unmapped)}")
+    return a
 
 
 def _inherit_log(aid: str, managed: set, judged: dict, vp: dict, expose, on_log) -> dict:
@@ -297,33 +315,28 @@ def _inherit_log(aid: str, managed: set, judged: dict, vp: dict, expose, on_log)
     return judged
 
 
-def _sum_log(base: Account, made: list, extra: tuple, on_log) -> None:
-    """계약 묶음 G 합 + 계약 미배정 묶음 G = 계정 G 대조 로그 · extra = (못 만든 같은 계정 계약 수, 미배정 상품 수, 미배정 G)."""
+def sum_log(base: Account, gs: list, extra: tuple, on_log) -> None:
+    """계약 장 G 합 + 계약 미배정 장 G + 제외 묶음 G 와 계정 1장 G 참고 로그(D-473 · 장마다 그 계약 체결일 기준이라 차이 0 아닐 수 있음 ·
+    검산 = 장마다) · extra = (못 만든 같은 계정 계약 수, 미배정 상품 수, 미배정 G, 제외 G)."""
     held_n, free_n, loose_g, out_g = extra
-    total, whole = sum(x[3] for x in made), round(base.result["pay_m"])
+    total, whole = sum(gs), round(base.result["pay_m"])
     rest = f" · 못 만든 같은 계정 계약 {held_n}개" if held_n else ""
-    rest += f" · 계약 미배정 묶음 {free_n}개 상품 G {loose_g:,}(내부용 · D-445) · 판정 '제외' 묶음 G {out_g:,}" if free_n else ""
-    on_log(f"{base.aid} 상품군 {len(made)}개 G 합 {total:,} · 계정 G {whole:,} · 차이 {total + loose_g + out_g - whole:,}(미배정·제외 묶음 포함){rest}")
+    rest += f" · 계약 미배정 장 {free_n}개 상품 G {loose_g:,}(내부용 · D-445) · 판정 '제외' 묶음 G {out_g:,}" if free_n else ""
+    on_log(f"{base.aid} 계약 장 {len(gs)}개 G 합 {total:,} · 계정 1장 G {whole:,} · 차이 {total + loose_g + out_g - whole:,}"
+           f"(미배정·제외 포함 · 계약 체결일 기준이라 0 아닐 수 있음 D-473){rest}")
 
 
-def date_notes(cs: CS.Start, groups: dict) -> list:
-    """판정표 밖 배정(D-444·D-447)으로 계약에 든 상품 중 누적 시작이 그 계약 체결일과 다른 것 → [(등록상품ID, 사유, None, None)](D-472 · 조용히 넘기지 않음)."""
-    out = []
-    for doc, pids in groups.items():
-        day = cs.docs.get(doc)
-        for pid in sorted(p for p in pids if day and cs.pday(p) != day):
-            out.append((pid, f"확인 필요 — 계약 {doc[:8]} 배정(판정표 밖 · D-444/D-447)인데 누적 시작 = {cs.pday(pid)}(계약 미배정 날) · "
-                             f"그 계약 체결일 {day} 아님 — 판정표 '상품'에 계약을 넣으면 그 날부터(D-472)", None, None))
-    return out
-
-
-def _account(ctx, acct: str, docs: list, judged: dict, inv: dict, out_dir: Path, held, notes: list, on_log, expose=None,
-             block=(None, {})) -> list:
-    """계정 하나 — 계정 전체 계산(관리 시작 달) → 판정표대로 상품군(판정 없는 상품 = 같은 노출상품 판정 이어받기 D-444) → 계약마다 상품군 위탁정산서.
+def contract_plan(ctx, acct: str, docs: list, judged: dict, inv: dict, held, notes: list, on_log, expose=None,
+                  block=(None, {}), blocked: list | None = None) -> tuple:
+    """계정 하나 → (계정 1장 계산, [(문서ID, ContractAccount)], 계약 미배정 묶음 | None, 판정 '제외' 묶음 | None) — 아직 안 돌림.
+    계정 전체 계산(관리 상품·비율) → 판정표대로 계약 묶음(판정 없는 상품 = 같은 노출상품 판정 이어받기 D-444 · 근거 없음 = 블록 계약금 D-447 →
+    못 정하면 미배정 묶음 D-445).
     expose = 이 계정 {VID: 노출상품ID}(None = 자료 없음 → 이어받기 없음 · 로그 한 줄).
-    block = (이 계정 {VID: 대장 블록 계약금} | None(자료 없음), {만들 계약 문서ID: 계약금액}) — 근거 없는 상품의 계약 배정(D-447).
-    held = 아직 못 만드는 같은 계정 계약(상품 배정에만 씀 · 파일 안 만듦) · 모두 계산해 맞는지 본 뒤에만 파일을 씀.
-    notes = 계정을 막지 않는 확인 필요 줄(판정표 갱신 필요 · 금액 영향 0 인 못 넣은 상품)이 들어감."""
+    block = (이 계정 {VID: 대장 블록 계약금} | None(자료 없음), {만들 계약 문서ID: 계약금액}).
+    held = 아직 못 만드는 같은 계정 계약(상품 배정에만 씀 · 장 안 만듦).
+    notes = 계정을 막지 않는 확인 필요 줄(판정표 갱신 필요 · 미배정 상품)이 들어감.
+    blocked = None(셀독 손 도구) → 판정 없음·관리대장에 없음·결정 대기 = ProductError(그 계정 중단) · 목록(위탁정산서 D-473) → 그 상품을
+    목록에 넣고 미배정 묶음으로(위탁정산서는 막지 않음 · 셀독 단계가 그 계정 셀독 정산서를 막음)."""
     base = _base(ctx, acct)
     vp = vid_pids(base.opt2pid, inv, ctx.periods.get(base.aid) or {})
     all_docs = list(docs) + [d for d in held if d not in docs]
@@ -334,28 +347,39 @@ def _account(ctx, acct: str, docs: list, judged: dict, inv: dict, out_dir: Path,
     free, judged, miss = _by_block(base.aid, no_basis_pids(loose, judged), judged, vp, *block, on_log)
     notes += [(pid, f"{why} · {miss[pid] + ' · ' if pid in miss else ''}계약 미배정 묶음으로 따로 계산(계약별 정산서에서 뺌 · 내부용 · "
                "판정표에 계약을 넣으면 다음 배치부터 그 계약 · D-445)", name, amt) for pid, why, name, amt in loose if pid in free]
+    if blocked is not None:
+        hard = unassigned(managed - free, judged, all_docs)
+        blocked += hard
+        free = free | {x[0] for x in hard}
+        notes += [(pid, f"{why} · 계약 미배정 장으로 따로 계산(내부용 · 셀독 정산서는 판정 뒤 · D-473)", name, amt) for pid, why, name, amt in hard]
     groups = assign(managed - free, judged, all_docs)
-    notes += date_notes(getattr(base, "cs", None) or CS.Start(), groups)     # 시험용 가짜 계정(계약 지도 없음) = 날짜 대조 없음
     out_pids = sorted(p for p in managed if (judged.get(p) or {}).get("판정") == EXCLUDE)
     if out_pids:
         on_log(f"{base.aid} 판정표 '제외' 상품 {len(out_pids)}개(어느 계약에도 안 넣음) {', '.join(out_pids)}")
     rest = managed.difference(*groups.values(), free)                 # 어느 계약에도 안 넣는 상품('제외' · 금액 영향 0) = 자기 몫만 갖고 정산서 없음
     plans = dict(zip([*all_docs, None, UNASSIGNED], plan_parts(base, [*(groups[d] for d in all_docs), rest, free], vp), strict=True))
-    done = []
-    for doc in docs:
-        g = GroupAccount(ctx, acct, groups[doc], base, inv, plans[doc], doc)
-        a = g.run()
-        if g.unmapped:
-            raise SeldocInputError(f"시작 전 중단 — {base.aid} 등록상품을 못 찾는 관리 VID {sorted(g.unmapped)}")
-        done.append((doc, a))
+    accs = [(doc, ContractAccount(ctx, acct, groups[doc], base, inv, plans[doc], doc)) for doc in docs]
+    loose = GroupAccount(ctx, acct, free, base, inv, plans[UNASSIGNED]) if free else None
+    excluded = GroupAccount(ctx, acct, rest, base, inv, plans[None]) if rest and free else None
+    return base, accs, loose, excluded
+
+
+def _account(ctx, acct: str, docs: list, judged: dict, inv: dict, out_dir: Path, held, notes: list, on_log, expose=None,
+             block=(None, {})) -> list:
+    """셀독 손 도구 — 계약마다 위탁정산서 계약 1장(`contract_plan` · D-473) + 계약 미배정 장(내부용) · 모두 계산해 맞는지 본 뒤에만 파일을 씀."""
+    base, accs, loose, excluded = contract_plan(ctx, acct, docs, judged, inv, held, notes, on_log, expose, block)
+    done = [(doc, run_checked(g)) for doc, g in accs]
+    la = run_checked(loose) if loose is not None else None
     made = []
     for doc, a in done:
         dest = group_path(out_dir, base.aid, doc)
         book(ctx, a, dest)
         made.append((base.aid, doc, dest, round(a["pay_m"])))
-    loose_g = _unassigned_book(ctx, acct, free, base, inv, plans[UNASSIGNED], out_dir) if free else 0
-    out_g = round(GroupAccount(ctx, acct, rest, base, inv, plans[None]).run()["pay_m"]) if rest and free else 0
-    _sum_log(base, made, (len(all_docs) - len(docs), len(free), loose_g, out_g), on_log)
+    if la is not None:
+        book(ctx, la, unassigned_path(out_dir, base.aid))
+    out_g = round(excluded.run()["pay_m"]) if excluded is not None else 0
+    sum_log(base, [x[3] for x in made], (len(set(held) - set(docs)), len(loose.g_pids) if loose else 0,
+                                         round(la["pay_m"]) if la else 0, out_g), on_log)
     return made
 
 

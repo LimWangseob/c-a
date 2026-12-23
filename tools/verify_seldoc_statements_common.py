@@ -198,7 +198,7 @@ def _batch_dir(base: Path, judge: dict | None = JUDGE, contracts=CONTRACTS) -> d
     st, gs = base / "위탁", base / "상품군"
     st.mkdir()
     gs.mkdir()
-    make_statement(st / "정산서_가나상사_김가나_ga1_관리상품.xlsx", "가나상사 (대표 김가나)", "ga1", 3_000_000, 1_000_000, 0,
+    make_statement(G.group_path(st, "ga1", DOC_A), "가나상사 (대표 김가나)", "ga1", 3_000_000, 1_000_000, 0,
                    months=[("2026-06", 4_000_000, "끝남")], prods=[("보냉백 YG1", 300, 4_000_000)])
     for doc, done in ((DOC_B1, 1_000_000), (DOC_B2, 2_000_000), (DOC_ZS, 700_000), (DOC_B3, 0)):
         make_statement(G.group_path(gs, "da1", doc), "다라커머스 (대표 이다라)", "da1", done, 0, 0)

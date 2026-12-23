@@ -11,7 +11,8 @@
 - abort = 입력 자체가 없을 때만(셀독 입력 폴더의 판정표·사업자 대응표·계약 DB 사본 없음 · DB '관리대상' 칸 없음 · 날짜 틀림).
 - strict(손 실행 기본) = 예전처럼 막는 사유가 하나라도 있으면 아무 파일도 만들지 않고 abort.
 - 입력 위치 기본 = `<root>\\output\\정산서\\입력_셀독\\`(판정표·대응표·계약 DB 사본 `계약서_정밀분석_DB*.xlsx` 1개) · `seldoc_inputs`·`db` = 덮어쓰기용.
-숫자 계산 없음 — 쿠팡 숫자 = 위탁정산서 결과 파일(D-225 ①) · 개별 판정 = 판정표 파일(D-229).
+숫자 계산 없음 — 쿠팡 숫자 = 위탁정산서 계약 1장 파일(`정산서_{계정ID}_계약_{문서ID}.xlsx` · D-225 ① · D-473 — 계약 1건 계정도) · 개별 판정 = 판정표 파일(D-229).
+배치 = 위탁 단계가 계약 장을 이미 만듦 → 상품군 계산(groups) 안 돎 · 위탁 단계가 판정표로 막은 상품(contract_blocks)이 있는 계정 = 그 계정 계약 전부 건너뜀.
 
 opts: root · seldoc_inputs · db · accounts(없으면 `SS.auto_accounts`) · statements(위탁정산서 결과 폴더) · out · basis · issued ·
       group_statements(상품군 정산서 폴더 · 기본 out\\상품군) · groups(dict = 위탁정산서 인자 managed_output·settle_dir·stats·inputs·
@@ -117,8 +118,9 @@ def _batch(opts: dict) -> dict:
     cons = opts["consignor"] or {}
     if cons.get("abort") or cons.get("state") == "중단" or not cons.get("accounts_dir"):
         raise SS.SeldocInputError(f"{PREFIX}위탁정산서 단계 중단 — {cons.get('abort') or '위탁 결과에 계정별 엑셀 폴더 없음'}")
-    groups = {k: opts[k] for k in BATCH_GROUP_KEYS if opts.get(k)}
-    return {**opts, "statements": cons["accounts_dir"], "groups": groups}     # 계정별 엑셀 = 위탁 결과 안 내부 폴더(D-470)
+    groups = {k: opts[k] for k in BATCH_GROUP_KEYS if opts.get(k)}             # 계약 종료 계정 가리기(_ended)에만 씀
+    return {**opts, "statements": cons["accounts_dir"], "groups": groups, "steps": opts.get("steps") or ("make",),   # 계약 장 = 위탁 결과 안 내부 폴더(D-470 · D-473)
+            "contract_blocks": cons.get("contract_blocks") or {}}
 
 
 def _load(opts: dict):
@@ -164,23 +166,39 @@ def _groups(opts: dict, jobs: list, judge: dict, held: dict, res: _Result, on_lo
 
 
 def _statement(opts: dict, job, made: dict | None) -> Path:
-    if job.split:
-        if made is not None:
-            p = made.get((job.aid, job.contract.doc_id))
-            if p is None:
-                raise SS.SeldocInputError(f"{PREFIX}{job.aid} 계약 {job.contract.doc_id} 상품군 정산서 이번에 못 만듦")
-            return p
-        if opts.get("group_statements") is None:
-            raise SS.SeldocInputError(f"{PREFIX}{job.aid} 계약이 {job.contract.doc_id} 등 여럿 — --group-statements 필요")
-        p = G.group_path(Path(opts["group_statements"]), job.aid, job.contract.doc_id)
-        if not p.is_file():
-            raise SS.SeldocInputError(f"{PREFIX}{job.aid} 계약 {job.contract.doc_id} 상품군 정산서 없음 {p}")
-        return p
+    """그 계약 위탁정산서 계약 1장(D-473) — 이번에 만든 상품군(손 도구 groups) > 계약이 여럿이고 --group-statements 를 줌 = 그 폴더 >
+    위탁정산서 결과 폴더(statements) · 파일 없음 = 그 계약만 건너뜀(옛 계정 1장 파일로 대신하지 않음)."""
+    key = (job.aid, job.contract.doc_id)
+    if job.split and made is not None:
+        if made.get(key) is None:
+            raise SS.SeldocInputError(f"{PREFIX}{job.aid} 계약 {job.contract.doc_id} 상품군 정산서 이번에 못 만듦")
+        return made[key]
+    folder = opts.get("group_statements") if job.split and opts.get("group_statements") is not None else opts.get("statements")
+    if folder is None:
+        raise SS.SeldocInputError(f"{PREFIX}{job.aid} 계약 {job.contract.doc_id} 위탁정산서 폴더를 모름(statements 필요)")
+    p = G.group_path(Path(folder), job.aid, job.contract.doc_id)
+    if not p.is_file():
+        raise SS.SeldocInputError(f"{PREFIX}{job.aid} 계약 {job.contract.doc_id} 위탁정산서 계약 1장 없음 {p}(D-473)")
+    return p
+
+
+def _blocks(opts: dict, jobs: list, held: dict, res: _Result) -> None:
+    """배치(위탁 단계 결과를 읽음)만 — ① 위탁 단계가 판정표로 막은 상품(판정 없음·관리대장에 없음·결정 대기 · D-473) → 그 계정 계약 전부 건너뜀
+    (상품 줄은 위탁 단계가 이미 올림) ② 미확정 같은 계정 계약(held)에 위탁 계약 장이 없음 = 위탁 단계가 그 계약을 몰라 상품을 안 나눔 →
+    계정 전체 숫자를 한 계약에 몰지 않음(SS.Skip.held 규칙 그대로) = 그 계정 계약 건너뜀."""
+    if "contract_blocks" not in opts:
+        return
     st = Path(opts["statements"])
-    found = sorted(st.glob(f"정산서_*_{job.aid}_관리상품.xlsx"))
-    if len(found) != 1:
-        raise SS.SeldocInputError(f"{PREFIX}{job.aid} 위탁정산서 {len(found)}개(1개여야 함) · {st}")
-    return found[0]
+    for j in jobs:
+        miss = [d for d in held.get(j.aid, ()) if not G.group_path(st, j.aid, d).is_file()]
+        if j.split and miss:
+            res.skip(j.aid, j.contract.doc_id, f"{j.aid} 계약 {j.contract.doc_id} 셀독 정산서 못 만듦 — 같은 계정 미확정 계약 "
+                     f"{', '.join(d[:8] for d in miss)} 이 위탁정산서 계약 장에 없음(상품을 그 계약과 못 나눔 · 판정 뒤)")
+    for aid, items in (opts.get("contract_blocks") or {}).items():
+        why = " · ".join(f"{pid} {w}" for pid, w, *_ in items[:3]) + (f" 외 {len(items) - 3}개" if len(items) > 3 else "")
+        for j in jobs:
+            if j.aid == aid:
+                res.skip(aid, j.contract.doc_id, f"{aid} 계약 {j.contract.doc_id} 셀독 정산서 못 만듦 — 계약 상품 판정 막힘 {len(items)}개({why})")
 
 
 def _perf(opts: dict, job, made: dict | None):
@@ -307,6 +325,7 @@ def run_job(opts: dict, on_log=print) -> dict:
     except (SS.SeldocInputError, ValueError, KeyError) as exc:
         return res.out(str(exc) if str(exc).startswith(PREFIX) else f"{PREFIX}{_why(exc)}")
     jobs, held = _plan(opts, people, contracts, judge, res, on_log)
+    _blocks(opts, jobs, held, res)
     made = None
     if (s := stop()) is None and "groups" in steps:
         try:

@@ -26,6 +26,7 @@ from pathlib import Path
 from coupang_analytics import settlement_consignor_gsheet as GS
 from coupang_analytics import settlement_consignor_month as CM
 from coupang_analytics import settlement_statement_context as CTX
+from coupang_analytics import settlement_statement_contracts as CT
 from coupang_analytics import settlement_statement_source as SRC
 
 OUT_DIR = "위탁자정산서"
@@ -63,42 +64,62 @@ def _why(exc: Exception) -> str:
     return f"{exc.__class__.__name__}: {exc}"
 
 
+def _sources(ctx, acct: str) -> list[dict]:
+    """계정 하나 → 월 형식 자료(계약 1장마다 · D-473 · 계약 없는 계정 = 계정 1장 · 계약 1건 = 계정 1장에 그 계약 표시)."""
+    out = []
+    for doc, a in CT.month_accounts(ctx, acct):
+        src = CM.account_source(ctx, acct) if a is None else CM.account_source(ctx, acct, a)
+        src["contract"] = doc
+        out.append(src)
+    return out
+
+
 def build_all(ctx, accts: list[str], month: str, judge: CM.ConsignorJudge, log=print) -> tuple[list[dict], list[tuple]]:
-    """계정 × 판매 달 → ([{account, month, data, failures}], [(계정ID, 달 또는 '', 사유)]) — 계정마다 기존 계산 1번.
+    """계정(계약 1장) × 판매 달 → ([{account, contract, month, data, failures}], [(계정ID, 달 또는 '', 사유)]) — 계약 장마다 기존 계산 1번.
     계정(또는 그 달) 하나의 예외 = 그 계정(달)만 실패 목록에 · 나머지는 계속(계정별 격리)."""
     out, failed = [], []
     for acct in accts:
         try:
-            src = CM.account_source(ctx, acct)
-            months = account_months(src, month)
+            srcs = _sources(ctx, acct)
         except Exception as exc:  # noqa: BLE001 — 계정 하나의 오류 = 그 계정만 실패(사유 보고) · 다른 계정은 계속
             failed.append((SRC.aid_of(acct), "", _why(exc)))
             log(f"❌ {SRC.aid_of(acct)} 위탁자정산서 못 만듦 — {_why(exc)}")
             continue
-        for m in months:
-            try:
-                data = CM.build_month(None, src, m, judge)
-                fails = statement_failures(data)
-            except Exception as exc:  # noqa: BLE001 — 그 달만 실패(사유 보고)
-                failed.append((src["aid"], m, _why(exc)))
-                log(f"❌ {src['aid']} {m} 위탁자정산서 못 만듦 — {_why(exc)}")
-                continue
-            out.append({"account": src["aid"], "month": m, "data": data, "failures": fails})
-            log(f"{'✅' if not fails else '❌'} {src['aid']} {m} 정산 {data['settle_amount']:,} · 확정 전 {data['pending_total']:,}"
-                + (f" · 검산 실패 {len(fails)}" if fails else ""))
+        for src in srcs:
+            _months(src, month, judge, out, failed, log)
     return out, failed
+
+
+def _months(src: dict, month: str, judge: CM.ConsignorJudge, out: list, failed: list, log) -> None:
+    """계약 장(또는 계정 1장) 하나 × 판매 달."""
+    doc = src.get("contract") or ""
+    tag = f"{src['aid']}{' ' + doc[:8] if doc else ''}"
+    for m in account_months(src, month):
+        try:
+            data = CM.build_month(None, src, m, judge)
+            data["contract"] = doc                                   # 계약 1장(D-473 · 빈 칸 = 계정 1장) — 시트 탭 이름
+            fails = statement_failures(data)
+        except Exception as exc:  # noqa: BLE001 — 그 달만 실패(사유 보고)
+            failed.append((src["aid"], m, _why(exc)))
+            log(f"❌ {tag} {m} 위탁자정산서 못 만듦 — {_why(exc)}")
+            continue
+        out.append({"account": src["aid"], "contract": doc, "month": m, "data": data, "failures": fails})
+        log(f"{'✅' if not fails else '❌'} {tag} {m} 정산 {data['settle_amount']:,} · 확정 전 {data['pending_total']:,}"
+            + (f" · 검산 실패 {len(fails)}" if fails else ""))
 
 
 def summary_row(r: dict) -> dict:
     d = r["data"]
-    return {"계정": r["account"], "달": r["month"], "상태": d["status"], "판매 금액": d["lines"][0]["amount"],
+    return {"계정": r["account"], "계약": r.get("contract") or "", "달": r["month"], "상태": d["status"], "판매 금액": d["lines"][0]["amount"],
             "상품 정산액": d["product_subtotal"], "9 반영": d["common"]["total_applied"],
             "10 별도": sum(x["amount"] for x in d["separate"]), "이번 정산 금액": d["settle_amount"],
             "확정 전": d["pending_total"], "검산 실패": r["failures"]}
 
 
 def json_path(out: Path, r: dict) -> Path:
-    return out / OUT_DIR / f"{r['account']}_{r['month'].replace('-', '')}.json"
+    """{계정ID}[_{문서ID 앞 8}]_{YYYYMM}.json — 계약 1장(D-473)이면 문서ID 를 넣음."""
+    doc = (r.get("contract") or "")[:8]
+    return out / OUT_DIR / f"{r['account']}{'_' + doc if doc else ''}_{r['month'].replace('-', '')}.json"
 
 
 def save(results: list[dict], out: Path) -> Path:
@@ -237,11 +258,17 @@ def _sheets(opts: dict, args: CTX.StatementArgs, good: list[dict], skipped: list
     return drawn
 
 
-def issue(id_: str, reason: str, *, account: str = "", month: str = "", product: str = "", amount=None) -> dict:
-    """확인 필요 1건(운용자가 로그 없이 보게 · 레인 A 가 '확인 필요' 탭·상태 카드에 씀) — id = 계정ID 또는 '시트 YYYY-MM' ·
-    account = 정산집계 계정 이름 · contract = 계약(위탁정산서는 계정 단위라 늘 빈 칸) · product = 상품명(있으면) · amount = 금액(있으면 · 원) ·
+def issue(id_: str, reason: str, *, account: str = "", month: str = "", product: str = "", amount=None, contract: str = "") -> dict:
+    """확인 필요 1건(운용자가 로그 없이 보게 · 레인 A 가 '확인 필요' 탭·상태 카드에 씀) — id = 계정ID · '계정ID:상품:등록상품ID' 또는 '시트 YYYY-MM' ·
+    account = 정산집계 계정 이름 · contract = 계약(계약 1장 문서ID · D-473 · 없으면 빈 칸) · product = 상품명(있으면) · amount = 금액(있으면 · 원) ·
     month = 판매 달(있으면) · reason = 사유."""
-    return {"id": id_, "account": account, "contract": "", "month": month, "product": product, "amount": amount, "reason": reason}
+    return {"id": id_, "account": account, "contract": contract, "month": month, "product": product, "amount": amount, "reason": reason}
+
+
+def _contract_issues(st: dict, names: dict) -> list:
+    """계약 1장 확인 필요(D-473) — 판정표 미배정 상품(내부용 장으로) · 판정표 갱신 필요 · 쿠팡 별도 보상 계약 배정 없음."""
+    return [issue(f"{aid}:상품:{pid}" if pid else aid, why, account=names.get(aid, aid), product=f"{pid} {name or ''}".strip(),
+                  amount=amt, contract=doc) for aid, doc, pid, why, name, amt in st.get("contract_issues") or []]
 
 
 def _excluded(results: list, names: dict) -> list:
@@ -270,7 +297,7 @@ def _merge(st: dict, results: list, failed: list, skip: dict, names: dict) -> tu
         x["account"] = names.get(x["id"], x["id"])
     bad = {x["id"] for x in out}
     ok = [aid for aid in st["made_ids"] if aid not in bad]
-    out += _excluded(results, names) + _checked(results, names)
+    out += _excluded(results, names) + _checked(results, names) + _contract_issues(st, names)
     sheet_ok = set(st["made_ids"]) - set(st.get("own_ids") or ()) - {aid for aid, m, _ in failed if not m}
     return ok, out, sheet_ok
 
@@ -312,11 +339,14 @@ def run_job(opts: dict, on_log: Callable[[str], None], *, client_for=None) -> di
         good = [r for r in results if r["account"] in sheet_ok and not r["failures"]]
         drawn = _sheets(opts, args, good, skipped, on_log, client_for)
     on_log(f"위탁정산서 배치 — 성공 {len(ok)}곳 · 확인 필요 {len(skipped)}건 · 파일 {len(files)}개 · 그린 시트 {len(drawn)}개")
-    return _result(ok, skipped, files, None, drawn, accounts_dir=acc)
+    return _result(ok, skipped, files, None, drawn, accounts_dir=acc, blocks=st.get("contract_blocks") or {})
 
 
-def _result(ok: list, skipped: list, files: list, abort: str | None, drawn: dict | None = None, *, accounts_dir: str | None = None) -> dict:
-    """accounts_dir = 계정별 엑셀 폴더(④ 셀독 단계·차이 비교가 읽음 · 엑셀 못 만들고 중단 = None)."""
+def _result(ok: list, skipped: list, files: list, abort: str | None, drawn: dict | None = None, *, accounts_dir: str | None = None,
+            blocks: dict | None = None) -> dict:
+    """accounts_dir = 계정별·계약별 엑셀 폴더(④ 셀독 단계·차이 비교가 읽음 · 엑셀 못 만들고 중단 = None) ·
+    contract_blocks = {계정ID: [(등록상품ID, 사유, 상품명, 금액)]} 판정표가 막는 상품(셀독 단계가 그 계정 셀독 정산서를 막음 · D-473)."""
     drawn = drawn or {}
     return {"ok": ok, "skipped": skipped, "files": files, "abort": abort,
-            "sheet": drawn[max(drawn)] if drawn else None, "sheets": dict(drawn), "accounts_dir": accounts_dir}
+            "sheet": drawn[max(drawn)] if drawn else None, "sheets": dict(drawn), "accounts_dir": accounts_dir,
+            "contract_blocks": dict(blocks or {})}

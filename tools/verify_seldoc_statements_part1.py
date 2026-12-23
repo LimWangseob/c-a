@@ -187,7 +187,7 @@ def test_cli() -> None:
         st, gs, out = base / "위탁", base / "상품군", base / "out"
         st.mkdir()
         gs.mkdir()
-        make_statement(st / "정산서_가나상사_김가나_ga1_관리상품.xlsx", "가나상사 (대표 김가나)", "ga1", 3_000_000, 1_000_000, 0,
+        make_statement(G.group_path(st, "ga1", DOC_A), "가나상사 (대표 김가나)", "ga1", 3_000_000, 1_000_000, 0,
                        months=[("2026-06", 4_000_000, "끝남")], prods=[("보냉백 YG1", 300, 4_000_000)])
         make_statement(st / "정산서_다라커머스_이다라_da1_관리상품.xlsx", "다라커머스 (대표 이다라)", "da1", 9, 9, 0)
         for doc, done in ((DOC_B1, 1_000_000), (DOC_B2, 2_000_000), (DOC_ZS, 700_000)):
@@ -257,6 +257,7 @@ def test_batch_shape() -> None:
 def test_batch_isolate() -> None:
     """판정 없는 계약 1건·규칙 밖 후보·결정 대기·위탁정산서 없음 → 그 계약만 skipped · 나머지 생성(strict 손 실행 = 아무것도 안 만듦)."""
     from coupang_analytics import statement_jobs_seldoc as JOB
+    from coupang_analytics import settlement_seldoc_groups as G
     judge = json.loads(json.dumps(JUDGE))
     del judge["계약"][DOC_B3]                                                 # da1 계약 하나 판정 없음
     with tempfile.TemporaryDirectory() as d:
@@ -276,7 +277,7 @@ def test_batch_isolate() -> None:
         res = JOB.run_job(opts, lambda _m: None)
         why = _reasons(res)
         assert "소유자 결정 대기(규칙 밖 유형 확정)" in why["ga1:eeeeeeee-0000-0000-0000-000000000001"], why
-        assert "상품군 정산서 없음" in why[f"ga1:{DOC_A}"], why                     # 위탁정산서(계정 전체)로 만들지 않음
+        assert "위탁정산서 계약 1장 없음" in why[f"ga1:{DOC_A}"], why                     # 위탁정산서(계정 전체)로 만들지 않음
         assert len(res["files"]) == 4 and all("가나" not in Path(f).name for f in res["files"]), res
     # 판정표 '확인 필요' + 결정대기 = '확인 필요 — 소유자 결정 대기(항목)' 로 건너뜀 · 결정대기 없는 '확인 필요' = 알림만(예전처럼 뺌)
     judge = json.loads(json.dumps(JUDGE))
@@ -284,13 +285,13 @@ def test_batch_isolate() -> None:
     judge["계약"][DOC_B3] = {"계정ID": "da1", "판정": "확인 필요", "근거": "계정 매칭 불확실"}
     with tempfile.TemporaryDirectory() as d:
         opts = _batch_dir(Path(d), judge)
-        os_ = Path(opts["statements"]) / "정산서_가나상사_김가나_ga1_관리상품.xlsx"
+        os_ = G.group_path(Path(opts["statements"]), "ga1", DOC_A)
         os_.unlink()                                                          # ga1 위탁정산서 없음(정산 받기 실패 계정) = ga1 만 건너뜀
         res = JOB.run_job(opts, lambda _m: None)
         why = _reasons(res)
         assert why[f"da1:{DOC_ZS}"].startswith("확인 필요 — 소유자 결정 대기(투자형 양식)"), why
         assert why[f"da1:{DOC_B3}"].startswith("확인 필요 — ") and "계정 매칭 불확실" in why[f"da1:{DOC_B3}"], why
-        assert "위탁정산서 0개" in why[f"ga1:{DOC_A}"], why
+        assert "위탁정산서 계약 1장 없음" in why[f"ga1:{DOC_A}"], why
         assert _dates(res["files"]) == {"2026-03-27": 1_000_000, "2026-06-09": 2_000_000}, res
         strict = JOB.run_job({**opts, "strict": True, "out": Path(d) / "o2"}, lambda _m: None)
         assert strict["abort"] and strict["files"] == [], strict              # 결정 대기·위탁정산서 없음 = 손 실행은 중단

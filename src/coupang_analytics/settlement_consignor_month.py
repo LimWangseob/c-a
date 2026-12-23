@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from coupang_analytics import settlement_ledger as SL
@@ -97,9 +97,10 @@ def lines_2025(led, aid: str) -> list:
     return out
 
 
-def account_source(ctx, acct: str) -> dict:
-    """계정 하나 — 기존 위탁정산서 계산(Account.run)을 돌려 한 달 정산서에 필요한 중간값(샘플 s01 extract 와 같은 내용 + 지급 줄 공제 항목)."""
-    a = Account(ctx, acct)
+def account_source(ctx, acct: str, a: Account | None = None) -> dict:
+    """계정 하나 — 기존 위탁정산서 계산(Account.run)을 돌려 한 달 정산서에 필요한 중간값(샘플 s01 extract 와 같은 내용 + 지급 줄 공제 항목).
+    a = 안 돌린 계산 객체(계약 1장 `settlement_seldoc_groups.ContractAccount` · D-473) · None = 계정 1장."""
+    a = Account(ctx, acct) if a is None else a
     a.run()
     lines, _dup = AC.payout_lines(ctx.led, a.aid, a.L)
     if len(lines) != len(a.line_info):
@@ -118,7 +119,8 @@ def account_source(ctx, acct: str) -> dict:
         "ads": (pa, bill, sorted(have)), "ad_bills": AC.ad_bills(ctx.base, acct), "ad_progress": AC.ad_progress(ctx.base, acct), "milk_files": AC.milk_totals(ctx.base, acct), "v": a.v, "add": a.add, "periods": a.periods, "inventory": inv,
         "daily": a.daily, "orders": orders, "files": a.files, "cstart": a.cs,
         "late": a.cut.late() if a.cut else {},     # {등록상품ID: 계약 달} 늦게 시작하는 계약 상품(D-472 · 그 달 앞 월 정산서 = 관리 밖)
-        "u": [tuple(x) for x in a.u], "extras": ctx.extras.get(a.aid, []), "L_gen": dict(a.L["gen"]),
+        "u": [tuple(x) for x in a.u], "extras": a.extra_rows(), "L_gen": dict(a.L["gen"]),
+        "contract": getattr(a, "g_doc", ""), "pids": set(a.g_pids) if hasattr(a, "g_pids") else None,     # 계약 1장(D-473) · None = 계정 1장
         "pur": dict(a.pur), "wconf": {k: tuple(v) for k, v in a.wconf.items()}, "own_judge": ctx.own_judge.get(a.aid, {}),
     }
 
@@ -142,6 +144,14 @@ def _resolve(ctx, account) -> dict:
     return account_source(ctx, hit[0])
 
 
+def contract_judge(judge: ConsignorJudge, src: dict) -> ConsignorJudge:
+    """계약 1장(D-473 · src 'pids' = 그 계약 상품) = 관리 상품 추가 판정을 그 계약 상품만으로 좁힌 사본 · 계정 1장 = 그대로."""
+    if src.get("pids") is None:
+        return judge
+    aid, keep = src["aid"], src["pids"]
+    return replace(judge, added={**judge.added, aid: [x for x in judge.added.get(aid, []) if str(x["등록상품ID"]) in keep]})
+
+
 def drop_late(st: MonthState) -> None:
     """계약서별(D-472) — 그 상품 계약 달이 이 달 뒤 = 이 달 관리 밖(관리 상품·옵션 판정에서 뺌 · 판매는 자료 보기에서 이미 계약 전 결제) ·
     MonthState 를 만든 바로 뒤(계산 전) 한 번(옛 MonthState._late · 계산 파일 MI B 유지로 옮김 · 동작 같음)."""
@@ -157,7 +167,8 @@ def build_month(ctx, account, month: str, judge: ConsignorJudge) -> dict:
     """계정 1개 × 판매 달 1개 → 정산서 자료 dict(키 = 샘플 data_*.json 과 같음).
     account = 계정 이름('이름-사업자-계정ID')·계정ID 또는 `account_source()` 결과(여러 달을 부를 때 한 번만 계산) · ctx = 정산서 공통 자료
     (`settlement_statement_context.load` · account 가 source 면 None 가능)."""
-    st = MonthState(_resolve(ctx, account), month, judge)
+    src = _resolve(ctx, account)
+    st = MonthState(src, month, contract_judge(judge, src))
     drop_late(st)
     sales(st)
     settle_by_channel(st)

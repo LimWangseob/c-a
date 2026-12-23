@@ -258,7 +258,7 @@ def safe_name(s: str) -> str:
 
 
 SUM_HDR = ["사업자", "대표자", "계정ID", "관리 상품 범위", "관리 판매금액", "관리 쿠팡 정산금액", "관리 지급액", "입금 완료", "입금 예정", "보류",
-           "상품 모르는 배송비", "우대수수료 환급", "추가지급", "계정 전체 정산금액", "정산 100% 일치(계정)", "불일치 사유"]
+           "상품 모르는 배송비", "우대수수료 환급", "추가지급", "계정 전체 정산금액", "정산 100% 일치(계정)", "불일치 사유", "계약"]
 
 
 def summary_row(a: dict, v: dict) -> list:
@@ -267,21 +267,24 @@ def summary_row(a: dict, v: dict) -> list:
             v["pay"], v["지급 완료"], v["예정"], v["보류"],
             round(a["ship"]["확인 필요"][1]), round(a["fav"][0]) if a["fav"] else "자료 없음",
             round(a["addm"][0]) if a["add"]["상태"] == "있음" else a["add"]["상태"], round(a["settle_all"]),
-            "일치" if a["ok"] else "불일치", " · ".join(a["why"])]
+            "일치" if a["ok"] else "불일치", " · ".join(a["why"]), a.get("contract") or ""]     # 계약 = 계약 1장 문서ID(D-473 · 빈 칸 = 계정 1장)
 
 
-def summary_book(ctx, res: list, skipped: list) -> Path:
-    """전체 요약(위탁 계정 + '(정산서 없음)') · 우리 사업자 시트 — 파일 이름 날짜 = 발행일."""
+def summary_book(ctx, res: list, skipped: list, inner: list | None = None) -> Path:
+    """전체 요약(위탁 계정·계약 장 + '(정산서 없음)') · 우리 사업자 시트 · 계약 미배정 장(내부용 · D-473) — 파일 이름 날짜 = 발행일."""
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "전체 요약"
     rows = [r for r, own in res if not own]
     table_rows = rows + [["(정산서 없음)", *r[1:]] for r in skipped if r[0] not in SRC.OWN_BUSINESSES]
     wb.remove(ws)
-    table(wb, "전체 요약", SUM_HDR, table_rows, (22, 10, 14, 26, 14, 14, 14, 14, 14, 10, 30, 12, 12, 12, 16, 12, 60), money_from=4,
+    table(wb, "전체 요약", SUM_HDR, table_rows, (22, 10, 14, 26, 14, 14, 14, 14, 14, 10, 30, 12, 12, 12, 16, 12, 60, 12), money_from=4,
           note=f"위탁 계정 · 관리 상품만 · 장부 기준일 {ctx.basis} · '(정산서 없음)' = 계약 종료(관리대장에 계정 없음 · D-427) · "
           f"정산 100% 일치 = 계정 전체 금액이 쿠팡 정산 리포트·지급 내역·보류 목록과 원 단위로 맞음(D-083).")
     table(wb, "우리 사업자(통보 제외)", SUM_HDR, [r for r, own in res if own], [14] * len(SUM_HDR), money_from=4)
+    if inner:
+        table(wb, "계약 미배정(내부용)", SUM_HDR, inner, [14] * len(SUM_HDR), money_from=4,
+              note="계약 2건 이상 계정에서 판정표가 어느 계약에도 넣지 않은 관리 상품(내부용 · 위탁자·계약자에게 안 나감 · D-445 ① · D-473).")
     dest = ctx.out / f"전체_위탁정산서_관리상품_{date.fromisoformat(ctx.issued):%y%m%d}.xlsx"
     wb.save(dest)
     return dest

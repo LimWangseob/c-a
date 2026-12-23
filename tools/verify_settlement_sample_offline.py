@@ -241,7 +241,7 @@ def test_real_kit_wiring() -> None:
     for f in (CM.account_source, CM.build_month, CM.sale_months, CM.load_judge, DED.account, SH.shown, BK.summary_row, SRC.aid_of, CTX.load):
         assert callable(f)
     assert list(inspect.signature(CM.build_month).parameters) == ["ctx", "account", "month", "judge"]
-    assert len(BK.SUM_HDR) == 16 and BK.SUM_HDR[2] == "계정ID"
+    assert len(BK.SUM_HDR) == 17 and BK.SUM_HDR[2] == "계정ID" and BK.SUM_HDR[16] == "계약"
     names = {f.name for f in __import__("dataclasses").fields(CTX.StatementArgs)}
     assert names == set(S.ARG_PATHS) | set(S.ARG_TEXT) | {"out", "only"}, names
     try:

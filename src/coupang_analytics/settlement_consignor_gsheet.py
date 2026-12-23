@@ -148,7 +148,9 @@ def month_label(d: dict) -> str:
 
 
 def tab_title(d: dict) -> str:
-    return f"{month_label(d)} {d['ceo']} ({d['account']})"
+    """탭 이름 — 계약 1장(D-473)이면 문서ID 앞 8 자리를 붙여 같은 계정 두 계약이 겹치지 않게."""
+    doc = (d.get("contract") or "")[:8]
+    return f"{month_label(d)} {d['ceo']} ({d['account']}{' · 계약 ' + doc if doc else ''})"
 
 
 def plan_tabs(ds: list[dict]) -> list[TabPlan]:

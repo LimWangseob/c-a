@@ -383,7 +383,7 @@ def fake_statement_layer(out: Path, accts: list[str], bad: set, none: frozenset 
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(f"정산서 {a['aid']}", encoding="utf-8")
 
-    def summary_book(ctx, res, skipped):
+    def summary_book(ctx, res, skipped, inner=None):
         p = ctx.out / "전체_합성.xlsx"
         p.write_text(f"{len(res)}/{len(skipped)}", encoding="utf-8")
         return p

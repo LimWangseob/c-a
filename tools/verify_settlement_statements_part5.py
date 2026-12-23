@@ -3,7 +3,8 @@
 
 기대값 = 소유자 답·통제 해석에서 뽑음(코드에서 뽑지 않음): ① 계약서 = 판정표 '대상' 계약 전부(DB 관리대상 여부 무관) · 상품 = 배정 계약 체결일부터 ·
 계약 미배정·제외 상품 = 가장 이른 체결일부터 ② 대상 계약 체결일이 DB 에 없으면 자르지 않고 표시 ③ 날짜가 하나뿐이면 D-471 그대로
-④ 월 단위 자료(광고·밀크런·등록 비율·비용 리포트·월 정산서) = 그 상품 계약 달 통째로 · 계약 달 앞 = 관리 밖 ⑤ 판정표 밖 배정 상품 날짜 다름 = 확인 필요.
+④ 월 단위 자료(광고·밀크런·등록 비율·비용 리포트·월 정산서) = 그 상품 계약 달 통째로 · 계약 달 앞 = 관리 밖 ·
+D-473 계약 1장(소유자 21:51·22:29·22:41) = 계약마다 장 · 그 계약 체결일 기준 · 상품 0건 계약 = 실적 0 장 · 미배정 = 내부용 1장 · 계약 없는 계정 = 계정 1장.
 실행은 verify_settlement_statements_offline.py 하나로 한다(게이트 목록도 그 파일).
 """
 from __future__ import annotations
@@ -106,15 +107,172 @@ def test_d472_month_rules() -> None:
     print("test_d472_month_rules OK")
 
 
-def test_d472_group_date_notes() -> None:
-    """⑤ 판정표 밖 배정(D-444·D-447)으로 계약에 든 상품의 누적 시작이 그 계약 체결일과 다름 = 확인 필요 한 줄(막지 않음 · 조용히 넘기지 않음)."""
+def test_d473_contract_account() -> None:
+    """D-473 ① 계약 장 = 그 계약 체결일 기준(누적 시작·지급 줄·밀크런 창·월 정산서 첫 달) · 이 계약 상품만 · 별도 보상(상품 구분 없음) 없음 ·
+    관리 시작 달 = 그 계약 상품 첫 판매 달(계정 값 고정 안 함 · 소유자 22:29 '공제는 계약일 기준') · DB 날짜 없는 계약 = 자르지 않고 표시."""
     from coupang_analytics import settlement_contract_start as CS
     from coupang_analytics import settlement_seldoc_groups as G
-    st = CS.Start("2026-03-02", "시험", {"P2": "2026-05-14"}, {"dA": "2026-03-02", "dB": "2026-05-14"})
-    got = G.date_notes(st, {"dA": {"P1"}, "dB": {"P2", "P9"}})
-    assert [x[0] for x in got] == ["P9"] and "2026-03-02" in got[0][1] and "2026-05-14" in got[0][1], got
-    st2 = CS.Start("2026-03-02", "시험", {"P2": "2026-05-14"}, {"dA": "2026-03-02", "dB": "2026-05-14"}, {"P2": {"문서ID": "dB"}})
-    inh = CS.inherited(st2, {"P2", "P9"}, {"v2": "P2", "v9": "P9"}, {"v2": "E1", "v9": "E1"})       # 같은 노출상품 = 판정 이어받음(D-444)
-    assert inh.pday("P9") == "2026-05-14" and G.date_notes(inh, {"dB": {"P2", "P9"}}) == [], inh.pdays
-    assert CS.inherited(st2, {"P2", "P9"}, {"v2": "P2", "v9": "P9"}, None).pday("P9") == "2026-03-02"     # 노출상품ID 자료 없음 = 이어받기 없음
-    print("test_d472_group_date_notes OK")
+    acs = CS.Start("2026-03-02", "시험", {"P2": "2026-05-14"}, {"dA": "2026-03-02", "dB": "2026-05-14", "dC": ""}, {"P2": {"문서ID": "dB"}})
+    ctx = SimpleNamespace(cstart={"x1": acs}, cstart_notes=[], extras={"x1": [{"금액": 5}]})
+    base = SimpleNamespace(cs=acs)
+    b = G.ContractAccount(ctx, "가-상회-x1", {"P2"}, base, {}, None, "dB")
+    assert (b.cs.day, b.cs.docs, b.cs.pdays, b.cs.month) == ("2026-05-14", {"dB": "2026-05-14"}, {}, "2026-05"), b.cs
+    assert b.cs.pday("P9") == "2026-05-14" and b.cs.prods == acs.prods and "계약 dB 체결일 2026-05-14" in b.cs.how, b.cs.how
+    assert b.extra_rows() == [] and G.Account(ctx, "가-상회-x1").extra_rows() == [{"금액": 5}]
+    c = G.ContractAccount(ctx, "가-상회-x1", set(), base, {}, None, "dC")
+    assert c.cs.day == "" and "계약일 없음" in c.cs.how, c.cs
+    b.mmon, b.by_m, b.raw_s, b.raw_l, b.upend, b.line_info = {"202605": [100.0, 90.0]}, {}, {"2026-05": 100.0}, {}, {}, []
+    b.g_base = SimpleNamespace(start="2026-01", fs="2026-01", active=["2026-01"])
+    b._start()
+    assert (b.start, b.fs) == ("2026-05", "2026-05"), (b.start, b.fs)
+    print("test_d473_contract_account OK")
+
+
+def _plan(blocked):
+    """계약 3건(dA·dB·상품 0건 dC) 계정 — P1→dA · P2→dB · P3 근거 없음 · P4 판정 없음."""
+    from coupang_analytics import settlement_contract_start as CS
+    from coupang_analytics import settlement_seldoc_groups as G
+    acs = CS.Start("2026-03-02", "시험", {"P2": "2026-05-14"}, {"dA": "2026-03-02", "dB": "2026-05-14", "dC": "2025-07-24"})
+    ctx = SimpleNamespace(cstart={"x1": acs}, cstart_notes=[], periods={}, extras={})
+    opt = {"o1": "P1", "o2": "P2", "o3": "P3", "o4": "P4"}
+    base = SimpleNamespace(aid="x1", sc="관리대장 상품", plan_in=None, opt2pid=opt, vids=set(opt), vid_name={}, mnames=set(), marks={},
+                           result={"mpids": set(opt.values()), "pay_m": 0}, cs=acs)
+    judged = {"P1": {"문서ID": "dA"}, "P2": {"문서ID": "dB"}, "P3": {"판정": "확인 필요", "사유": "품목 근거 없음"}}
+    real = G._base, G.ledger_pids
+    G._base, G.ledger_pids = (lambda _c, _a: base), (lambda *_a: {"P1", "P2", "P3", "P4"})
+    notes, logs = [], []
+    try:
+        return G.contract_plan(ctx, "가-상회-x1", ["dC", "dA", "dB"], judged, {}, (), notes, logs.append, None, (None, {}), blocked), notes
+    finally:
+        G._base, G.ledger_pids = real
+
+
+def test_d473_contract_plan() -> None:
+    """D-473 ② 계약 장 = 판정표 대상 계약마다(상품 0건 옛 계약 = 실적 0 장 · 소유자 22:29 '옛 계약 실적 0 그대로') · 계약 미배정(근거 없음·판정 없음) =
+    내부용 1장 · 위탁정산서는 판정 없음으로 막지 않음(셀독은 blocks 로 막음) · 셀독 손 도구(blocked=None) = 예전처럼 중단."""
+    from coupang_analytics import settlement_seldoc_groups as G
+    from coupang_analytics.settlement_seldoc_source import ProductError
+    blocked: list = []
+    (base, accs, loose, ex), notes = _plan(blocked)
+    assert [(d, type(g).__name__, sorted(g.g_pids)) for d, g in accs] == [
+        ("dC", "ContractAccount", []), ("dA", "ContractAccount", ["P1"]), ("dB", "ContractAccount", ["P2"])], accs
+    assert [g.cs.day for _d, g in accs] == ["2025-07-24", "2026-03-02", "2026-05-14"]
+    assert type(loose).__name__ == "GroupAccount" and loose.g_pids == {"P3", "P4"} and ex is None, loose
+    assert [x[0] for x in blocked] == ["P4"] and "판정 없음" in blocked[0][1], blocked
+    assert {x[0] for x in notes} >= {"P3", "P4"} and all("미배정" in x[1] for x in notes if x[0] in ("P3", "P4")), notes
+    try:
+        _plan(None)
+        raise AssertionError("셀독 손 도구 = 판정 없음 중단")
+    except ProductError as exc:
+        assert "P4" in str(exc)
+    assert G.unassigned_path(Path("o"), "x1").name == "정산서_x1_계약미배정.xlsx"
+    print("test_d473_contract_plan OK")
+
+
+def test_d473_statements_run() -> None:
+    """D-473 ③ 위탁정산서 입구 — 계약 2건 계정 = 계약 파일 2개 + 미배정 내부용 1개 · 전체 엑셀 줄 = 계약 장(미배정 = 내부용 시트) ·
+    계약 없는 계정 = 계정 1장 그대로 · 막는 상품·확인 필요 줄 = 결과에 · 만든 계정ID 는 한 번."""
+    import contextlib
+    import io
+
+    from verify_settlement_statements_part3 import fake_statement_layer, touch_inputs
+
+    from coupang_analytics import settlement_statement_context as CTX
+    from coupang_analytics import settlement_statement_contracts as CT
+    from coupang_analytics import settlement_statements as ST
+
+    def a(aid, doc=""):
+        return {"aid": aid, "info": {"사업자": f"상회{aid}", "대표자": "합성"}, "contract": doc, "ship_stats": 0, "scope": "관리대장 상품",
+                "ship": {"관리": (0, 0), "제외": (0, 0), "확인 필요": (0, 0)}}
+
+    def sheets(ctx, acct, on_log=print):
+        if not acct.endswith("a1"):
+            return CT.Sheets()
+        return CT.Sheets([("dA", a("a1", "dA")), ("dB", a("a1", "dB"))], a("a1"), [("a1", "", "P4", "판정 없음 · 미배정", "x", 5)],
+                         [("P4", "판정 없음", "x", 5)])
+    seen: dict = {}
+
+    def summary_book(ctx, res, skipped, inner=None):
+        seen.update(res=res, inner=inner)
+        p = ctx.out / "전체_합성.xlsx"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("x", encoding="utf-8")
+        return p
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        touch_inputs(base / "입력")
+        args = CTX.StatementArgs(out=base / "출력", managed_output=base, settle_dir=base, stats=base / "x.xlsx", basis="2026-12-23",
+                                 inputs=base / "입력", issued="2026-12-23")
+        real = CT.sheets, ST.summary_book
+        with fake_statement_layer(args.out, ["가-상회-a1", "나-상회-b2"], bad=set()), contextlib.redirect_stdout(io.StringIO()):
+            CT.sheets, ST.summary_book = sheets, summary_book
+            try:
+                got = ST.run(args, accounts_dir=base / "acc")
+            finally:
+                CT.sheets, ST.summary_book = real
+        names = sorted(p.name for p in (base / "acc").iterdir())
+        assert names == ["정산서_a1_계약_dA.xlsx", "정산서_a1_계약_dB.xlsx", "정산서_a1_계약미배정.xlsx", "정산서_상회b2_합성_b2_관리상품.xlsx"], names
+        assert got["made_ids"] == ["a1", "b2"] and got["made"] == 3 and len(seen["inner"]) == 1, got
+        assert got["contract_blocks"] == {"a1": [("P4", "판정 없음", "x", 5)]} and got["contract_issues"][0][2] == "P4", got
+    print("test_d473_statements_run OK")
+
+
+def test_d473_batch_keys() -> None:
+    """D-473 ④ 배치 — 월 형식 json·시트 탭 = 계약 키 · 셀독 단계 = 위탁 계약 장만 읽음(옛 계정 1장 파일로 대신 안 함 · 폴백 없음) ·
+    판정표가 막은 계정·미확정 같은 계정 계약 = 그 계정 셀독 정산서 건너뜀 · 전체 엑셀 끝 칸 = 계약."""
+    from coupang_analytics import settlement_consignor_gsheet as GS
+    from coupang_analytics import settlement_seldoc_groups as G
+    from coupang_analytics import settlement_statement_book as BK
+    from coupang_analytics import statement_jobs_consignor as J
+    from coupang_analytics import statement_jobs_seldoc as JOB
+    assert BK.SUM_HDR[-1] == "계약" and len(BK.SUM_HDR) == 17
+    assert J.json_path(Path("o"), {"account": "a1", "contract": "dA123456789", "month": "2026-11"}).name == "a1_dA123456_202611.json"
+    assert J.json_path(Path("o"), {"account": "a1", "month": "2026-11"}).name == "a1_202611.json"
+    d = {"period_start": "2026-11-01", "ceo": "합성", "account": "a1"}
+    assert GS.tab_title({**d, "contract": "dA123456789"}) != GS.tab_title({**d, "contract": "dB123456789"}) and "계약 dA123456" in GS.tab_title({**d, "contract": "dA123456789"})
+    assert J.issue("a1", "x", contract="dA")["contract"] == "dA"
+    from coupang_analytics import settlement_consignor_month as CM
+    jd = CM.ConsignorJudge(added={"a1": [{"등록상품ID": "P1"}, {"등록상품ID": "P2"}]})
+    assert CM.contract_judge(jd, {"aid": "a1", "pids": {"P2"}}).added["a1"] == [{"등록상품ID": "P2"}], "관리 상품 추가 판정 = 그 계약 상품만"
+    assert CM.contract_judge(jd, {"aid": "a1", "pids": None}) is jd and jd.added["a1"][0]["등록상품ID"] == "P1"
+    opts = JOB._batch({"consignor": {"accounts_dir": "acc", "contract_blocks": {"a1": [("P4", "판정 없음", "x", 5)]}}, "managed_output": "m"})
+    assert opts["steps"] == ("make",) and opts["statements"] == "acc" and opts["contract_blocks"]["a1"], opts
+    with tempfile.TemporaryDirectory() as t:
+        st = Path(t)
+        job = SimpleNamespace(aid="a1", split=True, contract=SimpleNamespace(doc_id="dA"))
+        try:
+            JOB._statement({"statements": st}, job, None)
+            raise AssertionError("계약 장 없음 = 그 계약만 건너뜀")
+        except JOB.SS.SeldocInputError as exc:
+            assert "계약 1장 없음" in str(exc)
+        G.group_path(st, "a1", "dA").write_text("x", encoding="utf-8")
+        assert JOB._statement({"statements": st}, job, None) == G.group_path(st, "a1", "dA")
+        res = JOB._Result()
+        jobs = [job, SimpleNamespace(aid="b2", split=True, contract=SimpleNamespace(doc_id="dX"))]
+        JOB._blocks({"statements": st, "contract_blocks": {"a1": [("P4", "판정 없음", "x", 5)]}}, jobs, {"b2": ["dH"]}, res)
+        assert sorted(x["id"] for x in res.skipped) == ["a1:dA", "b2:dX"], res.skipped
+        assert "판정 막힘" in res.skipped[1]["reason"] or "판정 막힘" in res.skipped[0]["reason"]
+        res2 = JOB._Result()
+        JOB._blocks({"statements": st}, jobs, {"b2": ["dH"]}, res2)
+        assert res2.skipped == [], "손 도구(위탁 결과 없음) = 예전 그대로"
+    print("test_d473_batch_keys OK")
+
+
+def test_d473_fav_unknown_hold() -> None:
+    """D-473 월 형식 10 — 상품 모르는 주문 우대수수료 환급(계정 전체 금액 · D-241 ②) = 계약 장(계약 2건 이상)마다 넣으면 중복 →
+    계약 장에는 안 넣고 확인 필요 줄 · 계정 1장(pids None) = 예전 그대로 계정 전체 금액."""
+    from coupang_analytics import settlement_consignor_month_sep as SEP
+
+    def st(pids):
+        fav = {"rows": [{"orderId": "o1", "refundAmount": 100}, {"orderId": "o9", "refundAmount": 40}], "totalCount": 2}
+        d = {"v": {"favorable": {"k": fav}}, "add": {"줄": []}, "extras": [], "pids": pids}
+        return SimpleNamespace(d=d, mk="k", m="2026-11", basis="2026-11-30", order_pids={"o1": {"P1"}}, is_m=lambda p: p == "P1",
+                               is_mv={}, j=[])
+    one = st(None)
+    SEP.separate(one)
+    assert [round(v) for _, v in one.sep] == [100, 40, 0] and one.sep_hold == [] and len(one.fav_rows) == 2, one.sep
+    two = st({"P1"})
+    SEP.separate(two)
+    assert [round(v) for _, v in two.sep] == [100, 0, 0], two.sep
+    assert len(two.fav_rows) == 1 and "40원" in two.sep_hold[0] and "확인 필요" in two.sep_hold[0], two.sep_hold
+    print("test_d473_fav_unknown_hold OK")

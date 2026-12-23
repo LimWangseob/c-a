@@ -342,6 +342,10 @@ class AccountBase:
         self.prows = cut.prows(h, self.prows, CS.pre_amounts(SS._order_rows(self.files, []), cut), self.opt2pid)
         self.daily, self.periods, self.orders = cut.daily(self.daily), cut.periods(self.periods), cut.orders(self.orders)
 
+    def extra_rows(self) -> list:
+        """쿠팡 별도 보상 줄(상품 구분 없음 · 입력 `쿠팡_별도보상.json`) — 계정 1장 = 그 계정 것 전부(계약 여럿인 계정의 계약 장 = 없음 D-473)."""
+        return self.ctx.extras.get(self.aid, [])
+
     def is_mv(self, v: str) -> bool:
         return v in self.vids or self.vid_name.get(v) in self.mnames or self.marks.get(self.opt2pid.get(v, "")) == "관리"
 
