@@ -117,6 +117,7 @@ def account_source(ctx, acct: str) -> dict:
         "prows": [dict(zip(ctx.st["data"]["상품별 월별"][0], row)) for row in a.prows], "rg_cost_rows": _rows_of(ctx, STATS_COST, acct),
         "ads": (pa, bill, sorted(have)), "ad_bills": AC.ad_bills(ctx.base, acct), "ad_progress": AC.ad_progress(ctx.base, acct), "milk_files": AC.milk_totals(ctx.base, acct), "v": a.v, "add": a.add, "periods": a.periods, "inventory": inv,
         "daily": a.daily, "orders": orders, "files": a.files, "cstart": a.cs,
+        "late": a.cut.late() if a.cut else {},     # {등록상품ID: 계약 달} 늦게 시작하는 계약 상품(D-472 · 그 달 앞 월 정산서 = 관리 밖)
         "u": [tuple(x) for x in a.u], "extras": ctx.extras.get(a.aid, []), "L_gen": dict(a.L["gen"]),
         "pur": dict(a.pur), "wconf": {k: tuple(v) for k, v in a.wconf.items()}, "own_judge": ctx.own_judge.get(a.aid, {}),
     }

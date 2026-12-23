@@ -24,6 +24,8 @@ from verify_settlement_statements_part3 import (  # noqa: E402
     test_t198_fixed_fee_month_old)
 from verify_settlement_statements_part4 import (  # noqa: E402
     test_d471_contract_cut, test_d471_month_pay_check, test_d471_month_statements, test_d471_payout_lines, test_d471_rg_paid_column, test_d471_sources)
+from verify_settlement_statements_part5 import (  # noqa: E402
+    test_d472_cut_by_product, test_d472_group_date_notes, test_d472_month_rules, test_d472_sources)
 
 
 def main() -> int:
@@ -65,6 +67,10 @@ def main() -> int:
     test_d471_month_statements()
     test_d471_month_pay_check()
     test_d471_rg_paid_column()
+    test_d472_sources()
+    test_d472_cut_by_product()
+    test_d472_month_rules()
+    test_d472_group_date_notes()
     test_scope_judge()
     test_status_split_pending_rest()
     test_t130_cfs_periods()

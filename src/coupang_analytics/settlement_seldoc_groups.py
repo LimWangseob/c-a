@@ -11,12 +11,15 @@ D-155 ① 원문 규칙: 상품군 실지급 = 정산서와 같은 규칙으로 
 계정을 막지 않고 '계약 미배정' 묶음으로 따로 계산(내부용 파일 · 확인 필요 줄 · D-445 소유자 11-30 (나)) — 단 관리대장 블록 계약금과 계약금액이
 같은 이 계정 계약이 딱 하나면 그 계약(D-447 · `_대장계약금.json` · 판정표에 사람이 정한 계약이 먼저) · 관리대장 계열 출처(D-227 · D-230)와 판정표가 어긋남 = '판정표 갱신 필요' 한 줄(배정은 판정표만 · 자동 배정 없음).
 계약 종료 계정(D-427 · 지금 관리대장에 계정 없음) = 위탁정산서처럼 상품군 정산서도 안 만들고 실패·확인 필요로도 안 올림(안내 로그 한 줄).
+누적 시작(D-472 계약서별) = 상품마다 판정표 배정 계약 체결일(위탁정산서와 같은 지도 `settlement_contract_start` · 묶음 합 = 계정) · 계약 정산서
+'판매 기간' = 그 계약 체결일부터 · 판정표 밖에서 배정된 상품(D-444 이어받기·D-447 블록 계약금)은 날짜가 그 계약과 다르면 확인 필요 한 줄.
 """
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
+from coupang_analytics import settlement_contract_start as CS
 from coupang_analytics import settlement_statement_account as AC
 from coupang_analytics import settlement_statement_context as CTX
 from coupang_analytics import settlement_statement_scope as SCOPE
@@ -151,9 +154,9 @@ class GroupAccount(Account):
     g_plan: list | None = None      # 예정 줄 물류비 관리 비율(plan_parts · None = 묶음 혼자 잰 값)
     plan_how = Account.plan_how + " — 계정 관리 몫을 계약 묶음끼리 이 비율로 나눔"
 
-    def __init__(self, ctx, acct: str, pids: set, base: Account, inv: dict, plan: list | None = None):
+    def __init__(self, ctx, acct: str, pids: set, base: Account, inv: dict, plan: list | None = None, doc: str = ""):
         super().__init__(ctx, acct)
-        self.g_pids, self.g_base, self.g_inv, self.g_plan = pids, base, inv, plan
+        self.g_pids, self.g_base, self.g_inv, self.g_plan, self.g_doc = pids, base, inv, plan, doc
         self.judge_mv = lambda v: Account.is_mv(base, v)     # 정산 예정분 확인 필요 판정 = 계정 전체(묶음 합 = 계정 · T-201 nicoable −33,672)
         self.unmapped: set = set()
         self._gf = None
@@ -174,6 +177,14 @@ class GroupAccount(Account):
         super()._start()
         b = self.g_base
         self.start, self.fs, self.active = b.start, b.fs, b.active
+
+    def run(self) -> dict:
+        """계약 묶음 = '판매 기간' 첫 줄이 그 계약 체결일(D-472 · 셀독 정산서가 읽음) · 계산 기준(지급 줄·자르기)은 계정 지도 그대로."""
+        out = super().run()
+        day = self.cs.docs.get(self.g_doc) if self.g_doc else None
+        if day:
+            out["cstart"] = CS.Start(day, f"계약 {self.g_doc[:8]} 체결일 {day}(셀독 계약 DB · 계약 건별 D-472) · 이 계약 상품만")
+        return out
 
 
 def plan_parts(base: Account, parts: list, vp: dict) -> list:
@@ -295,6 +306,17 @@ def _sum_log(base: Account, made: list, extra: tuple, on_log) -> None:
     on_log(f"{base.aid} 상품군 {len(made)}개 G 합 {total:,} · 계정 G {whole:,} · 차이 {total + loose_g + out_g - whole:,}(미배정·제외 묶음 포함){rest}")
 
 
+def date_notes(cs: CS.Start, groups: dict) -> list:
+    """판정표 밖 배정(D-444·D-447)으로 계약에 든 상품 중 누적 시작이 그 계약 체결일과 다른 것 → [(등록상품ID, 사유, None, None)](D-472 · 조용히 넘기지 않음)."""
+    out = []
+    for doc, pids in groups.items():
+        day = cs.docs.get(doc)
+        for pid in sorted(p for p in pids if day and cs.pday(p) != day):
+            out.append((pid, f"확인 필요 — 계약 {doc[:8]} 배정(판정표 밖 · D-444/D-447)인데 누적 시작 = {cs.pday(pid)}(계약 미배정 날) · "
+                             f"그 계약 체결일 {day} 아님 — 판정표 '상품'에 계약을 넣으면 그 날부터(D-472)", None, None))
+    return out
+
+
 def _account(ctx, acct: str, docs: list, judged: dict, inv: dict, out_dir: Path, held, notes: list, on_log, expose=None,
              block=(None, {})) -> list:
     """계정 하나 — 계정 전체 계산(관리 시작 달) → 판정표대로 상품군(판정 없는 상품 = 같은 노출상품 판정 이어받기 D-444) → 계약마다 상품군 위탁정산서.
@@ -313,6 +335,7 @@ def _account(ctx, acct: str, docs: list, judged: dict, inv: dict, out_dir: Path,
     notes += [(pid, f"{why} · {miss[pid] + ' · ' if pid in miss else ''}계약 미배정 묶음으로 따로 계산(계약별 정산서에서 뺌 · 내부용 · "
                "판정표에 계약을 넣으면 다음 배치부터 그 계약 · D-445)", name, amt) for pid, why, name, amt in loose if pid in free]
     groups = assign(managed - free, judged, all_docs)
+    notes += date_notes(getattr(base, "cs", None) or CS.Start(), groups)     # 시험용 가짜 계정(계약 지도 없음) = 날짜 대조 없음
     out_pids = sorted(p for p in managed if (judged.get(p) or {}).get("판정") == EXCLUDE)
     if out_pids:
         on_log(f"{base.aid} 판정표 '제외' 상품 {len(out_pids)}개(어느 계약에도 안 넣음) {', '.join(out_pids)}")
@@ -320,7 +343,7 @@ def _account(ctx, acct: str, docs: list, judged: dict, inv: dict, out_dir: Path,
     plans = dict(zip([*all_docs, None, UNASSIGNED], plan_parts(base, [*(groups[d] for d in all_docs), rest, free], vp), strict=True))
     done = []
     for doc in docs:
-        g = GroupAccount(ctx, acct, groups[doc], base, inv, plans[doc])
+        g = GroupAccount(ctx, acct, groups[doc], base, inv, plans[doc], doc)
         a = g.run()
         if g.unmapped:
             raise SeldocInputError(f"시작 전 중단 — {base.aid} 등록상품을 못 찾는 관리 VID {sorted(g.unmapped)}")

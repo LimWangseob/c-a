@@ -4,7 +4,7 @@
 입력 폴더(`inputs`) 고정 이름(손 입력·AI 판정표 · 없으면 ❌ 시작 전 중단):
   사업자_대응표.csv · 체험단_보충.json · 쿠팡_별도보상.json · svc_digital_judge.json(가전 AI 판정 D-161) ·
   ledger.json(관리대장 스냅샷·비밀번호 없음) · 관리상품_출처판정.json(옛 PC 대장·이력원장 상품이력 → 등록상품 AI 판정 · 출처 순위 D-230)
-정산 범위 = 관리대장 기준(D-427): 지금 결과 엑셀에 계정이 없으면 계약 종료 · 누적 시작 = 관리대상 계약 체결일(D-471 · ① 셀독 입력 폴더 계약 DB+판정표 →
+정산 범위 = 관리대장 기준(D-427): 지금 결과 엑셀에 계정이 없으면 계약 종료 · 누적 시작 = 계약서별 체결일(D-471 · D-472 · ① 셀독 입력 폴더 판정표 대상 계약 + 계약 DB 체결일 →
 ② 입력 `신규계약자_계약일.json` → ③ 없음 = 첫 판매부터 · `settlement_contract_start`).
 """
 from __future__ import annotations
@@ -140,11 +140,20 @@ def load(a: StatementArgs) -> SimpleNamespace:
     c.own_judge = json.loads(oj.read_text(encoding="utf-8"))["계정"] if oj.is_file() else {}
     c.files, c.unjudged = _settle_files(a.settle_dir, c.svc_judge)
     c.cstart, c.cstart_notes = CS.load(a.seldoc_inputs or a.inputs.parent / SELDOC_DIR, a.inputs)
+    ps = Path(a.managed_output) / PID_STORE                 # {계정: {VID: 노출상품ID}}(앱 ① 누적) — 계약서별 날짜의 같은 노출상품 이어받기(D-444 · D-472)
+    c.pid_store = json.loads(ps.read_text(encoding="utf-8")) if ps.is_file() else None
     return c
 
 
+PID_STORE = "_상품ID_전체.json"            # settlement_seldoc_groups.PID_STORE 와 같은 파일
+
+
 def cstart_line(c: SimpleNamespace) -> str:
-    """계약일(누적 시작 D-471) 한 줄 — 출처별 계정 수 + 못 읽은 출처."""
-    n = sum(1 for x in c.cstart.values() if "셀독 계약 DB" in x.how)
-    return (f"계약일(누적 시작 D-471) = ① 셀독 계약 DB {n}계정 · ② 신규계약자현황 {len(c.cstart) - n}계정 · 그 밖 = 계약일 없음(첫 판매부터)"
+    """계약일(누적 시작 D-471 · D-472 계약서별) 한 줄 — 출처별 계정 수 + 못 읽은 출처."""
+    n = sum(1 for x in c.cstart.values() if x.day and "셀독 계약 DB" in x.how)
+    many = sum(1 for x in c.cstart.values() if x.pdays)
+    none = sorted(aid for aid, x in c.cstart.items() if not x.day)
+    return (f"계약일(누적 시작 D-472 계약서별) = ① 셀독 계약 DB {n}계정(그중 계약마다 날짜 다른 계정 {many}) · ② 신규계약자현황 "
+            f"{len(c.cstart) - n - len(none)}계정 · 그 밖 = 계약일 없음(첫 판매부터)"
+            + (f" · ⚠ 판정표 대상 계약 체결일이 DB 에 없어 자르지 않은 계정 {', '.join(none)}" if none else "")
             + "".join(f" · ⚠{x}" for x in c.cstart_notes))

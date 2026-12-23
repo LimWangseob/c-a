@@ -7,6 +7,8 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+from coupang_analytics import settlement_contract_start as CS
+
 
 def _split(flags: list[bool]) -> float:
     """상품 여럿이면 관리 상품 개수 비율(같은 주문 안 — 쿠팡이 주문 단위로만 준 금액)."""
@@ -143,7 +145,8 @@ def _ad_cost(pa_rows: list, is_managed_vid) -> dict:
     for d, camp, vid, c in pa_rows:
         cm = cost.setdefault(_key(d, camp), [0.0, 0.0])
         cm[1] += c
-        cm[0] += c if is_managed_vid(str(int(float(vid)))) else 0.0
+        v = str(vid) if str(vid).startswith(CS.PRE) else str(int(float(vid)))     # 계약 전 광고 줄(D-472 Cut.ads) = 관리 밖 표시 그대로
+        cm[0] += c if is_managed_vid(v) else 0.0
     return cost
 
 

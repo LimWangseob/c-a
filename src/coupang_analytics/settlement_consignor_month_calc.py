@@ -70,6 +70,7 @@ class MonthState:
         self.j: list = []            # judgments
         self.chk: list = []          # checks
         self._vid_map()
+        self._late()
         self.ext_used: set = set()
         self.m_extra: set = set()                              # 등록상품ID 모르는 관리 옵션('옵션 {vid}')
         self.names = self._names()
@@ -108,6 +109,15 @@ class MonthState:
         for v, p in self.vid2pid.items():                     # 추가 판정 상품의 옵션 = 관리 옵션
             if p in add_p:
                 self.is_mv[v] = True
+
+    def _late(self) -> None:
+        """계약서별(D-472) — 그 상품 계약 달이 이 달 뒤 = 이 달 관리 밖(관리 상품·옵션 판정에서 뺌 · 판매는 자료 보기에서 이미 계약 전 결제)."""
+        late = {p for p, ym in (self.d.get("late") or {}).items() if ym > self.m}
+        if late:
+            self.mpids -= late
+            for v, p in self.vid2pid.items():
+                if p in late:
+                    self.is_mv[v] = False
 
     def _names(self) -> dict:
         names = {}

@@ -118,7 +118,7 @@ def _db(path: Path, rows: list) -> None:
 
 
 def test_d471_sources() -> None:
-    """답 1·2 — ① 셀독 계약 DB 관리대상 + 판정표 '대상' 중 가장 이른 체결일 → ② 신규계약자_계약일.json → ③ 없음(자르지 않음 · 표시)."""
+    """답 1·2 — ① 셀독 계약 DB 판정표 '대상'(D-472 = 관리대상 여부 무관) 중 가장 이른 체결일 → ② 신규계약자_계약일.json → ③ 없음(자르지 않음 · 표시)."""
     from types import SimpleNamespace
 
     from coupang_analytics import settlement_contract_start as CS
@@ -128,7 +128,7 @@ def test_d471_sources() -> None:
         inp.mkdir()
         _db(sel / "계약서_정밀분석_DB_전수_v6.xlsx", [
             ["docA1", "물품 공급", "2026-04-14", "", 1, "관리대상", "가"], ["docA2", "물품 공급", "2026-04-13", "", 1, "관리대상", "가"],
-            ["docA0", "제로셀", "2025-09-01", "", 1, "", "가"],                    # 관리대상 아님 = 안 씀
+            ["docA0", "제로셀", "2025-09-01", "", 1, "", "가"],                    # 관리대상 아님 = D-472(소유자 12-23 21:46 계약서 기준)부터 씀
             ["docB1", "셀독", "2026-04-10", "", 1, "관리대상", "나"]])            # 판정표 '확인 필요' = 안 씀
         (sel / CS.JUDGE).write_text(json.dumps({"계약": {"docA1": {"계정ID": "a1", "판정": "대상"}, "docA2": {"계정ID": "a1", "판정": "대상"},
                                                         "docA0": {"계정ID": "a1", "판정": "대상"},
@@ -136,7 +136,7 @@ def test_d471_sources() -> None:
         (inp / CS.INPUT).write_text(json.dumps({"계정": {"a1": {"계약일": "2026-04-14", "근거": "9행"}, "b1": {"계약일": "2026-04-13", "근거": "40행"}}},
                                                ensure_ascii=False), encoding="utf-8")
         got, notes = CS.load(sel, inp)
-        assert (got["a1"].day, got["b1"].day, notes) == ("2026-04-13", "2026-04-13", []), (got, notes)
+        assert (got["a1"].day, got["b1"].day, notes) == ("2025-09-01", "2026-04-13", []), (got, notes)    # D-472 판정표 대상 전부
         assert "셀독 계약 DB" in got["a1"].how and "신규계약자현황" in got["b1"].how and "40행" in got["b1"].how, got
         ctx = SimpleNamespace(cstart=got, cstart_notes=notes)
         assert CS.of(ctx, "c1") == CS.Start() and "첫 판매부터" in CS.Start().how

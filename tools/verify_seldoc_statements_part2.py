@@ -278,7 +278,7 @@ def test_t189_contract_ended_seldoc() -> None:
         real = G._base, G.GroupAccount, G.book, G.CTX.load, G.SCOPE.inventory, G.ledger_pids
         G._base = lambda _c, _a: SimpleNamespace(aid="da1", sc=sc, plan_in=None, opt2pid={}, vids=set(), vid_name={}, mnames=set(), marks={},
                                                  result={"mpids": set(), "pay_m": 0})
-        G.GroupAccount = lambda _c, _a, _p, _b, _i, _pl=None: SimpleNamespace(unmapped=set(), run=lambda: {"pay_m": 0})
+        G.GroupAccount = lambda _c, _a, _p, _b, _i, _pl=None, _doc="": SimpleNamespace(unmapped=set(), run=lambda: {"pay_m": 0})
         G.book = lambda _c, _a, dest: None
         G.CTX.load, G.SCOPE.inventory, G.ledger_pids = (lambda _a: ctx), (lambda _o: {}), (lambda *_a: set())
         glog: list = []

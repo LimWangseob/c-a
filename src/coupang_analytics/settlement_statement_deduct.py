@@ -20,7 +20,7 @@ from coupang_analytics import settlement_managed_alloc as MA
 from coupang_analytics import settlement_statement_cfs as CFS
 from coupang_analytics.settlement_consignor_month_cost import reg_month, reg_rows
 from coupang_analytics.settlement_statement_account import (
-    AD, BI, COMP, LOGI, MILK, OWN, REL, SAVER, STS, SVC, AccountBase, ad_files, late_final_notes, milk_rows, month_add, num, ratio)
+    AD, BI, COMP, LOGI, MILK, OWN, REL, SAVER, STS, SVC, AccountBase, ad_files, late_final_notes, milk_months, milk_rows, month_add, num, ratio)
 
 
 def status_split(line_info: list, gen: dict, mset: dict, settle_m: float, rates: dict, S: float, exact: dict | None = None):
@@ -90,7 +90,10 @@ class Account(AccountBase):
             self._reg_rows = reg_rows(inv, self.mpids, self.is_mv)
         if not ym:
             return sum(r["관리"] for r in self._reg_rows), len(self._reg_rows)
-        got = reg_month(self._reg_rows, ym)
+        rows = self._reg_rows
+        if self.cut and self.cut.late() and ym >= self.cut.month:      # 늦게 시작하는 계약 상품 = 그 계약 달 앞 달엔 관리 아님(D-472)
+            rows = [{**r, "관리": r["관리"] and self.cut.pmonth(r["등록상품ID"]) <= ym} for r in rows]
+        got = reg_month(rows, ym)
         return got["관리 상품 수"], got["등록 상품 수"]
 
     def reg(self, ym: str = "") -> float | None:
@@ -145,8 +148,8 @@ class Account(AccountBase):
 
     # ── 물류비·재고 보상 — 지급 끝난 줄 = 그 줄 실제 관리 몫(T-130 · D-294 ①) · 비용 리포트 없는 예정 줄 물류비 = 예상 몫(D-414 · D-415) ──
     def _is_mpid(self, pid: str, ym: str) -> bool:
-        """비용·보상 리포트 줄(매출인식 달 ym)의 관리 판정 — 계약 달 앞 달 = 관리 밖 · 계약 달은 통째로(D-471)."""
-        return pid in self.mpids and not (self.cut and ym < self.cut.month)
+        """비용·보상 리포트 줄(매출인식 달 ym)의 관리 판정 — 그 상품 계약 달 앞 달 = 관리 밖 · 계약 달은 통째로(D-471 · D-472)."""
+        return pid in self.mpids and not (self.cut and ym < self.cut.pmonth(pid))
 
     def _lines_with(self, st: str, *keys) -> list:
         """그 상태 지급 줄 중 이 항목 공제가 있는 줄 [(판매 달, 공제 항목, 장부 줄)]."""
@@ -306,6 +309,8 @@ class Account(AccountBase):
     # ── 광고비·밀크런(옛 471~484) ──
     def _ads(self) -> None:
         pa, bill, have = ad_files(self.ctx.base, self.acct)
+        if self.cut:                                           # 그 옵션 상품 계약 달 앞 달 광고 = 관리 밖(D-472)
+            pa = self.cut.ads(pa)
         ad = MA.ad_share(pa, _ad_since(bill, self.win()), self.is_mv, have)
         a_m, a_t = (ad[0], ad[1]) if ad else (0.0, 0.0)
         adf = MA.ad_share(pa, _ad_since(bill, self.fs), self.is_mv, have) if self.fs > self.win() else ad
@@ -315,6 +320,8 @@ class Account(AccountBase):
 
     def _milk(self) -> None:
         base, inbound = self.ctx.base, self.v.get("inbound") or []
+        if self.cut:                                           # 그 옵션 상품 계약 달 앞 밀크런 입고 = 관리 밖(D-472)
+            inbound = self.cut.inbound(inbound, milk_months(base, self.acct))
         since_mk = self.win(month_add(self.start, -1))         # 밀크런 = 입고가 판매보다 먼저 — 파일·공제 둘 다 관리 시작 전달부터(D-154 · 2025 달이면 2026-01부터 D-342)
         if self.cut:                                           # 계약 달 앞 달 밀크런 = 뺌(D-471)
             since_mk = max(since_mk, self.cut.month)

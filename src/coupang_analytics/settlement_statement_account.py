@@ -5,8 +5,9 @@
 - 관리 상품 = 대장 VID(결과 엑셀 + 날짜별 사본 — 지운 상품 포함) + 판매분석 노출 상품명이 같은 VID(D-107) + 출처판정('옛 대장'·
   원장 '정산전용상품'·'이력원장') '관리' 등록상품(`settlement_statement_scope`). 정산 원본 옵션ID(=VID)로 등록상품ID 를 찾아
   관리 VID 가 하나라도 있는 등록상품은 상품 전체를 관리로 본다.
-- 상품별 쿠팡 자료(정확): 끝난 판매의 판매금액·쿠폰·수수료·정산금액 · 관리 시작 달 = 관리 상품 첫 판매·첫 물류비 달 · 관리대상 계약 체결일이 있으면
-  그 전에 결제한 주문·계약 달 앞 달·체결일 전에 끝난 지급 줄은 관리 밖(D-471 · `settlement_contract_start` · 계약일 없음 = 첫 판매부터 D-427).
+- 상품별 쿠팡 자료(정확): 끝난 판매의 판매금액·쿠폰·수수료·정산금액 · 관리 시작 달 = 관리 상품 첫 판매·첫 물류비 달 · 계약 체결일이 있으면
+  상품마다 배정 계약 체결일 전에 결제한 주문·그 계약 달 앞 달은 관리 밖 · 가장 이른 체결일 전에 끝난 지급 줄도 관리 밖(D-471 · D-472 계약서별 ·
+  `settlement_contract_start` · 계약일 없음 = 첫 판매부터 D-427).
 - 정산 중 판매 = 쿠팡 상품별 자료 전까지 같은 달 관리 판매 비율(D-148 예외).
 """
 from __future__ import annotations
@@ -126,6 +127,12 @@ def milk_rows(base: Path, acct: str, since: str = "") -> list:
     """since = 'YYYYMM' — 그 달 뒤 밀크런 파일만."""
     d, tok = base / "검증자료" / "광고", glob.escape(SF._token(acct, "계정명"))   # 계정명 [ ] = 문자 묶음 아님
     return [x for p in sorted(d.glob(f"{tok}_밀크런_*.xlsx")) if p.stem[-6:] >= since for x in milk_file(p)]
+
+
+def milk_months(base: Path, acct: str) -> dict:
+    """밀크런 파일 → {밀크런번호: 파일 달 'YYYY-MM'}(계약서별 밀크런 입고 상품 자르기 D-472)."""
+    d, tok = base / "검증자료" / "광고", glob.escape(SF._token(acct, "계정명"))   # 계정명 [ ] = 문자 묶음 아님
+    return {str(seq): f"{p.stem[-6:-2]}-{p.stem[-2:]}" for p in sorted(d.glob(f"{tok}_밀크런_*.xlsx")) for seq, _x in milk_file(p)}
 
 
 def milk_totals(base: Path, acct: str) -> dict:
@@ -317,8 +324,8 @@ class AccountBase:
             self.scope_check += SCOPE.cost_only_checks(costs, c.inv.get(aid) or {}, SCOPE.sales_groups(c.periods.get(aid) or {}), seen)
 
     def _contract_cut(self) -> None:
-        """D-471 — 체결일 전 결제 관리 주문을 관리 밖('계약 전 결제' PRE)으로 바꾼 자료 보기(정산 파일·상품별 월별·판매분석 일별·기간·주문별매출) ·
-        계약일 없음 = 원본 그대로. 관리 판정(mpids·is_mv)은 바꾸기 전 자료로 정한 그대로."""
+        """D-471·D-472 — 그 상품 계약 체결일 전 결제 관리 주문을 관리 밖('계약 전 결제' PRE)으로 바꾼 자료 보기(정산 파일·상품별 월별·
+        판매분석 일별·기간·주문별매출) · 계약일 없음 = 원본 그대로. 관리 판정(mpids·is_mv)은 바꾸기 전 자료로 정한 그대로."""
         c, aid = self.ctx, self.aid
         h, rows = c.st["data"]["상품별 월별"]
         self.prows = [r for r in rows if r[0] == self.acct]
@@ -326,7 +333,11 @@ class AccountBase:
         self.orders = PEND.order_months(c.base, self.acct)
         if not self.cs.day:
             return
-        cut = self.cut = CS.Cut(self.cs.day, CS.wing_paid(self.orders), self.mpids.__contains__, self.is_mv)
+        from coupang_analytics.settlement_seldoc_groups import managed_pids, vid_pids     # 순환 import 피함(셀독 상품군 모듈이 이 모듈을 import)
+        vp = vid_pids(self.opt2pid, (getattr(c, "inv", None) or {}).get(aid) or {}, self.periods)
+        self.cs = CS.inherited(self.cs, managed_pids(self.mpids, vp, lambda v: AccountBase.is_mv(self, v), self.vids), vp,     # 같은 노출상품 이어받기(D-444) 상품 = 그 계약 날
+                               ((getattr(c, "pid_store", None) or {}).get(aid)))
+        cut = self.cut = CS.Cut(self.cs, CS.wing_paid(self.orders), self.mpids.__contains__, self.is_mv, vp)
         self.files = cut.files(self.files)
         self.prows = cut.prows(h, self.prows, CS.pre_amounts(SS._order_rows(self.files, []), cut), self.opt2pid)
         self.daily, self.periods, self.orders = cut.daily(self.daily), cut.periods(self.periods), cut.orders(self.orders)
