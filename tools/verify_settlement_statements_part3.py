@@ -421,6 +421,13 @@ def test_account_isolation() -> None:
         assert names == ["전체_합성.xlsx", "정산서_상회a1_합성_a1_관리상품.xlsx"], names
         assert (args.out / "정산서_상회a1_합성_a1_관리상품.xlsx").is_file() and not list(args.out.glob("*b2*")), list(args.out.iterdir())
         assert "❌ 정산서 못 만듦 b2" in buf.getvalue(), buf.getvalue()
+        acc = base / "출력2" / "_내부_계정별"                          # D-470: 계정별 폴더 따로 = 계정별만 그 폴더 · 전체 = 결과 폴더
+        args2 = CTX.StatementArgs(out=base / "출력2", managed_output=base, settle_dir=base, stats=base / "x.xlsx", basis="2026-11-24",
+                                  inputs=base / "입력", issued="2026-11-24")
+        with fake_statement_layer(args2.out, accts, bad=set()), contextlib.redirect_stdout(io.StringIO()):
+            got2 = ST.run(args2, accounts_dir=acc)
+        assert sorted(p.name for p in args2.out.iterdir() if p.is_file()) == ["전체_합성.xlsx"], list(args2.out.iterdir())
+        assert sorted(p.name for p in acc.iterdir()) == [f"정산서_상회{x}_합성_{x}_관리상품.xlsx" for x in ("a1", "b2", "c3", "d4")], got2
     print("test_account_isolation OK")
 
 

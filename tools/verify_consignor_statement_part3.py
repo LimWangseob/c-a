@@ -271,7 +271,8 @@ def test_run_job_abort() -> None:
     with tempfile.TemporaryDirectory() as d:
         logs: list[str] = []
         got = J.run_job({"output": d}, logs.append)
-        assert set(got) == {"ok", "skipped", "files", "abort", "sheet", "sheets"} and got["sheet"] is None, got
+        assert set(got) == {"ok", "skipped", "files", "abort", "sheet", "sheets", "accounts_dir"} and got["sheet"] is None, got
+        assert got["accounts_dir"] is None, got
         assert (got["ok"], got["skipped"], got["files"]) == ([], [], []), got
         assert all(n in got["abort"] for n in CTX.REQUIRED) and "정산집계" in got["abort"] and "정산 폴더" in got["abort"], got
         assert logs and "시작 전 중단" in logs[0], logs
@@ -314,6 +315,11 @@ def test_run_job_isolation_and_sheets() -> None:
         names = {Path(f).name for f in got["files"]}
         assert {"a1_202609.json", "e5_202610.json", "b2_202609.json", "_요약.json", "전체_합성.xlsx"} <= names, names
         assert not any(n.startswith(("c3", "d4")) for n in names) and all(Path(f).is_file() for f in got["files"]), names
+        # T-218 ③ · D-470 재현: 결과 폴더에 보이는 엑셀 = 전체 1개 · 계정별 엑셀 = 내부 폴더 · PDF 없음
+        assert [p.name for p in out.glob("*.xlsx")] == ["전체_합성.xlsx"], list(out.iterdir())
+        assert got["accounts_dir"] == str(out / J.ACCOUNTS_DIR), got["accounts_dir"]
+        assert (out / J.ACCOUNTS_DIR / "정산서_상회a1_합성_a1_관리상품.xlsx").is_file(), list((out / J.ACCOUNTS_DIR).iterdir())
+        assert not list(out.rglob("*.pdf")), list(out.rglob("*.pdf"))
         assert set(fakes) == {"S09"}                                                 # 시트 있는 달만 · 없는 달 = 확인 필요
         titles = [r["addSheet"]["properties"]["title"] for r in fakes["S09"].calls[0] if "addSheet" in r]
         assert [t for t in titles if "(" in t] == ["9월 합성 위탁자 (a1)", "9월 합성 위탁자 (e5)"], titles   # b2·c3·d4 = 안 씀

@@ -33,6 +33,7 @@ SHEETS_FILE = "위탁자정산서_시트.json"
 STATS_GLOB = "정산집계_*.xlsx"
 NO_SHEET = "확인 필요 — 시트 없음(T-43)"
 SKIP_REASON = "정산 받기 실패 계정 — 건너뜀"
+ACCOUNTS_DIR = "_내부_계정별"      # 배치 계정별 위탁정산서 엑셀 자리(결과 폴더에 보이는 엑셀 = 전체 1개 · 소유자 12-22 "엑셀은 1개" · D-470)
 
 
 # ── 옛 tools/settlement_consignor.py 본체(위치만 옮김) ─────────────────
@@ -194,11 +195,12 @@ class _Lines(io.TextIOBase):
 
 
 def _xlsx(args: CTX.StatementArgs, skip: tuple, on_log) -> tuple[dict | None, str | None]:
+    """계정별 엑셀 = 결과 폴더 안 내부 폴더(ACCOUNTS_DIR · 셀독 단계·차이 비교만 읽음) · 결과 폴더에 보이는 엑셀 = 전체 1개(D-470 · PDF 안 만듦)."""
     from coupang_analytics import settlement_statements as ST
     w = _Lines(on_log)
     try:
         with contextlib.redirect_stdout(w):
-            return ST.run(args, skip=skip), None
+            return ST.run(args, skip=skip, accounts_dir=args.out / ACCOUNTS_DIR), None
     except Exception as exc:  # noqa: BLE001 — 공통 자료를 못 읽음(정산집계 옛 형식 등) = 이 작업 전체 중단(사유 보고)
         return None, f"위탁정산서 공통 자료 못 읽음 — {_why(exc)}"
     finally:
@@ -296,10 +298,11 @@ def run_job(opts: dict, on_log: Callable[[str], None], *, client_for=None) -> di
     if abort:
         return _result([], [], [], abort)
     assert st is not None
+    acc = str(args.out / ACCOUNTS_DIR)
     ended = tuple(aid for aid, _why in st["none"])     # 계약 종료(D-427) = 옛 형식과 같은 판정 · 새 형식도 안 만듦(확인 필요 아님)
     results, failed, names, abort = _consignor(args, tuple(skip) + ended, on_log)
     if abort:
-        return _result([], [], st["files"], abort)
+        return _result([], [], st["files"], abort, accounts_dir=acc)
     folder = save(results, args.out)
     files = st["files"] + [str(json_path(args.out, r)) for r in results] + [str(folder / "_요약.json")]
     ok, skipped, sheet_ok = _merge(st, results, failed, skip, names)
@@ -308,10 +311,11 @@ def run_job(opts: dict, on_log: Callable[[str], None], *, client_for=None) -> di
         good = [r for r in results if r["account"] in sheet_ok and not r["failures"]]
         drawn = _sheets(opts, args, good, skipped, on_log, client_for)
     on_log(f"위탁정산서 배치 — 성공 {len(ok)}곳 · 확인 필요 {len(skipped)}건 · 파일 {len(files)}개 · 그린 시트 {len(drawn)}개")
-    return _result(ok, skipped, files, None, drawn)
+    return _result(ok, skipped, files, None, drawn, accounts_dir=acc)
 
 
-def _result(ok: list, skipped: list, files: list, abort: str | None, drawn: dict | None = None) -> dict:
+def _result(ok: list, skipped: list, files: list, abort: str | None, drawn: dict | None = None, *, accounts_dir: str | None = None) -> dict:
+    """accounts_dir = 계정별 엑셀 폴더(④ 셀독 단계·차이 비교가 읽음 · 엑셀 못 만들고 중단 = None)."""
     drawn = drawn or {}
     return {"ok": ok, "skipped": skipped, "files": files, "abort": abort,
-            "sheet": drawn[max(drawn)] if drawn else None, "sheets": dict(drawn)}
+            "sheet": drawn[max(drawn)] if drawn else None, "sheets": dict(drawn), "accounts_dir": accounts_dir}

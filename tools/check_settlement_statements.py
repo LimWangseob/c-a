@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """위탁정산서 결과 검증(실제 출력 폴더용 · 게이트 밖): 독립 검산 · 추정 문구 전수 · 계정별 금액 차이. T-25 이관(옛 check_statements.py 그대로).
-사용: python tools/check_settlement_statements.py <새 폴더> <이전 폴더>"""
+사용: python tools/check_settlement_statements.py <새 폴더> <이전 폴더> [<새 계정별 폴더>]
+  계정별 폴더 = 독립 검산할 `정산서_*.xlsx` 자리(매일 배치 = <새 폴더>/_내부_계정별 · D-470 · 배치가 넘김) · 안 주면 <새 폴더>(손 실행 결과).
+  이전 폴더 = 전체 엑셀(`전체_위탁*.xlsx`)만 읽음."""
 import glob
 import os
 import re
@@ -12,6 +14,7 @@ import openpyxl
 warnings.filterwarnings("ignore")
 sys.stdout.reconfigure(encoding="utf-8")
 NEW, OLD = sys.argv[1].replace("\\", "/"), sys.argv[2].replace("\\", "/")   # 새 출력 폴더 · 비교할 이전 출력 폴더
+ACC = sys.argv[3].replace("\\", "/") if len(sys.argv) > 3 else NEW              # 새 계정별 엑셀 폴더(인자로만 정함)
 
 
 def n(x):
@@ -31,7 +34,7 @@ def find(g, label, start=0):
 
 
 ok = bad = 0
-for f in sorted(glob.glob(NEW + "/정산서_*.xlsx")):
+for f in sorted(glob.glob(ACC + "/정산서_*.xlsx")):
     g = grid(f)
     errs = []
 
@@ -74,7 +77,7 @@ for f in sorted(glob.glob(NEW + "/정산서_*.xlsx")):
 print(f"독립 검산 {ok}/{ok + bad}")
 
 hits = 0
-files = glob.glob(NEW + "/*.xlsx") + glob.glob(NEW + "/*/*.xlsx")
+files = sorted(set(glob.glob(NEW + "/*.xlsx") + glob.glob(NEW + "/*/*.xlsx") + glob.glob(ACC + "/*.xlsx") + glob.glob(ACC + "/*/*.xlsx")))
 for f in files:
     for ws in openpyxl.load_workbook(f, data_only=True).worksheets:
         for row in ws.iter_rows(values_only=True):

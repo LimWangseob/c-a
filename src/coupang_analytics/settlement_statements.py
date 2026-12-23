@@ -18,9 +18,9 @@ from coupang_analytics.settlement_statement_sheets import shown
 ARGS = CTX.StatementArgs
 
 
-def _dest(ctx, a: dict, own: bool) -> Path:
+def _dest(root: Path, a: dict, own: bool) -> Path:
     info = a["info"]
-    return (ctx.out / (SRC.OWN_DIR if own else "")
+    return (root / (SRC.OWN_DIR if own else "")
             / f"정산서_{safe_name(info['사업자'])}_{safe_name(info['대표자'] or '')}_{a['aid']}_관리상품.xlsx")
 
 
@@ -48,24 +48,25 @@ def _ids(res: list, skipped: list, failed: list, files: list) -> dict:
             "none": [(r[2], r[3]) for r in skipped], "failed": list(failed), "files": [str(f) for f in files]}
 
 
-def _one(ctx, acct) -> tuple:
-    """계정 1개 → ('made', 요약 줄, 우리 사업자?, 파일) 또는 ('none', 요약 줄) — 옛 반복 본문 그대로(T-25 · 행동 불변)."""
+def _one(ctx, acct, root: Path) -> tuple:
+    """계정 1개 → ('made', 요약 줄, 우리 사업자?, 파일) 또는 ('none', 요약 줄) — 옛 반복 본문 그대로(T-25 · 행동 불변) · root = 계정별 파일 폴더."""
     a = account(ctx, acct)
     row = summary_row(a, shown(a))                      # 정산서 1쪽과 같은 숫자(줄 합계 검산 포함)
     if not AC.issued(a["scope"]):
         return ("none", row)
     own = a["info"]["사업자"] in SRC.OWN_BUSINESSES
-    dest = _dest(ctx, a, own)
+    dest = _dest(root, a, own)
     book(ctx, a, dest)
     if abs(a["ship_stats"] - (a["ship"]["관리"][1] + a["ship"]["제외"][1] + a["ship"]["확인 필요"][1])) > 1:
         print(f"  ⚠ {a['aid']} 배송비 정산금액 집계 {a['ship_stats']:,.0f} ≠ 정산 원본 배송비 줄 합 — 확인 필요")
     return ("made", row, own, dest)
 
 
-def run(args: CTX.StatementArgs, *, skip: tuple = ()) -> dict:
+def run(args: CTX.StatementArgs, *, skip: tuple = (), accounts_dir: Path | None = None) -> dict:
     """정산서를 만들고 요약 숫자를 돌려줌. 입력 폴더에 필요한 파일이 없으면 FileNotFoundError(시작 전 중단).
     계정 하나가 예외를 내면 그 계정만 'failed'(사유)로 남기고 나머지 계정은 계속 만든다(계정별 격리 · D-399 계획 설계 5).
-    skip = 건너뛸 계정ID(정산 받기 실패 계정) · 계약 종료 계정(D-427) = '정산서 없음'(요약 줄만)."""
+    skip = 건너뛸 계정ID(정산 받기 실패 계정) · 계약 종료 계정(D-427) = '정산서 없음'(요약 줄만).
+    accounts_dir = 계정별 엑셀 폴더(매일 배치 = 결과 폴더 안 내부 폴더 · D-470) · None = 결과 폴더(손 실행 그대로) · 전체 엑셀 = 늘 결과 폴더."""
     miss = CTX.missing_inputs(args.inputs)
     if miss:
         raise FileNotFoundError(f"입력 폴더 {args.inputs} 에 없음: {', '.join(miss)}")
@@ -76,7 +77,7 @@ def run(args: CTX.StatementArgs, *, skip: tuple = ()) -> dict:
         if (args.only and aid not in args.only) or aid in skip:
             continue
         try:
-            got = _one(ctx, acct)
+            got = _one(ctx, acct, accounts_dir or ctx.out)
         except Exception as exc:  # noqa: BLE001 — 계정 하나의 오류 = 그 계정만 '정산서 못 만듦'(사유를 보고) · 다른 계정은 계속
             failed.append((aid, f"{exc.__class__.__name__}: {exc}"))
             print(f"  ❌ {aid} 정산서 못 만듦 — {exc.__class__.__name__}: {exc}")

@@ -137,13 +137,14 @@ def _fake_job(kind: str):
         if kind == "bad":
             return {"ok": ["a"]}
         out = Path(opts["out"])
-        out.mkdir(parents=True, exist_ok=True)
-        f = out / ("정산서_가짜.xlsx" if kind == "consignor" else "셀독정산서_가짜.xlsx")
+        acc = out / "_내부_계정별"                                  # 위탁 계정별 엑셀 = 결과 폴더 안 내부 폴더(D-470)
+        (acc if kind == "consignor" else out).mkdir(parents=True, exist_ok=True)
+        f = acc / "정산서_가짜.xlsx" if kind == "consignor" else out / "셀독정산서_가짜.xlsx"
         f.write_bytes(b"x")
         skipped = [{"id": "acc9", "reason": f"{kind} 판정 없음", "account": "김위탁-위탁상사-acc9", "contract": "계약-7",
                     "product": "보냉백", "amount": 12000}]
         return {"ok": ["acc1"], "skipped": skipped, "files": [f], "abort": None,
-                **({"sheet": SHEET} if kind == "consignor" else {})}
+                **({"sheet": SHEET, "accounts_dir": str(acc)} if kind == "consignor" else {})}
     mod = types.ModuleType(kind)
     mod.run_job = run_job
     return mod
@@ -236,7 +237,7 @@ def b2_same_cycle_once_and_diff():
         tool = tmp / "도구" / SB.DIFF_TOOL
         tool.parent.mkdir()
         tool.write_text("import sys\nsys.stdout.reconfigure(encoding='utf-8')\nprint('독립 검산 1/1')\n"
-                        "print('비교', sys.argv[1], sys.argv[2])\nprint('계정 수', 1, 1, '일치', 1)\n", encoding="utf-8")
+                        "print('비교', sys.argv[1], sys.argv[2], sys.argv[3])\nprint('계정 수', 1, 1, '일치', 1)\n", encoding="utf-8")
         _stats_file("정산집계_261121_090000.xlsx", current=False)
         k2 = "2026-11-22T01:30:00"
         _done(k2)
@@ -247,7 +248,9 @@ def b2_same_cycle_once_and_diff():
         d = rec["stages"][SB.DIFF]
         assert d["state"] == SB.OK and "독립 검산 1/1" in d["note"] and "계정 수 1 1 일치 1" in d["note"], d
         txt = Path(d["files"][0]).read_text(encoding="utf-8")
-        assert f"비교 {rec['stages']['consignor']['out']} {first['stages']['consignor']['out']}" in txt, txt
+        cons = rec["stages"]["consignor"]
+        assert f"비교 {cons['out']} {first['stages']['consignor']['out']} {cons['accounts_dir']}" in txt, txt   # 계정별 = 내부 폴더(D-470)
+        assert Path(cons["accounts_dir"]).parent == Path(cons["out"]) and Path(cons["accounts_dir"]).name == "_내부_계정별", cons
         # 검산 도구가 없는 묶음(배포 spec 에 안 넣음) = 그 단계 '중단 — 검산 도구 없음'(조용히 넘기지 않음)
         k3 = "2026-11-23T01:30:00"
         _done(k3)
@@ -555,6 +558,21 @@ def b8_diff_tool_new_and_gone_accounts():
         out = r.stdout
         assert "새 계정 다 new1" in out and "빠진 계정 나 gone1" in out, out
         assert "가 acc1 80→85(+5)" in out and "계정 수 2 2" in out, out
+        # D-470: 계정별 폴더 = 3번째 인자(배치 = 결과 폴더 안 '_내부_계정별') — 결과 폴더 바로 아래 계정별 파일은 독립 검산에 안 읽음 ·
+        # 내부 폴더(우리 사업자 하위 폴더 포함) = '추정' 전수 검사에 들어감
+        bad = openpyxl.Workbook()
+        bad.active.append(["머리"])
+        bad.save(new / "정산서_옛자리.xlsx")                     # 읽으면 KeyError(형식 아님) → 안 읽어야 통과
+        acc = new / "_내부_계정별"
+        (acc / "_우리사업자(통보 제외)").mkdir(parents=True)
+        wb = openpyxl.Workbook()
+        wb.active.append(["판매 추정 문구"])
+        wb.save(acc / "_우리사업자(통보 제외)" / "메모.xlsx")
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "check_settlement_statements.py"), str(new), str(old), str(acc)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        assert r.returncode == 0, r.stderr[-800:]
+        assert "독립 검산 0/0" in r.stdout and "'추정' 문구 1건" in r.stdout and "계정 수 2 2" in r.stdout, r.stdout
     ok("지난 배치에 없던 계정·빠진 계정 = 줄로 알림 · 같은 계정 차이 그대로 · 멈추지 않음")
 
 

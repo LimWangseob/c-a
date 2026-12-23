@@ -174,7 +174,8 @@ def _batch_opts(base: Path, opts: dict) -> dict:
     o.update({"managed_output": str(base / "output"), "settle_dir": str(base / "정산"), "inputs": str(base / "입력"),
               "seldoc_inputs": str(opts["root"] / "output" / "정산서" / "입력_셀독"), "basis": opts["basis"], "issued": opts["issued"],
               "out": str(base / "배치_251125_000000" / "seldoc"),
-              "consignor": {"ok": ["ga1", "da1"], "skipped": [], "files": [], "abort": None, "state": "정상", "out": str(opts["statements"])}})
+              "consignor": {"ok": ["ga1", "da1"], "skipped": [], "files": [], "abort": None, "state": "정상", "out": str(base / "위탁"),
+                            "accounts_dir": str(opts["statements"])}})     # 계정별 엑셀 = 위탁 결과 안 내부 폴더(D-470)
     return json.loads(json.dumps(o, ensure_ascii=False))
 
 
@@ -206,9 +207,11 @@ def test_batch_contract() -> None:
         assert "받기 실패" in why["da1"] and not any(x.startswith("da1") for x in res["ok"]), why
         assert len(res["files"]) == 1 and Path(res["files"][0]).parent == Path(bo["out"]), res      # ga1 한 장(위탁 결과 폴더에서)
         assert len(solo["files"]) == 5 and solo["abort"] is None, solo                                # 실패 계정 없으면 5장(상품군도 배치 칸에서)
-        for bad in ({"abort": "정산집계 없음"}, {"state": "중단", "out": str(opts["statements"])}, {}):
+        for bad in ({"abort": "정산집계 없음"}, {"state": "중단", "out": str(opts["statements"])}, {},
+                    {"state": "정상", "out": str(opts["statements"])}):        # 마지막 = 계정별 폴더 칸 없는 꼴 → 옛 자리 안 찾고 중단(D-470)
             got = JOB.run_job({**bo, "consignor": bad, "out": str(base / "o3")}, lambda _m: None)
             assert got["abort"] and "위탁정산서 단계 중단" in got["abort"] and got["files"] == [], got
+        assert "계정별 엑셀 폴더 없음" in got["abort"], got
     print("test_batch_contract OK")
 
 

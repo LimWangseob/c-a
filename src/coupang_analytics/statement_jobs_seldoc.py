@@ -115,10 +115,10 @@ def _batch(opts: dict) -> dict:
     if "consignor" not in opts:
         return opts
     cons = opts["consignor"] or {}
-    if cons.get("abort") or cons.get("state") == "중단" or not cons.get("out"):
-        raise SS.SeldocInputError(f"{PREFIX}위탁정산서 단계 중단 — {cons.get('abort') or '위탁 결과 폴더 없음'}")
+    if cons.get("abort") or cons.get("state") == "중단" or not cons.get("accounts_dir"):
+        raise SS.SeldocInputError(f"{PREFIX}위탁정산서 단계 중단 — {cons.get('abort') or '위탁 결과에 계정별 엑셀 폴더 없음'}")
     groups = {k: opts[k] for k in BATCH_GROUP_KEYS if opts.get(k)}
-    return {**opts, "statements": cons["out"], "groups": groups}
+    return {**opts, "statements": cons["accounts_dir"], "groups": groups}     # 계정별 엑셀 = 위탁 결과 안 내부 폴더(D-470)
 
 
 def _load(opts: dict):

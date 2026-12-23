@@ -255,7 +255,7 @@ def _diff(opts: dict) -> dict:
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
         with out.open("w", encoding="utf-8") as fh, redirect_stdout(fh):
-            sys.argv = [str(tool), opts["new"], opts["old"]]
+            sys.argv = [str(tool), opts["new"], opts["old"], opts["accounts"]]
             runpy.run_path(str(tool), run_name="__main__")
     finally:
         sys.argv = keep
@@ -357,13 +357,14 @@ def _job_opts(cycle: str, run_dir: Path, blog: BatchLog, stats: Path | None, ski
 
 
 def _diff_stage(prev: dict | None, cons: dict, run_dir: Path, blog: BatchLog) -> dict:
-    new = Path(cons.get("out") or "")
+    """새 계정별 엑셀 = 위탁 결과 안 내부 폴더(accounts_dir · D-470) · 지난 배치는 전체 엑셀만 읽음(옛 폴더 꼴이어도 같은 자리)."""
+    new, acc = Path(cons.get("out") or ""), Path(cons.get("accounts_dir") or "")
     old = Path(((prev or {}).get("stages") or {}).get("consignor", {}).get("out") or "")
-    if cons["state"] == STOP or not list(new.glob("정산서_*.xlsx")):
-        return {**_result(note="새 위탁정산서 파일 없음 — 비교 안 함"), "state": SKIP}
+    if cons["state"] == STOP or not cons.get("accounts_dir") or not list(acc.glob("정산서_*.xlsx")):
+        return {**_result(note="새 위탁정산서 계정별 파일 없음 — 비교 안 함"), "state": SKIP}
     if not str(old) or str(old) == "." or not old.is_dir():
         return {**_result(note="비교할 지난 배치 결과 없음(첫 배치)"), "state": SKIP}
-    res = _in_child(DIFF, {"log": str(blog.path.resolve()), "new": str(new), "old": str(old),
+    res = _in_child(DIFF, {"log": str(blog.path.resolve()), "new": str(new), "old": str(old), "accounts": str(acc),
                            "out_txt": str((REPORTS / f"차이비교_{blog.run_id}.txt").resolve())}, run_dir, blog)
     res["state"] = STOP if res["abort"] else OK
     blog.line(f"[차이 비교] {res['state']} — {res['abort'] or res.get('note', '')}")
