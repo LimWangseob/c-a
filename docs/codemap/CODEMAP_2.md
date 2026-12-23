@@ -114,6 +114,19 @@
 | output/_셀독매출현황/scripts/monthly_sales.py | 279 | 2 | 6 | 셀독 매출 현황(내부 보고용) — 월별 산출. 별건(DECISIONS·STATE·T번호와 무관 · 소유자 2026-12-01). | basis_day(stats_path); pick_src(); months_upto(y, m); ledger_accounts(owb); compute(src, basis, target); span_text(m); month_label(m); gap_text(m) 외 3 |
 | output/_셀독매출현황/scripts/photo_method.py | 149 | 0 | 1 | 셀독 매출 현황 — 옛 사진 표와 같은 방식(별건 · 소유자 2026-12-01 "11월도 사진과 같은 방식으로 산출해줘"). | account_month(src, aid, ym); run(src, ym); write(res, out_dir, tag); main() |
 | output/_셀독매출현황/scripts/report_month.py | 230 | 0 | 1 | 셀독 매출 현황 — 한 달 보고용 파일(별건 · 소유자 2026-12-01 "11월분은 파일로 생성해줘. 세부 내역도 추가시트에 | vid_to_pid(periods); products(store, ym, v2p, accounts); daily_totals(store, ym, accounts); ledger_products_per_account(owb); build(src, ym); write(d, path); main() |
+| output/_셀독매출현황/신규계약자정산_261209/근거/개수세기.py | 128 | 4 | 2 | 판 개수 세기 — 원가 개수의 범위를 '실지급' 계산과 똑같이 맞춤(소유자 12-23 17:21 "로직을 소스코드에 반영해야 함, 그래야 다음에 오류가 없음"). | path_of(s); pack(product, option); pid_map(daily, months); count(daily, months, inside, start); settled_qty(path); check(row, counted, before, settled, waiting); after(daily, months, inside, end); scope(row, cfg, result, signed, words) 외 1 |
+| output/_셀독매출현황/신규계약자정산_261209/근거/개수세기_시험.py | 26 | 1 | 1 | 개수세기 규칙 시험 — 12-23에 틀렸던 경우(관리대장에 없는 옵션 · 계약일 전날 판매 · 월 합계에만 있는 판매 · 묶음)를 그대로 재현. | stops(f, *a) |
+| output/_셀독매출현황/신규계약자정산_261209/근거/계약별계산.py | 152 | 0 | 10 | 신규계약자현황 43줄 — 계약별 상품군 계산(별건 · 앱 코드 수정 없음 · 읽기만). 앱 위탁정산서 계산(settlement_seldoc_groups.GroupAccount)을 그대로 부른다. | daily(ctx, aid, inside, since, vp); one(ctx, acct, aid, res); main() |
+| output/_셀독매출현황/신규계약자정산_261209/근거/단가목록_만들기.py | 98 | 0 | 1 | 단가 모르는 상품 목록(소유자 입력용 엑셀) — 노란 칸 = 계약 단가. 참고 단가 = 계약서 분석 DB v10 '품목'·이 엑셀의 다른 계약(판정 = 이름·모델 직접 대조). | row(i, vals, fill, bold) |
+| output/_셀독매출현황/신규계약자정산_261209/근거/단가표.py | 93 | 3 | 2 | 판매수량의 생산원가 = 판 개수(묶음 옵션은 낱개로 환산) × 계약 단가 — 소유자 12-23 17:06 "계약 단가로 하고". | load() |
+| output/_셀독매출현황/신규계약자정산_261209/근거/자르기.py | 18 | 2 | 0 | 계약일 전 판매 몫 = 정산서 '관리 상품 입금 내역'에서 판매 기간 끝 < 계약일인 줄(걸친 주는 넣고 표시) → [뺄 완료, 예정, 보류], 걸친 줄, 빠른정산 금액 | cut(path, date) |
+| output/_셀독매출현황/신규계약자정산_261209/근거/자르기점검.py | 11 | 0 | 2 |  |  |
+| output/_셀독매출현황/신규계약자정산_261209/근거/점검.py | 21 | 0 | 1 |  |  |
+| output/_셀독매출현황/신규계약자정산_261209/근거/정산서양식.py | 280 | 1 | 3 | 계약 1건 = 셀독 정산서 시트 1장 — 입력 칸(파란 글씨·노란 단가 칸)을 고치면 나머지가 수식으로 따라 바뀜(소유자 12-23 19:35). | day(text); solid(color); paint(ws, area, formula, fill, font, stop); cards(ws, r, items); bar(ws, r, first, second, total); contract(ws, r, x, c, basis, C); summaries(ws, r, x, pf, basis, C); goods(ws, r, x, pf, C) 외 3 |
+| output/_셀독매출현황/신규계약자정산_261209/근거/정산표만들기.py | 254 | 1 | 7 | 신규계약자현황 43줄 → 정산표 + 계약별 셀독 정산서 시트(엑셀 1개 · 별건). 숫자 = 위탁·상품군 정산서 결과 파일에서만+ 생산원가 = 단가표.py(계약 단가). | lit(text); src(s); ymd(v); ratio(v) |
+| output/_셀독매출현황/신규계약자정산_261209/근거/체결일전.py | 114 | 0 | 2 | 계약체결일 전 주문의 정산 몫 — 정산은 주 단위라 체결일이 낀 주에 섞여 있음 → 주문별 결제일로 찾아 뺌(소유자 12-23 19:38 "판매 시작일은 계약체결일"). | rows_of(ws); growth_files(aid, kind, monday); orders(aid, inside, signed, monday); share(path, found); main() |
+| output/_셀독매출현황/신규계약자정산_261209/근거/행설정_만들기.py | 64 | 0 | 1 | 43줄 설정(계정·계약서·숫자 출처·확인할 점) → 행설정.json | a(r, 계정, 문서, 출처, 상태, 회사몫, 확인, **k) |
+| output/_셀독매출현황/신규계약자정산_261209/근거/행설정_보정.py | 74 | 1 | 0 |  |  |
 | output/_소스압축/R278_261215/coupang-analytics_소스_R278_8479d57_extracted/coupang-analytics/docs/decisions/rules-restructure-2026-12-13/build_start.py | 111 | 0 | 0 | 쿠팡 분석 START 만들기 — 현행판 줄은 글자 그대로 가져온다(이동만, 전역 설계서 5-1·5-2 ⑥ · D-458). | heads(); gist(name); title(d) |
 | output/_소스압축/R278_261215/coupang-analytics_소스_R278_8479d57_extracted/coupang-analytics/docs/decisions/rules-restructure-2026-12-13/make_slim_table.py | 131 | 0 | 0 | CLAUDE.md 줄이기(D-459) 대조표 만들기·검사 ①② — 원본 줄 하나당 한 행. 판정은 AI(아래 표), 프로그램은 행 수·문장 존재만 검사. | rd(p); verbatim_doc(i) |
 | output/_소스압축/R278_261215/coupang-analytics_소스_R278_8479d57_extracted/coupang-analytics/docs/decisions/rules-restructure-2026-12-13/make_table.py | 148 | 0 | 0 | 대조표 만들기·검사 ①② — 원본 줄 하나당 한 행(설계서 5-2 ①·⑦). 판정은 AI(아래 표), 프로그램은 행 수·문장 존재만 검사. |  |
@@ -689,16 +702,3 @@
 | output/_시험_261116_장부DB/_4단계3/compare_account.py | 98 | 0 | 0 | 4단계 2차 대조 — 계정 단위 값(광고·밀크런·서비스이용료·기타) 장부 ↔ 현행 코드(master). | cur_line_share(c, k, since, rat_get) |
 | output/_시험_261116_장부DB/_4단계3/export_master.py | 58 | 0 | 8 | 현행 코드(master `D:\coupang-analytics\src` · import 만 · 수정 없음 D-233)로 계정마다 계정 단위 공제(D·Dm·share)와 | plain(x); one(ctx, acct) |
 | output/_시험_261116_장부DB/_4단계3/pending_compare.py | 88 | 0 | 1 | 4단계 2차 — 정산 예정분 관리 몫(D-266·D-267·D-269) 대조: 현행 코드(master · ushare) ↔ 장부 자료로 다시 계산. | wing_actual(aid, sc); rg_month(aid, sc) |
-| output/_시험_261116_장부DB/_4단계3/q.py | 4 | 0 | 0 | 장부_4차 읽기 전용 SQL — python -X utf8 q.py "SQL" |  |
-| output/_시험_261116_장부DB/_4단계3/reg_independent.py | 51 | 0 | 0 | 4단계 2차 — D-271 등록 비율 독립 검산: 쿠팡 상품조회 원본(_raw\{계정}_vendor_inventory_p*.json.gz)을 장부를 거치지 않고 직접 읽어 | raw_prods(aid) |
-| output/_시험_261116_장부DB/_4단계3/t60_compare.py | 76 | 0 | 2 | 4단계 2차 대조 2 — T-60 안재영(sg0141n) 정산서 시험본 data_sg0141n_2026{08..11}.json ↔ 장부(장부_6차 · 11-15 자료). | ad_month(ym) |
-| output/_작업_261122_1119시트/push_1119.py | 62 | 0 | 4 | T-155: 결과 구글시트 11.19 판매량 칸만 쓰기(소유자 11-22 '너가 지금 구글시트를 업데이트 해줘'). | col_letter(n) |
-| output/_작업_261124_T166_상품군판정/상품배정_1124/스크립트/build_assign.py | 197 | 0 | 0 | T-166 ④ 3) 계약이 여럿인 계정의 관리 상품 → 계약 배정 — 판정 = Claude(AI · 2026-11-24 · 아래 J 표) · 프로그램 = 근거 원문 붙이기·옮기기만. | sales(aid); c_ev(d8); p_name(aid, pid); p_ev(aid, pid) |
-| output/_작업_261124_T166_상품군판정/상품배정_1124/스크립트/build_contract_wait.py | 37 | 0 | 0 | 계약_결정대기.csv — 소유자 11-24 답 반영 뒤 계약 줄 상태(옮기기만 · 판정 근거 = 판정표·유형 판정표 원문). |  |
-| output/_작업_261124_T166_상품군판정/상품배정_1124/스크립트/db_items.py | 20 | 0 | 0 | 후보 추출: 계정별 대상·규칙 밖 후보 계약의 DB v6 '계약 통합' 원문 칸(파일명·품목·관련 계약·계약일·종료일) → db_items.json |  |
-| output/_작업_261124_T166_상품군판정/상품배정_1124/스크립트/db_probe.py | 26 | 0 | 0 | 후보 추출: DB v6 '계약 통합' 칸 이름 + 지정 문서ID 원문 칸 + '품목' 시트에서 모델 낱말 검색 → db_probe.txt |  |
-| output/_작업_261124_T166_상품군판정/상품배정_1124/스크립트/dump_work.py | 20 | 0 | 2 | 작업용 덤프(후보 추출 · 판정 아님): 계정별 대상/규칙밖 계약 품목 원문 + 관리 상품 이름·등록일·VID 수 → 작업_덤프.txt |  |
-| output/_작업_261124_T166_상품군판정/상품배정_1124/스크립트/ledger_dump.py | 22 | 0 | 0 | 후보 추출: output44 원본 '[셀독] 관리 대장.xlsx' 셀독리스트 → 대상 계정 상품 줄(비밀번호 칸은 읽지 않음) → 대장_줄.json |  |
-| output/_작업_261124_T166_상품군판정/상품배정_1124/스크립트/plan_accounts.py | 27 | 0 | 2 | T-166 ④ 3) 계정별 대상 계약 계산(오프라인 · worktree 코드 plan 그대로 · 파일 = plan_결과.json). |  |
-| output/_작업_261124_T166_상품군판정/상품배정_1124/스크립트/resolve_names.py | 37 | 0 | 0 | 후보 추출(판정 아님): 관리 상품(등록상품ID·노출상품ID)의 관리 VID → output44 _raw(상품조회·로켓그로스 재고·판매분석)의 이름·옵션·등록일 → 이름_찾기.json |  |
-| output/_작업_261124_T166_상품군판정/상품배정_1124/스크립트/verify_plan.py | 42 | 0 | 3 | 오프라인 확인: 새 판정표로 계정마다 plan + assign(관리 상품 = 추출 파일(관리상품_후보*.json) 등록상품ID) — A = 지금 코드 그대로 · B = 셀독_계약유형_판정.json 을 contract_kind 에 모의 적용(대상→대상·제외→제외·확인 필요→규칙 밖). 파일 생성 = 검증_결과.txt 만. | kind_b(k) |
