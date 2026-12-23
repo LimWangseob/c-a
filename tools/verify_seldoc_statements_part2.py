@@ -330,6 +330,7 @@ def _pend_rg(tmp: Path, opts: dict, mine: set, judge: set | None) -> tuple:
     ctx = NS(basis="2026-11-30", daily={}, periods={"x1": {"M:2026-11": {"옵션": {v: {"구분": PEND.RG, "판매금액": a} for v, a in opts.items()}}}},
              base=tmp)
     acct = NS(ctx=ctx, aid="x1", acct="x1", files=[], is_mv=lambda v: v in mine, judge_mv=None if judge is None else (lambda v: v in judge),
+              daily={}, periods=ctx.periods["x1"], orders={},          # 계정 자료 보기(D-471 · 계약일 없음 = 원본)
               u=[(PEND.RG, "2026-11", 70_000.0, 49_000.0, "정상", "", [("2026-11-02", "2026-11-08", 70_000.0, 49_000.0)])])
     (x,) = PEND.split(acct)
     return round(x[4]), round(x[5]), x[7]

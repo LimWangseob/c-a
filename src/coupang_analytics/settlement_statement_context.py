@@ -4,7 +4,8 @@
 입력 폴더(`inputs`) 고정 이름(손 입력·AI 판정표 · 없으면 ❌ 시작 전 중단):
   사업자_대응표.csv · 체험단_보충.json · 쿠팡_별도보상.json · svc_digital_judge.json(가전 AI 판정 D-161) ·
   ledger.json(관리대장 스냅샷·비밀번호 없음) · 관리상품_출처판정.json(옛 PC 대장·이력원장 상품이력 → 등록상품 AI 판정 · 출처 순위 D-230)
-정산 범위 = 관리대장 기준(D-427): 지금 결과 엑셀에 계정이 없으면 계약 종료 · 계약서·계약일은 읽지 않음.
+정산 범위 = 관리대장 기준(D-427): 지금 결과 엑셀에 계정이 없으면 계약 종료 · 누적 시작 = 관리대상 계약 체결일(D-471 · ① 셀독 입력 폴더 계약 DB+판정표 →
+② 입력 `신규계약자_계약일.json` → ③ 없음 = 첫 판매부터 · `settlement_contract_start`).
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from coupang_analytics import sales_history, sales_summary
+from coupang_analytics import settlement_contract_start as CS
 from coupang_analytics import settlement_experience as XP
 from coupang_analytics import settlement_files as SF
 from coupang_analytics import settlement_ledger as SL
@@ -24,6 +26,7 @@ from coupang_analytics import settlement_statement_scope as SCOPE
 from coupang_analytics import settlement_statement_source as SRC
 
 MAP_CSV = "사업자_대응표.csv"
+SELDOC_DIR = "입력_셀독"               # 정산서 입력 폴더 옆 셀독 입력 폴더(배치 `statement_batch.SELDOC_INPUTS` 와 같은 자리)
 OWN_JUDGE = "본인차감_처리판정.json"    # 선택 · {"계정": {계정ID: {감지 항목: 근거}}} — D-305 처리 판정표(근거 남긴 파일 · D-229)
 REQUIRED = (MAP_CSV, "체험단_보충.json", "쿠팡_별도보상.json", "svc_digital_judge.json", "ledger.json", SCOPE.SOURCE)
 DIGITAL_RATES = {5.8, 6.4, 7.8}
@@ -42,6 +45,7 @@ class StatementArgs:
     supp: Path | None = None          # 보충 조회 폴더(옛 기준일 조회 방식 · 보통 없음)
     snap: Path | None = None          # 같은 시각대 조회 스냅샷 폴더(보통 없음)
     only: tuple = ()                      # 이 계정ID 만 정산서 만들기(시험용 · 비면 전 계정)
+    seldoc_inputs: Path | None = None     # 셀독 입력 폴더(계약 DB·판정표 = 계약일 ① D-471) · 없음 = inputs 옆 '입력_셀독'
 
 
 def missing_inputs(inputs: Path) -> list[str]:
@@ -135,4 +139,12 @@ def load(a: StatementArgs) -> SimpleNamespace:
     oj = a.inputs / OWN_JUDGE          # 선택 파일 · 없으면 빈 판정표 = 감지 항목 전부 '확인 필요' 사유(D-305 · 조용한 대체 아님)
     c.own_judge = json.loads(oj.read_text(encoding="utf-8"))["계정"] if oj.is_file() else {}
     c.files, c.unjudged = _settle_files(a.settle_dir, c.svc_judge)
+    c.cstart, c.cstart_notes = CS.load(a.seldoc_inputs or a.inputs.parent / SELDOC_DIR, a.inputs)
     return c
+
+
+def cstart_line(c: SimpleNamespace) -> str:
+    """계약일(누적 시작 D-471) 한 줄 — 출처별 계정 수 + 못 읽은 출처."""
+    n = sum(1 for x in c.cstart.values() if "셀독 계약 DB" in x.how)
+    return (f"계약일(누적 시작 D-471) = ① 셀독 계약 DB {n}계정 · ② 신규계약자현황 {len(c.cstart) - n}계정 · 그 밖 = 계약일 없음(첫 판매부터)"
+            + "".join(f" · ⚠{x}" for x in c.cstart_notes))

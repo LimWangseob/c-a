@@ -16,7 +16,6 @@ from pathlib import Path
 
 from coupang_analytics import settlement_ledger as SL
 from coupang_analytics import settlement_statement_account as AC
-from coupang_analytics import settlement_statement_pending as PEND
 from coupang_analytics import settlement_statement_source as SRC
 from coupang_analytics.settlement_consignor_month_calc import MonthState, ads, pending_sales, sales, settle_by_channel
 from coupang_analytics.settlement_consignor_month_cost import (
@@ -107,7 +106,7 @@ def account_source(ctx, acct: str) -> dict:
         raise ValueError(f"{acct} 지급 줄 수가 기존 계산과 다름: {len(lines)} vs {len(a.line_info)}")
     pa, bill, have = AC.ad_files(ctx.base, acct)
     inv = ctx.inv.get(a.aid) or {}
-    orders = PEND.order_months(ctx.base, acct)
+    orders = a.orders                         # 계정 자료 보기(계약 전 결제 = 관리 밖 · D-471) — 상품별 월별·일별·기간·정산 파일도 같은 보기
     return {
         "acct": acct, "aid": a.aid, "info": ctx.names.get(acct), "base": str(ctx.base), "basis": ctx.basis,
         "mpids": set(a.mpids), "is_mv": {v: a.is_mv(v) for v in _all_vids(a, pa, inv, orders)}, "opt2pid": dict(a.opt2pid),
@@ -115,9 +114,9 @@ def account_source(ctx, acct: str) -> dict:
         "file_rows": _file_rows(a.files),
         "lines": [(list(row), dict(r), li[5]) for (row, r), li in zip(lines, a.line_info)], "lines_2025": lines_2025(ctx.led, a.aid),
         "line_info": [(st, ch, ym, pay, rel, dict(parts), list(row)) for st, ch, ym, pay, rel, parts, row in a.line_info],
-        "prows": _rows_of(ctx, "상품별 월별", acct), "rg_cost_rows": _rows_of(ctx, STATS_COST, acct),
-        "ads": (pa, bill, sorted(have)), "ad_bills": AC.ad_bills(ctx.base, acct), "ad_progress": AC.ad_progress(ctx.base, acct), "milk_files": AC.milk_totals(ctx.base, acct), "v": a.v, "add": a.add, "periods": ctx.periods.get(a.aid) or {}, "inventory": inv,
-        "daily": ctx.daily.get(a.aid) or {}, "orders": orders, "files": a.files,
+        "prows": [dict(zip(ctx.st["data"]["상품별 월별"][0], row)) for row in a.prows], "rg_cost_rows": _rows_of(ctx, STATS_COST, acct),
+        "ads": (pa, bill, sorted(have)), "ad_bills": AC.ad_bills(ctx.base, acct), "ad_progress": AC.ad_progress(ctx.base, acct), "milk_files": AC.milk_totals(ctx.base, acct), "v": a.v, "add": a.add, "periods": a.periods, "inventory": inv,
+        "daily": a.daily, "orders": orders, "files": a.files, "cstart": a.cs,
         "u": [tuple(x) for x in a.u], "extras": ctx.extras.get(a.aid, []), "L_gen": dict(a.L["gen"]),
         "pur": dict(a.pur), "wconf": {k: tuple(v) for k, v in a.wconf.items()}, "own_judge": ctx.own_judge.get(a.aid, {}),
     }
@@ -125,11 +124,12 @@ def account_source(ctx, acct: str) -> dict:
 
 def sale_months(src: dict) -> list[str]:
     """계정의 판매 달(YYYY-MM) — 정산집계 '상품별 월별' 판매·정산 금액이 있는 달 + 정산 예정(쿠팡 정산 줄) 판매가 있는 달 ·
-    2025 판매 달 = 정산 밖(D-328 · settlement_ledger.sold_2025)."""
+    2025 판매 달 = 정산 밖(D-328 · settlement_ledger.sold_2025) · 관리대상 계약 달 앞 달 = 정산서 없음(D-471)."""
     ms = {str(p["월(매출인식)"])[:7] for p in src["prows"]
           if (p["윙 판매액"] or 0) or (p["로켓그로스 매출금액"] or 0) or (p["쿠팡 정산금액 합계(부가비용 차감 전)"] or 0)}
     ms |= {x[1] for x in src["u"] if len(str(x[1])) == 7 and (x[2] or x[3])}
-    return sorted(m for m in ms if not SL.sold_2025(m))
+    since = src["cstart"].month if src.get("cstart") else ""
+    return sorted(m for m in ms if not SL.sold_2025(m) and m >= since)
 
 
 def _resolve(ctx, account) -> dict:

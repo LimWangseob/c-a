@@ -155,7 +155,7 @@ def pick_inputs(opts: dict) -> tuple[CTX.StatementArgs | None, list[str], str | 
     notes.append(f"정산전용상품 = {'사본 ' + so.name if so else '구글 실시간 읽기'}")
     args = CTX.StatementArgs(out=out, managed_output=_path(opts, "managed_output", output), settle_dir=settle_dir, stats=stats,
                              basis=basis, inputs=inputs, issued=issued, settle_only=so,
-                             only=tuple(opts.get("only") or ()))
+                             only=tuple(opts.get("only") or ()), seldoc_inputs=_opt_path(opts, "seldoc_inputs"))
     return args, notes, None
 
 
@@ -213,6 +213,7 @@ def _consignor(args: CTX.StatementArgs, skip: tuple, on_log) -> tuple[list, list
         ctx = CTX.load(args)
     except Exception as exc:  # noqa: BLE001 — 공통 자료를 못 읽음 = 새 형식 전체 중단(사유 보고)
         return [], [], {}, f"위탁자정산서 공통 자료 못 읽음 — {_why(exc)}"
+    on_log(CTX.cstart_line(ctx))
     accts = [a for a in ctx.accts if (not args.only or SRC.aid_of(a) in args.only) and SRC.aid_of(a) not in skip]
     results, failed = build_all(ctx, accts, "", CM.load_judge(inputs=args.inputs), log=on_log)
     return results, failed, {SRC.aid_of(a): a for a in ctx.accts}, None

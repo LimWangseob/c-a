@@ -29,6 +29,7 @@ def test_t189_no_contract_cut() -> None:
             [acct, "2026-06", "P1", "상품", 50_000, 0, 5_000, 0, 45_000, 0, 0, 45_000, 45_000, 0, 1, 0]]
     ctx = SimpleNamespace(st={"data": {"상품별 월별": (h, rows)}}, unjudged={"x9": set()}, svc_judge={}, base=Path(tempfile.mkdtemp()))
     a = SA.AccountBase(ctx, acct)
+    a.prows = rows                                                # 계약일 없음 = 상품별 월별 그대로(D-471 _contract_cut)
     a.mpids, a.opt2pid, a.vids, a.vid_name, a.mnames, a.marks = {"P1"}, {}, set(), {}, set(), {}
     a.cdate, a.known = "2026-05-14", True                         # 옛 계약일(2026-05) — 3월 판매가 계약 전이어도 관리 몫이어야 함
 

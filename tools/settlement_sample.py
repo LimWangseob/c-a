@@ -35,7 +35,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import settlement_sample_track as TR  # noqa: E402
 
-ARG_PATHS = ("managed_output", "settle_dir", "stats", "inputs", "settle_only", "supp", "snap")
+ARG_PATHS = ("managed_output", "settle_dir", "stats", "inputs", "settle_only", "supp", "snap", "seldoc_inputs")   # seldoc_inputs = 계약일 ①(D-471)
 ARG_TEXT = ("basis", "issued")
 CTX_OUT = "ctx_out"          # CTX.load 가 쓰는 출력 폴더(사업자_대응표.csv) — 저장 폴더 안 · 지문에서 뺌
 META = "meta.json"

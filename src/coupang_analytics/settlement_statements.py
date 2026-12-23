@@ -71,6 +71,7 @@ def run(args: CTX.StatementArgs, *, skip: tuple = (), accounts_dir: Path | None 
     if miss:
         raise FileNotFoundError(f"입력 폴더 {args.inputs} 에 없음: {', '.join(miss)}")
     ctx = CTX.load(args)
+    print(CTX.cstart_line(ctx))                     # 계약일 출처별 계정 수 · 못 읽은 출처(D-471 · 조용히 넘기지 않음)
     res, skipped, failed, files = [], [], [], []
     for acct in ctx.accts:
         aid = SRC.aid_of(acct)

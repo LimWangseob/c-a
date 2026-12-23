@@ -41,8 +41,8 @@ INPUT_DIR = ("output", "정산서", "입력_셀독")
 DB_GLOB = "계약서_정밀분석_DB*.xlsx"
 GROUP_DIR = "상품군"
 PREFIX = "시작 전 중단 — "
-GROUP_KEYS = ("managed_output", "settle_dir", "stats", "inputs", "settle_only", "supp", "snap", "only")
-BATCH_GROUP_KEYS = ("managed_output", "settle_dir", "stats", "inputs")      # 배치(_job_opts)가 넘기는 상품군 인자
+GROUP_KEYS = ("managed_output", "settle_dir", "stats", "inputs", "settle_only", "supp", "snap", "only", "seldoc_inputs")
+BATCH_GROUP_KEYS = ("managed_output", "settle_dir", "stats", "inputs", "seldoc_inputs")   # 배치(_job_opts)가 넘기는 상품군 인자(계약일 ① D-471)
 
 
 def default_inputs(root: Path) -> Path:

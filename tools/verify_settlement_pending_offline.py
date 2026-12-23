@@ -90,7 +90,7 @@ def _daily() -> dict:
 
 
 def _stub(base: Path, u: list) -> Account:
-    a = Account.__new__(Account)
+    a = _StubAccount.__new__(_StubAccount)
     rg = {"구분": "로켓그로스"}
     periods = {"M:2026-11": {"옵션": {"1": {"구분": "윙", "판매금액": -100}, "2": {"구분": "윙", "판매금액": 300},
                                     "3": {**rg, "판매금액": 100}, "4": {**rg, "판매금액": 300}}},
@@ -105,6 +105,13 @@ def _stub(base: Path, u: list) -> Account:
                                                                         (8, "2", 1000, 1000, date(2026, 10, 15))])]
     a.vids, a.vid_name, a.mnames, a.marks, a.opt2pid = set(MV), {}, set(), {}, {}
     return a
+
+
+class _StubAccount(Account):
+    """계정 자료 보기(D-471 Account._contract_cut) = 계약일 없음 → 원본 그대로 · 시험이 ctx·파일을 나중에 바꾸므로 쓸 때마다 읽음."""
+    daily = property(lambda s: (s.ctx.daily or {}).get(s.aid) or {})
+    periods = property(lambda s: (s.ctx.periods or {}).get(s.aid) or {})
+    orders = property(lambda s: PEND.order_months(s.ctx.base, s.acct))
 
 
 def _base(tmp: Path) -> Path:

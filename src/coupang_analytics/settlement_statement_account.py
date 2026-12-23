@@ -5,7 +5,8 @@
 - 관리 상품 = 대장 VID(결과 엑셀 + 날짜별 사본 — 지운 상품 포함) + 판매분석 노출 상품명이 같은 VID(D-107) + 출처판정('옛 대장'·
   원장 '정산전용상품'·'이력원장') '관리' 등록상품(`settlement_statement_scope`). 정산 원본 옵션ID(=VID)로 등록상품ID 를 찾아
   관리 VID 가 하나라도 있는 등록상품은 상품 전체를 관리로 본다.
-- 상품별 쿠팡 자료(정확): 끝난 판매의 판매금액·쿠폰·수수료·정산금액 · 관리 시작 달 = 관리 상품 첫 판매·첫 물류비 달(계약일로 자르지 않음 D-427).
+- 상품별 쿠팡 자료(정확): 끝난 판매의 판매금액·쿠폰·수수료·정산금액 · 관리 시작 달 = 관리 상품 첫 판매·첫 물류비 달 · 관리대상 계약 체결일이 있으면
+  그 전에 결제한 주문·계약 달 앞 달·체결일 전에 끝난 지급 줄은 관리 밖(D-471 · `settlement_contract_start` · 계약일 없음 = 첫 판매부터 D-427).
 - 정산 중 판매 = 쿠팡 상품별 자료 전까지 같은 달 관리 판매 비율(D-148 예외).
 """
 from __future__ import annotations
@@ -16,6 +17,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from coupang_analytics import settlement_confirmed_read as CONFIRMED
+from coupang_analytics import settlement_contract_start as CS
 from coupang_analytics import settlement_files as SF
 from coupang_analytics import settlement_ledger as SL
 from coupang_analytics import settlement_forecast as FC
@@ -233,7 +235,9 @@ def _ledger_scope(ctx, rk: dict) -> str:
 
 
 def ratio(mset: dict, ch: str, ym: str, S: float) -> float:
-    """그 줄 판매 기간의 관리 정산금 비율 — 그 달 자료가 없으면 계정 관리 정산금 비율."""
+    """그 줄 판매 기간의 관리 정산금 비율 — 그 달 자료가 없으면 계정 관리 정산금 비율 · 계약일 전에 끝난 줄(PRE_YM) = 0(D-471)."""
+    if ym == CS.PRE_YM:
+        return 0.0
     m, a = mset.get((ch, ym), (0.0, 0.0))
     return m / a if a else S
 
@@ -250,10 +254,14 @@ class AccountBase:
     """계정 하나의 계산 상태(옛 account() 지역 변수 = 속성). 메서드 호출 순서 = 옛 코드 줄 순서."""
 
     judge_mv = None             # 정산 예정분 '확인 필요' 판정에 쓸 관리 판정(None = 자기 is_mv · 셀독 계약 묶음 = 계정 전체 판정 · T-201)
+    cs = CS.Start()             # 누적 시작(D-471) — __init__ 이 계정 값으로 바꿈(아래 둘과 함께 = 시험이 일부 단계만 부를 때의 빈 값)
+    cut = None                  # CS.Cut | None — 계약일 있는 계정만(_contract_cut)
+    line_ym: dict = {}          # id(장부 줄) → 판매 시작 달(_payouts 가 계정마다 새로 만듦)
 
     def __init__(self, ctx, acct: str):
         self.ctx, self.acct = ctx, acct
         self.aid = SRC.aid_of(acct)
+        self.cs = CS.of(ctx, self.aid)     # 누적 시작 = 관리대상 계약 체결일(D-471) · day 빈 값 = 계약일 없음(첫 판매부터)
 
     # ── 지급 줄(옛 270~291) ──
     def _payouts(self) -> None:
@@ -263,7 +271,9 @@ class AccountBase:
         self.lines, self.dup = payout_lines(c.led, aid, self.L)
         self.D: Counter = Counter()
         self.rows_out, self.bad = [], 0
+        self.line_ym: dict = {}            # id(장부 줄) → line_info 판매 시작 달(PRE_YM 포함)
         self.line_info: list = []          # (상태, 판매 방식, 판매 시작 달, 정산금액, 보류 해제액, 공제 항목, 장부 줄) — 관리 상품 입금 나누기용
+        #                                    판매 시작 달 = 체결일 전에 끝난 줄이면 PRE_YM(관리 몫 0 · D-471)
         self.watch: Counter = Counter()    # D-305 감지 항목 계정 합
         self.old_fc: list = []             # T-175 전 예정 기록 줄의 기타 공제(BI·세이버·라이브·리뷰를 못 나눔)
         for row, r in self.lines:
@@ -272,7 +282,9 @@ class AccountBase:
             self.watch.update(watched(r))
             if FC.old_record(r) and round(parts.get(ETC, 0.0)):
                 self.old_fc.append(parts[ETC])
-            self.line_info.append((st, r["채널"], str(row[3])[:7], pay, rel, parts, row))
+            ym = CS.PRE_YM if self.cs.day and str(row[4])[:10] < self.cs.day else str(row[3])[:7]
+            self.line_info.append((st, r["채널"], ym, pay, rel, parts, row))
+            self.line_ym[id(row)] = ym
             final = num(r["최종지급액"])
             if r["채널"] == "윙" and st == STS[0]:
                 final = max(final, 0.0)     # 지급 끝난 윙 음수 회차 = 0 지급 · 그 음수는 3PM 되돌림(D-304 · 예정은 그대로 D-319)
@@ -304,6 +316,21 @@ class AccountBase:
         if issued(self.sc):
             self.scope_check += SCOPE.cost_only_checks(costs, c.inv.get(aid) or {}, SCOPE.sales_groups(c.periods.get(aid) or {}), seen)
 
+    def _contract_cut(self) -> None:
+        """D-471 — 체결일 전 결제 관리 주문을 관리 밖('계약 전 결제' PRE)으로 바꾼 자료 보기(정산 파일·상품별 월별·판매분석 일별·기간·주문별매출) ·
+        계약일 없음 = 원본 그대로. 관리 판정(mpids·is_mv)은 바꾸기 전 자료로 정한 그대로."""
+        c, aid = self.ctx, self.aid
+        h, rows = c.st["data"]["상품별 월별"]
+        self.prows = [r for r in rows if r[0] == self.acct]
+        self.daily, self.periods = (c.daily or {}).get(aid) or {}, (c.periods or {}).get(aid) or {}
+        self.orders = PEND.order_months(c.base, self.acct)
+        if not self.cs.day:
+            return
+        cut = self.cut = CS.Cut(self.cs.day, CS.wing_paid(self.orders), self.mpids.__contains__, self.is_mv)
+        self.files = cut.files(self.files)
+        self.prows = cut.prows(h, self.prows, CS.pre_amounts(SS._order_rows(self.files, []), cut), self.opt2pid)
+        self.daily, self.periods, self.orders = cut.daily(self.daily), cut.periods(self.periods), cut.orders(self.orders)
+
     def is_mv(self, v: str) -> bool:
         return v in self.vids or self.vid_name.get(v) in self.mnames or self.marks.get(self.opt2pid.get(v, "")) == "관리"
 
@@ -323,7 +350,7 @@ class AccountBase:
 
     # ── 상품별 월별(옛 321~370) ──
     def _products(self) -> None:
-        h, prow = self.ctx.st["data"]["상품별 월별"]
+        h = self.ctx.st["data"]["상품별 월별"][0]
         ix = {c: h.index(c) for c in h}
         self.tm: Counter = Counter()
         self.tx: Counter = Counter()
@@ -336,9 +363,7 @@ class AccountBase:
         self.prod: dict = {}
         self.raw_s: Counter = Counter()                        # 관리 시작 달 후보(2025 판매 달 포함) — 달별 관리 상품 판매·물류비 합
         self.raw_l: Counter = Counter()
-        for row in prow:
-            if row[0] != self.acct:
-                continue
+        for row in self.prows:                                   # 그 계정 줄(계약 전 결제 = PRE 상품 · D-471)
             pid = str(row[ix["등록상품ID"]])
             if pid.startswith("옵션 "):
                 pid = self.opt2pid.get(pid[3:], pid)
@@ -450,9 +475,10 @@ class AccountBase:
         self.fs = min(self.active) if self.active else self.start     # 관리 첫 판매 달(2025 판매 달 뺀 뒤) — 그 앞 = 판매 0인 달(D-186)
 
     def gather(self) -> None:
-        """1부 — 지급 줄 → 관리 범위 → 배송비 → 상품별 → 판매액·배송비 나누기 → 정산 중 판매 → 관리 시작 달."""
+        """1부 — 지급 줄 → 관리 범위 → 계약 전 결제 자료 보기(D-471) → 배송비 → 상품별 → 판매액·배송비 나누기 → 정산 중 판매 → 관리 시작 달."""
         self._payouts()
         self._scope()
+        self._contract_cut()
         self._ships()
         self._products()
         self._gross_and_ship()

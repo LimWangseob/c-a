@@ -248,6 +248,7 @@ def test_d328_product_rows_2025_excluded() -> None:
     assert [x[1] for x in un] == ["2026-01"] and un[0][3] == 54_000 - 45_000, un           # 2025 달 = 미정산(정산 예정) 밖
     ctx = SimpleNamespace(st={"data": {"상품별 월별": (h, rows)}}, unjudged={"x1": set()}, svc_judge={}, base=Path(tempfile.gettempdir()))
     a = SA.AccountBase(ctx, acct)
+    a.prows = rows                                                # 계약일 없음 = 상품별 월별 그대로(D-471 _contract_cut)
     a.mpids, a.opt2pid, a.files = {"P1"}, {}, []
     a._products()
     assert (a.tm["sales"], a.tm["settle"]) == (50_000, 45_000), a.tm                        # 관리 몫 = 2026 판매만
@@ -287,6 +288,7 @@ def test_d391_unknown_ship_same_month_wing_ratio() -> None:
             [acct, "2026-03", "P2", "비관리", 55_000, 0, 5_000, 0, 50_000, 0, 0, 50_000, 50_000, 0, 1, 0]]
     ctx = SimpleNamespace(st={"data": {"상품별 월별": (h, rows)}}, unjudged={"x2": set()}, svc_judge={}, base=Path(tempfile.mkdtemp()))
     a = SA.AccountBase(ctx, acct)
+    a.prows = rows                                                # 계약일 없음 = 상품별 월별 그대로(D-471 _contract_cut)
     a.mpids, a.opt2pid = {"P1"}, {}
 
     def srow(order, pid, day, sales, settle):

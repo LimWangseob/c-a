@@ -51,10 +51,11 @@ def hold_release_notes(line_info: list, month: str) -> list[str]:
 def _pay_items(st: MonthState, r_ch: dict) -> list:
     items = []
     pay_ch: Counter = Counter()
-    for stt, ch, ym, pay, _rel, _parts, row in st.d["line_info"]:
-        if ym == st.m:
-            items.append(((row[2], row[3], row[4], ch, row[5]), stt, pay * r_ch[ch]))
+    for stt, ch, _ym, pay, _rel, _parts, row in st.d["line_info"]:
+        if str(row[3])[:7] == st.m:          # 계정 전체 대조 = 체결일 전에 끝난 줄(line_info 달 PRE_YM)도 그 달로 셈(D-471)
             pay_ch[ch] += pay
+            if not st.pre_line(row):          # 날짜별 표(관리 몫) = 체결일 전에 끝난 줄 뺌
+                items.append(((row[2], row[3], row[4], ch, row[5]), stt, pay * r_ch[ch]))
     for (ch, ym), amt in st.d["L_gen"].items():
         if ym == st.m and amt:
             items.append(((NO_DATE, ym, "", ch, ""), "예정", amt * r_ch[ch]))
@@ -73,7 +74,7 @@ def _pay_items(st: MonthState, r_ch: dict) -> list:
 def _fast_moves(st: MonthState, dep: Counter, status: dict, r_ch: dict, k: float) -> None:
     """빠른정산 상환(이 달 판매 지급 줄 · 이미 먼저 받은 돈) → 그 날짜 줄에서 빼고 '(빠른정산)' 줄로."""
     for key, row, r, parts in st.line_parts():
-        if str(row[3])[:7] != st.m:
+        if str(row[3])[:7] != st.m or st.pre_line(row):      # 체결일 전에 끝난 줄 = 관리 몫 없음(D-471)
             continue
         a = parts.get(AC.FAST, 0.0)
         if round(a):
@@ -127,7 +128,7 @@ def _cash_extras(st: MonthState) -> dict:
     """참고 대조에서 '그 줄 정산금액 합'과 실제 지급액 사이의 쿠팡 원문 금액 — 이 달 판매 기간(GEN = 아직 줄 없음 · 나머지 = 지급 줄 칸)."""
     wing = [(row, r) for _key, row, r in st.lines() if str(row[3])[:7] == st.m and r["채널"] == "윙"]
     neg = [AC.num(r.get("최종지급액")) for row, r in wing if row[6].split(" ·")[0] == AC.STS[0]]
-    return {GEN: sum(a for (_ch, ym), a in st.d["L_gen"].items() if ym == st.m), RELEASE: sum(x[4] for x in st.d["line_info"] if x[2] == st.m),
+    return {GEN: sum(a for (_ch, ym), a in st.d["L_gen"].items() if ym == st.m), RELEASE: sum(x[4] for x in st.d["line_info"] if str(x[6][3])[:7] == st.m),
             NEGATIVE: sum(x for x in neg if x < 0), EXTRA: sum(AC.num(r.get("최종지급액")) for _row, r in wing if SL.additional(r))}
 
 
@@ -136,8 +137,8 @@ def _cash_reference(st: MonthState) -> None:
     sept = {key for key, row, _r in st.lines() if str(row[3])[:7] == st.m}
     actual = sum(AC.num(r.get("최종지급액")) for key, _row, r in st.lines() if key in sept)
     parts: Counter = Counter()
-    for _s, _ch, ym, _pay, _rel, pt, _row in st.d["line_info"]:
-        if ym == st.m:
+    for _s, _ch, _ym, _pay, _rel, pt, row in st.d["line_info"]:
+        if str(row[3])[:7] == st.m:          # 계정 전체(체결일 전에 끝난 줄 포함 · D-471)
             parts.update(pt)
     etc = parts.pop(AC.ETC, 0.0)
     located = [(key, a) for ls in st.loc.values() for key, a in ls]

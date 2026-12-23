@@ -60,6 +60,7 @@ class SettleRow:
     kind: str
     due: date | None = None          # 윙 정산예정일(주정산 묶음 — 최종액 30% 계산에 씀)·로켓그로스는 없음
     gross: int = 0                   # 로켓그로스 판매액(A×B, 쿠팡지원할인 전) — 로켓그로스 부가세 대조용·윙은 0
+    paid: date | None = None         # 로켓그로스 '발생일(결제완료일)'(칸 있을 때만 · 계약 체결일 자르기 D-471) · 윙 = 주문별매출 paidDate 로 따로
 
 
 @dataclass
@@ -183,6 +184,8 @@ def parse_rg_fee(rows: list, *, account: str, period_start: date, period_end: da
     out = SettleFile(CH_RG, account, period_start, period_end)
     hrow, idx = _header(rows, ("정산유형", "옵션ID", *[h for h in _RG_COLS.values() if h != "옵션ID"]),
                         "로켓그로스 정산 파일")
+    cells = [_norm(c) for c in rows[hrow]]
+    paid_col = cells.index(_norm(_RG_PAID)) if _norm(_RG_PAID) in cells else None
     for r, raw in enumerate(rows[hrow + 1:], start=hrow + 2):
         if not any(str(c or "").strip() for c in raw):
             continue
@@ -195,8 +198,19 @@ def parse_rg_fee(rows: list, *, account: str, period_start: date, period_end: da
         out.rows.append(SettleRow(CH_RG, account, period_start, period_end, v["order_id"], v["product_id"],
                                   v["option_id"], v["product_name"], v["option_name"], v["qty"], v["sales"],
                                   v["coupon"], v["fee"] + v["fee_vat"], v["settle"], v["recognized"], v["kind"],
-                                  gross=v["gross"]))
+                                  gross=v["gross"], paid=_paid_day(raw, paid_col)))
     return out
+
+
+_RG_PAID = "발생일(결제완료일)"
+
+
+def _paid_day(raw: list, col: int | None) -> date | None:
+    """로켓그로스 결제완료일(선택 칸) — 칸 없음·빈 칸 = None(계약 체결일 자르기에서 '결제일 모름'으로 셈 · D-471)."""
+    if col is None or col >= len(raw) or not str(raw[col] or "").strip():
+        return None
+    v = raw[col]
+    return v.date() if hasattr(v, "date") else date.fromisoformat(str(v).strip()[:10])
 
 
 # ── xlsx 입출력 ───────────────────────────────────────────────────

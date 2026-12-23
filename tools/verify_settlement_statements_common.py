@@ -101,6 +101,7 @@ def _t130_account(rows, by_m, logi, comp=None, mpids=frozenset({"15467003062"}),
                             basis="2026-11-12", daily={"x1": daily or {}})
     a.acct, a.aid, a.mpids, a.opt2pid = "가-x1", "x1", set(mpids), {"888": "15468930091"}
     a.vids, a.vid_name, a.mnames, a.marks = set(vids), {}, set(), {}
+    a.daily = daily or {}                                          # 계정 자료 보기(D-471 · 계약일 없음 = 원본)
     a.__dict__.update(attrs)
     a.start = a.fs = "2026-01"
     a.active, a.S, a.mset, a.share, a.rates = ["2026-01"], 0.5, {}, {}, {}

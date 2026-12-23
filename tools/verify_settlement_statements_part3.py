@@ -317,7 +317,8 @@ def test_t176_hold_release_flagged() -> None:
     assert "해제 2건 · 합 3,611,608원 · 지급 완료 1건 1,805,804원 · 보류 1건 1,805,804원" in DEP.hold_release_notes(ski, "2026-03")[0]
     # 금액 그대로: 날짜별 입금 항목 = 정산금액 × 비율만(해제액 0 더함) · 판정 글에 사유 · 상태 '확인 필요'(정산 예정 포함이 먼저)
     st = SimpleNamespace(m="2026-09", basis="2026-11-24", d={"line_info": roum, "L_gen": {}, "v": {}},
-                         settle_by_ch={"윙": {}, "로켓그로스": {}}, chk=[], j=[], pend_check=[], ad_check=[])
+                         settle_by_ch={"윙": {}, "로켓그로스": {}}, chk=[], j=[], pend_check=[], ad_check=[],
+                         pre_line=lambda row: False)                  # 계약일 없음(D-471)
     items = DEP._pay_items(st, {"윙": 1.0, "로켓그로스": 0.0})
     assert round(sum(a for _k, _s, a in items)) == 2_487_143 and st.hold == n9 and st.j == n9, (items, st.j)
     assert OUT.month_status(False, st.late + st.hold) == "확인 필요" and OUT.month_status(True, st.hold) == "정산 예정 포함"
@@ -387,7 +388,7 @@ def fake_statement_layer(out: Path, accts: list[str], bad: set, none: frozenset 
         p.write_text(f"{len(res)}/{len(skipped)}", encoding="utf-8")
         return p
 
-    ctx = SimpleNamespace(accts=accts, out=out, issued="2026-11-24", basis="2026-11-24")
+    ctx = SimpleNamespace(accts=accts, out=out, issued="2026-11-24", basis="2026-11-24", cstart={}, cstart_notes=[])
     return _Patch((CTX, "load", lambda a, rows=None: ctx), (ST, "account", account), (ST, "shown", lambda a: {}), (ST, "summary_row", row),
                   (ST, "book", book), (ST, "summary_book", summary_book))
 

@@ -10,6 +10,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from coupang_analytics import settlement_contract_start as CS
 from coupang_analytics import settlement_managed_alloc as MA
 from coupang_analytics import settlement_statement_pending as PEND
 from coupang_analytics.settlement_consignor_month_wingad import TOL, ad_deducted
@@ -64,6 +65,7 @@ class MonthState:
         self.base, self.basis = Path(d["base"]), d["basis"]
         self.mpids, self.opt2pid, self.is_mv = set(d["mpids"]), d["opt2pid"], dict(d["is_mv"])
         self.added = list(judge.added.get(self.aid, []))           # 관리 상품 추가 판정(판정표 · 소유자 원문 근거)
+        self.cday = (d.get("cstart") or CS.Start()).day              # 관리대상 계약 체결일(D-471 · 빈 값 = 계약일 없음)
         self.judge = judge
         self.mpids |= {str(x["등록상품ID"]) for x in self.added}
         self.j: list = []            # judgments
@@ -129,6 +131,8 @@ class MonthState:
         return self.vid2pid.get(str(vid), "")
 
     def vid_managed(self, vid: str, unit: str = "vid") -> bool:
+        if str(vid).startswith(CS.PRE):                            # 계약 전 결제 옵션 = 관리 밖(D-471)
+            return False
         pid = self.vid_pid(vid)
         if unit == "vid" and str(vid) in self.is_mv:
             return bool(self.is_mv[str(vid)])
@@ -149,6 +153,10 @@ class MonthState:
         """쿠팡 지급 줄 → (key, 장부 줄, 원본 줄, 기존 계산의 공제 항목 Counter — D-304·D-312 반영)."""
         for row, r, parts in self.d["lines"]:
             yield (row[2], row[3], row[4], r["채널"], row[5]), row, r, parts
+
+    def pre_line(self, row) -> bool:
+        """체결일 전에 끝난 지급 줄(판매 기간 끝 < 체결일) = 그 줄 공제의 관리 몫 0(D-471)."""
+        return bool(self.cday) and str(row[4])[:10] < self.cday
 
     def pend_line(self, row, r) -> bool:
         """이 달 판매 기간 지급 줄 중 상품별 정산 파일이 아직 없는 줄 = 정산 예정(쿠팡 계산 · 상품별 자료 전)."""

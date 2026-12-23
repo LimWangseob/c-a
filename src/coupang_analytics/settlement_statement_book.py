@@ -11,6 +11,7 @@ from pathlib import Path
 import openpyxl
 
 from coupang_analytics import settlement_additional_pay as AP
+from coupang_analytics import settlement_contract_start as CS
 from coupang_analytics import settlement_experience as XP
 from coupang_analytics import settlement_statement_source as SRC
 from coupang_analytics.settlement_statement_account import FAST, OWN, STS, SVC
@@ -27,6 +28,12 @@ def _head(ws, ctx, a: dict) -> int:
     merge(ws, 1, 2, 6, f"{info['사업자']} (대표 {info['대표자']})님 쿠팡 판매 정산내역서", bold=True, size=20, fill="title", align="center")
     ws.row_dimensions[1].height = 38
     period = f"{months[0][:4]}-{months[0][4:]} ~ {ctx.basis}" if months else "-"
+    cs = a.get("cstart") or CS.Start()          # 누적 시작(D-471) — 첫 줄 = 기간(셀독 정산서가 읽음) · 둘째 줄 = 근거
+    if cs.day:
+        period = (f"{cs.day} ~ {ctx.basis}\n누적 시작 = {cs.how} · 체결일 전 결제 주문·계약 달 앞 달·체결일 전에 끝난 지급 줄은 뺌 · "
+                  "계약 달 월 단위 공제(광고·물류비·이용료 등)는 그 달 통째로 넣음(일할 안 함)")
+    else:
+        period += f"\n{cs.how}"
     r = 2
     for k, val in (("사업자", f"{info['사업자']} (대표 {info['대표자']})"), ("쿠팡 계정", a["aid"]), ("판매 기간", period),
                    ("기준일", f"{ctx.basis}  (발행 {ctx.issued})")):     # 진하게·항목마다 줄(소유자 2026-10-27)

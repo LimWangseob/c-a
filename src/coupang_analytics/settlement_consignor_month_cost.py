@@ -332,7 +332,7 @@ def other_common(st: MonthState) -> None:
     watch: Counter = Counter()
     for key, row, r, parts in st.line_parts():
         _breakdowns(st, key, r)
-        in_m = str(row[3])[:7] == st.m
+        in_m = str(row[3])[:7] == st.m and not st.pre_line(row)       # 체결일 전에 끝난 줄 = 빼는 공제 관리 몫 없음(D-471)
         if r["채널"] == "윙" and in_m:
             _wing_deductions(st, key, r, parts)
         if in_m and r["채널"] == "로켓그로스":

@@ -14,6 +14,7 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 
 from coupang_analytics import settlement_additional_pay as AP
+from coupang_analytics import settlement_contract_start as CS
 from coupang_analytics import settlement_ledger as SL
 from coupang_analytics import settlement_managed_alloc as MA
 from coupang_analytics import settlement_statement_cfs as CFS
@@ -30,20 +31,20 @@ def status_split(line_info: list, gen: dict, mset: dict, settle_m: float, rates:
     exact = {(id(장부 줄), 항목): 관리 공제} 가 있는 줄·항목은 비율 대신 그 값(지급 끝난 줄의 물류비·재고 보상 실제 관리 몫 · 비용 리포트 없는 예정 줄 물류비 예상 몫 · T-130) ·
     줄 생성 전 몫 = 예정.
     반환: ({상태: 정산금액}, {상태: {항목: 공제}}, [(장부 줄|None, 상태, 관리 정산금액, 관리 공제)])."""
-    items = [(st, pay * ratio(mset, ch, ym, S), parts, row) for st, ch, ym, pay, _rel, parts, row in line_info]
-    items += [("예정", amt * ratio(mset, ch, ym, S), Counter(), None) for (ch, ym), amt in gen.items() if amt]
+    items = [(st, pay * ratio(mset, ch, ym, S), parts, row, ym) for st, ch, ym, pay, _rel, parts, row in line_info]
+    items += [("예정", amt * ratio(mset, ch, ym, S), Counter(), None, ym) for (ch, ym), amt in gen.items() if amt]
     rest = settle_m - sum(x[1] for x in items)
     if round(rest):
-        items.append(("예정", rest, Counter(), None))
+        items.append(("예정", rest, Counter(), None, ""))
     st_settle: dict = dict.fromkeys(STS, 0.0)
     st_ded: dict = {st: Counter() for st in STS}
     line_m = []
 
-    def rate(k: str, row) -> float:
+    def rate(k: str, row, ym: str) -> float:          # ym = 줄 판매 시작 달(체결일 전에 끝난 줄 = PRE_YM · D-471)
         since, r = rates.get(k, ("", 0.0))
-        return r if row is not None and str(row[3])[:7] >= since else 0.0
-    for st, sm, parts, row in items:
-        dm = Counter({k: (exact or {}).get((id(row), k), x * rate(k, row)) for k, x in parts.items() if x})
+        return r if row is not None and ym >= since and ym != CS.PRE_YM else 0.0
+    for st, sm, parts, row, ym in items:
+        dm = Counter({k: (exact or {}).get((id(row), k), x * rate(k, row, ym)) for k, x in parts.items() if x})
         st_settle[st] += sm
         st_ded[st].update(dm)
         line_m.append((row, st, sm, sum(dm.values())))
@@ -143,12 +144,14 @@ class Account(AccountBase):
         self._cfs_lines()
 
     # ── 물류비·재고 보상 — 지급 끝난 줄 = 그 줄 실제 관리 몫(T-130 · D-294 ①) · 비용 리포트 없는 예정 줄 물류비 = 예상 몫(D-414 · D-415) ──
-    def _is_mpid(self, pid: str, _ym: str) -> bool:
-        return pid in self.mpids
+    def _is_mpid(self, pid: str, ym: str) -> bool:
+        """비용·보상 리포트 줄(매출인식 달 ym)의 관리 판정 — 계약 달 앞 달 = 관리 밖 · 계약 달은 통째로(D-471)."""
+        return pid in self.mpids and not (self.cut and ym < self.cut.month)
 
     def _lines_with(self, st: str, *keys) -> list:
         """그 상태 지급 줄 중 이 항목 공제가 있는 줄 [(판매 달, 공제 항목, 장부 줄)]."""
-        return [(x[2], x[5], x[6]) for x in self.line_info if x[0] == st and any(round(x[5].get(k, 0.0)) for k in keys)]
+        return [(x[2], x[5], x[6]) for x in self.line_info
+                if x[0] == st and x[2] != CS.PRE_YM and any(round(x[5].get(k, 0.0)) for k in keys)]     # 체결일 전에 끝난 줄 = 관리 0(D-471)
 
     def _cfs_lines(self) -> None:
         """지급 끝난 줄: 물류비 = 쿠팡 상세가 적은 갚은 정산주기마다 그 주기 비용 리포트 관리 비율 · 재고 보상 = 자기 주기 보상 리포트 관리 비율.
@@ -199,7 +202,7 @@ class Account(AccountBase):
         """예정 줄마다 (r, min(1, r × k)) · 판매분석으로 r 을 못 냄 = None — sold(옵션, 달)·cost(등록상품ID, 달) = 관리 판정."""
         assert self.plan_in is not None
         plan, per, starts = self.plan_in
-        daily, cut = self.ctx.daily.get(self.aid) or {}, date.fromisoformat(str(self.ctx.basis)[:10]) - timedelta(days=1)
+        daily, cut = self.daily, date.fromisoformat(str(self.ctx.basis)[:10]) - timedelta(days=1)      # 계약 전 결제 = 관리 밖(D-471)
         memo: dict = {}
 
         def r_of(start: str, end: str) -> float | None:
@@ -213,7 +216,8 @@ class Account(AccountBase):
 
     def _rate(self, k: str, row) -> float:
         since, r = self.rates[k]
-        return r if str(row[3])[:7] >= since else 0.0
+        ym = self.line_ym.get(id(row), str(row[3])[:7])
+        return r if ym >= since and ym != CS.PRE_YM else 0.0
 
     def _cfs_logi(self, per: dict, ym: str, amt: float, row, r: dict, miss: Counter) -> float:
         paid = CFS.paid_periods(r) if r else None
@@ -312,9 +316,13 @@ class Account(AccountBase):
     def _milk(self) -> None:
         base, inbound = self.ctx.base, self.v.get("inbound") or []
         since_mk = self.win(month_add(self.start, -1))         # 밀크런 = 입고가 판매보다 먼저 — 파일·공제 둘 다 관리 시작 전달부터(D-154 · 2025 달이면 2026-01부터 D-342)
+        if self.cut:                                           # 계약 달 앞 달 밀크런 = 뺌(D-471)
+            since_mk = max(since_mk, self.cut.month)
         mk = MA.milk_share(milk_rows(base, self.acct, since_mk.replace("-", "")), inbound, self.is_mv)
         k_m, k_t = (mk[0], mk[1]) if mk else (0.0, 0.0)
         fs_mk = self.win(month_add(self.fs, -1))               # 밀크런 = 첫 판매 전달부터(D-154 와 같은 한 달 앞 · D-342)
+        if self.cut:
+            fs_mk = max(fs_mk, self.cut.month)
         mkf = MA.milk_share(milk_rows(base, self.acct, fs_mk.replace("-", "")), inbound, self.is_mv) if fs_mk > since_mk else mk
         self.put(MILK, since_mk, k_m, k_t, "밀크런마다 입고 건 상품 적치 수량 비율" + (f" · {mk[2]}" if mk and mk[2] else ""), "쿠팡 자료 비율",
                  fs_mk, mkf[0] if mkf else 0.0, mkf[1] if mkf else 0.0)
@@ -377,7 +385,7 @@ class Account(AccountBase):
                        f"기타 공제 {sum(self.old_fc):,.0f}원에 계정 정액(D-271)이 섞였을 수 있음 — 관리 몫 = 줄 비율(D-162) · 다음 정산 수집부터 나눔")
         judged = self.ctx.own_judge.get(self.aid, {})
         why += [f"확인 필요 — 처리 판정표에 없는 {k} {x:,.0f}원(D-305)" for k, x in sorted(self.watch.items()) if round(x) and k not in judged]
-        return why
+        return why + (self.cut.notes() if self.cut else [])
 
     def run(self) -> dict:
         self.gather()
@@ -394,7 +402,8 @@ class Account(AccountBase):
                                  "u_sales", "um_sales", "um_settle", "ucheck", "settle_all", "settle_m", "pay_m", "ship", "ship_u", "ship_stats",
                                  "fav", "add", "addm", "sv")}
         out.update({"info": self.ctx.names[self.acct], "ok": self.L["ok"] and not self.bad, "why": why, "scope": self.sc, "scope_check": self.scope_check,
-                    "extras": self.ctx.extras.get(self.aid, [])})
+                    "extras": self.ctx.extras.get(self.aid, []), "cstart": self.cs,
+                    "cut_moved": dict(self.cut.moved) if self.cut else {}})
         return out
 
 

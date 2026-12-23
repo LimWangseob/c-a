@@ -1,5 +1,5 @@
 """위탁정산서 계산 규칙 시험(오프라인) — T-25 이관 전 git 밖 시험 3종(test_managed_alloc·test_settlement_ledger·test_additional_pay)을
-본문 그대로 옮김. 기대값 = 각 결정(D-116·D-161·D-185·D-186)의 설계 예시·실측 값(코드에서 뽑지 않음).
+본문 그대로 옮김. 기대값 = 각 결정(D-116·D-161·D-185·D-186·D-471)의 설계 예시·실측 값(코드에서 뽑지 않음).
 
     python tools/verify_settlement_statements_offline.py
 """
@@ -22,6 +22,8 @@ from verify_settlement_statements_part3 import (  # noqa: E402
     test_formula23_status_check_when_final_round_missing, test_t130_cfs_lines, test_t130_plan_lines,
     test_t175_saver_and_forecast_detail, test_t176_hold_release_flagged, test_t179_plan_parts,
     test_t198_fixed_fee_month_old)
+from verify_settlement_statements_part4 import (  # noqa: E402
+    test_d471_contract_cut, test_d471_month_pay_check, test_d471_month_statements, test_d471_payout_lines, test_d471_rg_paid_column, test_d471_sources)
 
 
 def main() -> int:
@@ -57,6 +59,12 @@ def main() -> int:
     test_scope_priority()
     test_t189_ledger_scope()
     test_t189_no_contract_cut()
+    test_d471_sources()
+    test_d471_contract_cut()
+    test_d471_payout_lines()
+    test_d471_month_statements()
+    test_d471_month_pay_check()
+    test_d471_rg_paid_column()
     test_scope_judge()
     test_status_split_pending_rest()
     test_t130_cfs_periods()

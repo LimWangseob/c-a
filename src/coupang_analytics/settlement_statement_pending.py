@@ -375,9 +375,7 @@ def split(acct) -> list:
     """계정의 정산 예정 줄(acct.u) → [(판매 방식, 달, 판매, 정산대상, 관리 판매, 관리 정산, 근거, 확인 필요 사유)]."""
     c = acct.ctx
     basis = _d(c.basis)
-    daily = (c.daily or {}).get(acct.aid) or {}
-    periods = (c.periods or {}).get(acct.aid) or {}
-    orders = order_months(c.base, acct.acct)
+    daily, periods, orders = acct.daily, acct.periods, acct.orders     # 계정 자료 보기(계약 전 결제 = 관리 밖 · D-471 · Account._contract_cut)
     out = []
     for ch, ym, s, e, kind, note, *rest in acct.u:
         if kind in ("자료 없음", "확인 필요") or ym == "-":
