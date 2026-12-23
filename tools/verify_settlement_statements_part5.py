@@ -88,7 +88,7 @@ def test_d472_cut_by_product() -> None:
 
 def test_d472_month_rules() -> None:
     """④ 비용 리포트 관리 판정·등록 상품 비율(D-271)·월 정산서 = 그 상품 계약 달 앞 달엔 관리 아님 · 계정 기준 달 앞(창 밖)은 예전 그대로."""
-    from coupang_analytics import settlement_consignor_month_calc as CALC
+    from coupang_analytics import settlement_consignor_month as CM
     from coupang_analytics import settlement_statement_deduct as DED
     _cs, cut = _cut()
     a = SimpleNamespace(mpids={"P1", "P2"}, cut=cut)
@@ -98,10 +98,10 @@ def test_d472_month_rules() -> None:
     r = SimpleNamespace(ctx=SimpleNamespace(inv={"x": {"P1": {}}}), aid="x", cut=cut, _reg_rows=rows)
     assert [DED.Account.reg_count(r, ym) for ym in ("2026-04", "2026-05", "2026-02")] == [(1, 3), (2, 3), (2, 3)]
     st = SimpleNamespace(d={"late": cut.late()}, m="2026-04", mpids={"P1", "P2"}, vid2pid={"o1": "P1", "o2": "P2"}, is_mv={"o1": True, "o2": True})
-    CALC.MonthState._late(st)
+    CM.drop_late(st)
     assert (st.mpids, st.is_mv) == ({"P1"}, {"o1": True, "o2": False}), st
     st5 = SimpleNamespace(d={"late": cut.late()}, m="2026-05", mpids={"P1", "P2"}, vid2pid={"o2": "P2"}, is_mv={"o2": True})
-    CALC.MonthState._late(st5)
+    CM.drop_late(st5)
     assert st5.mpids == {"P1", "P2"} and st5.is_mv == {"o2": True}
     print("test_d472_month_rules OK")
 

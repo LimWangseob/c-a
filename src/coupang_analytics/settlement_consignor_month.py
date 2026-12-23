@@ -142,11 +142,23 @@ def _resolve(ctx, account) -> dict:
     return account_source(ctx, hit[0])
 
 
+def drop_late(st: MonthState) -> None:
+    """계약서별(D-472) — 그 상품 계약 달이 이 달 뒤 = 이 달 관리 밖(관리 상품·옵션 판정에서 뺌 · 판매는 자료 보기에서 이미 계약 전 결제) ·
+    MonthState 를 만든 바로 뒤(계산 전) 한 번(옛 MonthState._late · 계산 파일 MI B 유지로 옮김 · 동작 같음)."""
+    late = {p for p, ym in (st.d.get("late") or {}).items() if ym > st.m}
+    if late:
+        st.mpids -= late
+        for v, p in st.vid2pid.items():
+            if p in late:
+                st.is_mv[v] = False
+
+
 def build_month(ctx, account, month: str, judge: ConsignorJudge) -> dict:
     """계정 1개 × 판매 달 1개 → 정산서 자료 dict(키 = 샘플 data_*.json 과 같음).
     account = 계정 이름('이름-사업자-계정ID')·계정ID 또는 `account_source()` 결과(여러 달을 부를 때 한 번만 계산) · ctx = 정산서 공통 자료
     (`settlement_statement_context.load` · account 가 source 면 None 가능)."""
     st = MonthState(_resolve(ctx, account), month, judge)
+    drop_late(st)
     sales(st)
     settle_by_channel(st)
     pending_sales(st)
