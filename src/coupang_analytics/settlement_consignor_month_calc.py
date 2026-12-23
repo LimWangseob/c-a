@@ -10,7 +10,6 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from coupang_analytics import settlement_contract_start as CS
 from coupang_analytics import settlement_managed_alloc as MA
 from coupang_analytics import settlement_statement_pending as PEND
 from coupang_analytics.settlement_consignor_month_wingad import TOL, ad_deducted
@@ -65,7 +64,7 @@ class MonthState:
         self.base, self.basis = Path(d["base"]), d["basis"]
         self.mpids, self.opt2pid, self.is_mv = set(d["mpids"]), d["opt2pid"], dict(d["is_mv"])
         self.added = list(judge.added.get(self.aid, []))           # 관리 상품 추가 판정(판정표 · 소유자 원문 근거)
-        self.cday = (d.get("cstart") or CS.Start()).day              # 관리대상 계약 체결일(D-471 · 빈 값 = 계약일 없음)
+        self.cday = getattr(d.get("cstart"), "day", "")             # 관리대상 계약 체결일(D-471 · 빈 값 = 계약일 없음 · 계약 전 결제 옵션 = 자료 보기에서 관리 밖)
         self.judge = judge
         self.mpids |= {str(x["등록상품ID"]) for x in self.added}
         self.j: list = []            # judgments
@@ -131,8 +130,6 @@ class MonthState:
         return self.vid2pid.get(str(vid), "")
 
     def vid_managed(self, vid: str, unit: str = "vid") -> bool:
-        if str(vid).startswith(CS.PRE):                            # 계약 전 결제 옵션 = 관리 밖(D-471)
-            return False
         pid = self.vid_pid(vid)
         if unit == "vid" and str(vid) in self.is_mv:
             return bool(self.is_mv[str(vid)])
