@@ -293,38 +293,60 @@ def test_formula23_late_final_round_flagged() -> None:
     print("test_formula23_late_final_round_flagged OK")
 
 
-def test_t176_hold_release_flagged() -> None:
-    """21 보류 해제(T-176 ① · 통제 11-24 D-288 · 추정 금지): 차이 0 후보가 하나로 안 정해짐(T-175 후보 대조 표) → 보류 해제 줄(pendingAmount)이
-    있는 판매 달 = 금액 그대로(해제액 안 더함) + '확인 필요 — 보류 해제 규칙 미확정(해제 n건 · 합 금액)' + 상태 '확인 필요'.
-    기대값 = 운용 사본 output44 실측 줄 손 계산(코드에서 뽑지 않음): roum0502 10-20 해제 5줄(기간 08-16 277,218·272,651 · 08-23 451,452 ·
-    09-13 757,462 · 09-20 1,192,946 · 모두 DONE) · ski1121 3월 해제 2줄(05-12 보류 상태 03-25 1,805,804 · 06-16 지급 완료 03-14 1,805,804)."""
+def test_t222_hold_release_pairs() -> None:
+    """21 보류 해제(T-176 → D-477 T-222): 해제 줄과 짝 맞은 '지급 줄 보류형' 보류 = 확인 필요 없음 · 입금 = 해제 날 지급 완료 · 금액 그대로(해제액 안 더함 ·
+    이중 계상 없음) · 짝 없는 해제(공제형 보류·압류) = '확인 필요 — 보류 해제 짝 없음' 그대로. 기대값 = 쿠팡지급내역 원문 줄 손으로 옮김(12-24 전 계정 판독 ·
+    코드에서 뽑지 않음): roum0502 10-20 해제 5줄 중 4줄 짝(277,218·272,651·451,452·757,462) · 1,192,946 = 09-14~20 줄 공제 '보류해제지급'(공제형) ·
+    fe3276 11-13 해제 4줄 전부 짝(같은 금액 261,724 두 줄 = 기간으로 나뉨) · 해제 줄 공제로 0 지급(ski1121 채권추심)·해제 줄 자체 보류 = 짝 없음."""
     from types import SimpleNamespace
 
     from coupang_analytics import settlement_consignor_month_dep as DEP
     from coupang_analytics import settlement_consignor_month_out as OUT
+    from coupang_analytics import settlement_ledger as SL
 
-    def rel(st_, ym, a):                                   # 보류 해제 줄 = 정산금액 0 · 보류 해제액 = pendingAmount
-        return (st_, "윙", ym, 0.0, float(a), {}, ["윙", "윙", "2026-10-20", f"{ym}-16", f"{ym}-16", "", st_])
-    roum = [rel("지급 완료", "2026-08", 277_218), rel("지급 완료", "2026-08", 272_651), rel("지급 완료", "2026-08", 451_452),
-            rel("지급 완료", "2026-09", 757_462), rel("지급 완료", "2026-09", 1_192_946),
-            ("지급 완료", "윙", "2026-09", 2_487_143.0, 0.0, {}, ["윙", "윙", "2026-10-15", "2026-09-01", "2026-09-07", "", "지급 완료"]),
-            ("지급 완료", "로켓그로스", "2026-09", 10.0, 5.0, {}, ["로켓그로스"] * 7)]        # 로켓그로스 = 윙 보류 해제 아님
-    n9 = DEP.hold_release_notes(roum, "2026-09")
-    assert len(n9) == 1 and n9[0].startswith("확인 필요 — 보류 해제 규칙 미확정(해제 2건 · 합 1,950,408원 · 지급 완료 2건 1,950,408원)"), n9
-    assert "해제 3건 · 합 1,001,321원" in DEP.hold_release_notes(roum, "2026-08")[0]
-    assert DEP.hold_release_notes(roum, "2026-10") == []                                   # 해제 줄 없는 달 = 문장 없음
-    ski = [rel("보류", "2026-03", 1_805_804), rel("지급 완료", "2026-03", 1_805_804)]
-    assert "해제 2건 · 합 3,611,608원 · 지급 완료 1건 1,805,804원 · 보류 1건 1,805,804원" in DEP.hold_release_notes(ski, "2026-03")[0]
-    # 금액 그대로: 날짜별 입금 항목 = 정산금액 × 비율만(해제액 0 더함) · 판정 글에 사유 · 상태 '확인 필요'(정산 예정 포함이 먼저)
-    st = SimpleNamespace(m="2026-09", basis="2026-11-24", d={"line_info": roum, "L_gen": {}, "v": {}},
-                         settle_by_ch={"윙": {}, "로켓그로스": {}}, chk=[], j=[], pend_check=[], ad_check=[],
-                         pre_line=lambda row: False)                  # 계약일 없음(D-471)
+    def hold(day, s, e, pct, pay, ded):                   # 판매 회차 보류 줄(장부 줄 10칸)
+        return ("보류", "윙", s[:7], float(pay), 0.0, {}, ["a", "윙", day, s, e, pct, "보류", pay, ded, pay - ded])
+
+    def rel(day, end, amt, stt="지급 완료", ded=0):       # 보류 해제 줄 = 정산금액 0 · 해제액 = pendingAmount
+        return (stt, "윙", end[:7], 0.0, float(amt), {}, ["a", "윙", day, end, end, 100, stt + SL.REL_LABEL, amt, ded, amt - ded])
+    roum = [hold("2026-09-07", "2026-08-10", "2026-08-16", 70, 290_383, 13_165), hold("2026-09-11", "2026-08-17", "2026-08-23", 70, 474_136, 22_684),
+            hold("2026-09-18", "2026-08-24", "2026-08-30", 70, 99_498, 99_498), hold("2026-10-01", "2026-08-10", "2026-08-31", 30, 380_484, 107_833),
+            hold("2026-10-07", "2026-09-07", "2026-09-13", 70, 986_425, 228_963), hold("2026-10-15", "2026-09-14", "2026-09-20", 70, 1_409_023, 1_409_023),
+            rel("2026-10-20", "2026-08-16", 277_218), rel("2026-10-20", "2026-08-16", 272_651), rel("2026-10-20", "2026-08-23", 451_452),
+            rel("2026-10-20", "2026-09-13", 757_462), rel("2026-10-20", "2026-09-20", 1_192_946),
+            ("지급 완료", "로켓그로스", "2026-09", 10.0, 5.0, {}, ["a", "로켓그로스", "2026-10-20", "2026-09-01", "2026-09-07", 70, "지급 완료", 15, 0, 15])]
+    assert SL.release_pairs([x[6] for x in roum]) == {0: 6, 3: 7, 1: 8, 4: 9}
+    moves, done = DEP.release_moves(roum)
+    assert done == {6, 7, 8, 9} and set(moves.values()) == {"2026-10-20"} and len(moves) == 4, moves
+    assert DEP.hold_release_notes(roum, "2026-08", done) == []
+    n9 = DEP.hold_release_notes(roum, "2026-09", done)
+    assert len(n9) == 1 and n9[0].startswith("확인 필요 — 보류 해제 짝 없음(공제형 보류·압류 등 · 해제 1건 · 합 1,192,946원 · 지급 완료 1건"), n9
+    assert "해제 3건 · 합 1,001,321원" in DEP.hold_release_notes(roum, "2026-08")[0]              # 짝 모름(옛 동작) = 8월 해제 3줄 전부
+    fe = [hold("2026-10-07", "2026-09-07", "2026-09-13", 70, 261_724, 0), hold("2026-10-20", "2026-09-21", "2026-09-27", 70, 523_448, 0),
+          hold("2026-10-30", "2026-10-05", "2026-10-11", 70, 261_724, 0), hold("2026-11-02", "2026-09-07", "2026-09-27", 30, 336_501, 55_000),
+          rel("2026-11-13", "2026-09-13", 261_724), rel("2026-11-13", "2026-09-27", 523_448), rel("2026-11-13", "2026-09-27", 281_501),
+          rel("2026-11-13", "2026-10-11", 261_724)]
+    assert SL.release_pairs([x[6] for x in fe]) == {0: 4, 1: 5, 3: 6, 2: 7}
+    assert DEP.hold_release_notes(fe, "2026-09", DEP.release_moves(fe)[1]) == []
+    seized = [hold("2026-04-24", "2026-04-01", "2026-04-30", 70, 247_097, 0), rel("2026-05-04", "2026-04-29", 247_097, ded=247_097),
+              rel("2026-05-12", "2026-04-29", 247_097, "보류")]       # 해제 줄 공제(채권추심) 0 지급 · 해제 줄 자체 보류 = 짝 없음
+    assert SL.release_pairs([x[6] for x in seized]) == {}
+    # 금액 그대로 · 입금 = 해제 날 지급 완료 · 상태 확정(짝 없는 해제가 남은 달 = 확인 필요)
+    st = SimpleNamespace(m="2026-08", basis="2026-11-24", d={"line_info": roum, "L_gen": {}, "v": {}},
+                         settle_by_ch={"윙": {}, "로켓그로스": {}}, chk=[], j=[], pend_check=[], ad_check=[], pre_line=lambda row: False)
     items = DEP._pay_items(st, {"윙": 1.0, "로켓그로스": 0.0})
-    assert round(sum(a for _k, _s, a in items)) == 2_487_143 and st.hold == n9 and st.j == n9, (items, st.j)
-    assert OUT.month_status(False, st.late + st.hold) == "확인 필요" and OUT.month_status(True, st.hold) == "정산 예정 포함"
-    txt = OUT._judge_status(st, {"status": "확인 필요"})
-    assert "보류 해제" in txt and "최종액" not in txt, txt
-    print("test_t176_hold_release_flagged OK")
+    assert round(sum(a for _k, _s, a in items)) == 290_383 + 474_136 + 99_498 + 380_484 and st.hold == [], (items, st.j)
+    k1 = ("2026-09-07", "2026-08-10", "2026-08-16", "윙", 70)
+    assert DEP._at(st, k1, "보류") == ("2026-10-20", "지급 완료") and DEP._at(st, k1, "지급 완료") == ("2026-09-07", "지급 완료")
+    assert DEP._at(st, ("2026-09-18", "2026-08-24", "2026-08-30", "윙", 70), "보류") == ("2026-09-18", "보류")    # 최종 0 = 해제 없음
+    assert len(st.j) == 1 and st.j[0].startswith("보류 해제 짝 3줄(D-477)"), st.j
+    assert OUT.month_status(False, st.late + st.hold) == "확정"
+    st9 = SimpleNamespace(**{**vars(st), "m": "2026-09", "j": [], "chk": []})
+    DEP._pay_items(st9, {"윙": 1.0, "로켓그로스": 0.0})
+    assert st9.hold == n9 and OUT.month_status(False, st9.late + st9.hold) == "확인 필요" and OUT.month_status(True, st9.hold) == "정산 예정 포함"
+    txt = OUT._judge_status(st9, {"status": "확인 필요"})
+    assert "짝이 안 맞음" in txt and "최종액" not in txt, txt
+    print("test_t222_hold_release_pairs OK")
 
 
 def test_formula23_status_check_when_final_round_missing() -> None:

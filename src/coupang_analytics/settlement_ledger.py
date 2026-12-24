@@ -96,10 +96,31 @@ def wing_month_targets(rows: list) -> dict:
     return out
 
 
+REL_LABEL = " · 보류 해제 지급"
+
+
+def release_pairs(rows: list) -> dict:
+    """윙 보류 해제 줄 ↔ '지급 줄 보류형' 보류 줄 짝(D-477 · T-222) — rows = 장부 줄([계정, 채널, 정산일, 기간 시작, 기간 끝, 지급비율,
+    상태(+회차 표시), 지급대상+해제액, 공제, 최종지급액]) → {보류 줄 번호: 해제 줄 번호}.
+    해제 줄 = 지급 완료 · 해제액 = 최종지급액(공제 0 — 압류·채권추심으로 빠진 해제 = 짝 없음) · 보류 줄 = 판매 회차 '보류' · 최종지급액 ≠ 0 ·
+    짝 = 원 단위 같은 금액 · 보류 줄 정산일 < 해제 줄 정산일 · 해제 줄 기간 끝이 보류 줄 판매 기간 안 · 한 줄은 한 번(해제·보류 정산일 순) ·
+    전 계정 원문 판독 12-24(45짝 · 공제형 보류 '보류해제지급'·'정액보류'·ski1121 압류 = 짝 없음 · `output\\_점검_261224_역산0809\\적용안_261224.md`)."""
+    rel = [i for i, r in enumerate(rows) if r[1] == "윙" and r[6] == "지급 완료" + REL_LABEL and round(r[7]) and round(r[9]) == round(r[7])]
+    hold = sorted((i for i, r in enumerate(rows) if r[1] == "윙" and r[6] == "보류" and round(r[9])), key=lambda i: (rows[i][2], i))
+    out: dict = {}
+    for i in sorted(rel, key=lambda i: (rows[i][2], i)):
+        r = rows[i]
+        h = next((h for h in hold if h not in out and round(rows[h][9]) == round(r[7]) and rows[h][2] < r[2]
+                  and rows[h][3] <= r[4] <= rows[h][4]), None)
+        if h is not None:
+            out[h] = i
+    return out
+
+
 def _round_label(ch: str, r: dict) -> str:
     if ch != "윙":
         return ""
-    return " · 추가지급" if additional(r) else " · 보류 해제 지급" if release(r) else ""
+    return " · 추가지급" if additional(r) else REL_LABEL if release(r) else ""
 
 
 class Ledger:

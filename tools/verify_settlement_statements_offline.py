@@ -20,7 +20,7 @@ from verify_settlement_statements_part3 import (  # noqa: E402
     test_account_isolation, test_d271_fixed_fee_old, test_d279_svc_estimate_row_and_d304_note,
     test_d342_deduction_window_2026, test_formula23_late_final_round_flagged,
     test_formula23_status_check_when_final_round_missing, test_t130_cfs_lines, test_t130_plan_lines,
-    test_t175_saver_and_forecast_detail, test_t176_hold_release_flagged, test_t179_plan_parts,
+    test_t175_saver_and_forecast_detail, test_t222_hold_release_pairs, test_t179_plan_parts,
     test_t198_fixed_fee_month_old)
 from verify_settlement_statements_part4 import (  # noqa: E402
     test_d471_contract_cut, test_d471_month_pay_check, test_d471_month_statements, test_d471_payout_lines, test_d471_rg_paid_column, test_d471_sources)
@@ -85,7 +85,7 @@ def main() -> int:
     test_t130_plan_lines()
     test_t179_plan_parts()
     test_formula23_late_final_round_flagged()
-    test_t176_hold_release_flagged()
+    test_t222_hold_release_pairs()
     test_formula23_status_check_when_final_round_missing()
     print("✅ 위탁정산서 계산 규칙 시험 3종 + 이관 입구 + 관리 상품 범위 통과")
     return 0

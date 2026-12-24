@@ -164,7 +164,7 @@ FIXED = [
 
 def month_status(pending: bool, late: list) -> str:
     """정산서 상태 — 정산 예정분 있음 = '정산 예정 포함'(D-242 · 그리기 검산이 확정 전 금액과 맞춤) > late(정산일 지난 최종액 회차 지급 줄 없음 ·
-    보류 해제 규칙 미확정 줄 있음) = '확인 필요'(금액 그대로 · 산식 23 · 21 T-176 · 통제 세션 11-24 D-288) > '확정'."""
+    짝 없는 보류 해제 줄 있음 · 짝 맞은 해제 = 확정 D-477) = '확인 필요'(금액 그대로 · 산식 23 · 21 T-176 · 통제 세션 11-24 D-288) > '확정'."""
     return "정산 예정 포함" if pending else "확인 필요" if late else "확정"
 
 
@@ -178,7 +178,7 @@ def _check_why(st: MonthState) -> str:
     if st.late:
         why.append(f"쿠팡 정산 달력 정산일이 지난 최종액(30%) 회차 지급 줄이 없음(위 '확인 필요' {len(st.late)}줄) · 그 몫은 쿠팡 정산대상 그대로 예정으로 둠")
     if st.hold:
-        why.append(f"보류 해제 지급 줄이 있는데 해제 규칙이 정해지지 않음(위 '확인 필요' {len(st.hold)}줄) · 해제액은 더하지 않고 금액 그대로 둠")
+        why.append(f"보류 해제 지급 줄이 이 계정 보류 줄과 짝이 안 맞음(공제형 보류·압류 등 · 위 '확인 필요' {len(st.hold)}줄 · D-477) · 해제액은 더하지 않고 금액 그대로 둠")
     if st.ad_check:
         why.append("광고 안 함으로 분류했지만 쿠팡이 광고비를 뺌 — 5 광고비 = 쿠팡 지급 내역에서 뺀 금액 그대로 · 광고비 청구 검산 못 함(D-440·D-442)")
     return " · ".join(why)
@@ -232,7 +232,9 @@ def _judge_share(st: MonthState) -> list:
     if r["구함"]:
         f = st.fixed_reg
         j.append(f"9 적용 비중 = 판매 비중 {pct(st.sales_share)}(이 달 관리 판매 ÷ 계정 판매 · 확정+예정) 과 등록 비중 {r['관리 상품 수']}/{r['등록 상품 수']}"
-                 f"={pct(st.reg_share)}({r['기준']} · 관리 = 관리 상품 목록 또는 옵션 하나라도 관리 판정) 중 작은 쪽 {pct(st.share)} (D-237 · D-241 ⑨)"
+                 f"={pct(st.reg_share)}({r['기준']} · 관리 = 관리 상품 목록 또는 옵션 하나라도 관리 판정) 중 "
+                 + (f"계정 전체가 이 달 고른 {st.pick} 비중 {pct(st.share)}(계약 장 = 계정과 같은 쪽 · 장 합 = 계정 D-476 · D-234)"
+                    if st.d.get("whole") is not None else f"작은 쪽 {pct(st.share)}") + " (D-237 · D-241 ⑨)"
                  f" · 계정 정액 3종(판매자서비스이용료·세이버 구독료·비즈니스 인사이트) = 그 달 말일까지 등록 상품 {f['관리 상품 수']}/{f['등록 상품 수']}"
                  f"={pct(f['비중'])}(D-271 · 그 달 뒤 등록 {len(f['뺀 상품(그 달 뒤 등록)'])}개 뺌)" + "".join(f" · {w}" for w in f["근거"]))
     return j

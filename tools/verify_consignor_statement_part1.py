@@ -107,6 +107,31 @@ def test_t198_fixed_fee_month_reg() -> None:
     assert (got["관리 상품 수"], got["등록 상품 수"]) == (0, 1) and "상품표 전체" in got["근거"][0], got   # 그 달까지 등록 없음 = 상품표 전체 + 근거
 
 
+def test_t221_contract_share_pick() -> None:
+    """T-221 · D-476: 계약 장 9 적용 비중 = 계정 전체가 그 달 고른 쪽(D-237 계정×달 · 장 합 = 계정 D-234) · 옛 = 장마다 작은 쪽이라 Σ장 < 계정.
+    손 계산: 등록 10개(계약1 A1·A2·A3 · 계약2 B1 · 관리 아님 6) · 판매 A1 5 · B1 45 · 관리 아님 50 → 계정 판매 0.5·등록 0.4 = 등록 고름 ·
+    계약1 판매 0.05·등록 0.3(옛 0.05) · 계약2 판매 0.45·등록 0.1 → 새 = 0.3 + 0.1 = 0.4 = 계정."""
+    from coupang_analytics.settlement_consignor_month_cost import REG, SALES, shares
+    inv = {p: {"created": "2026-03-02", "name": p, "types": {f"V{p}": "NORMAL"}} for p in ("A1", "A2", "A3", "B1", *(f"U{i}" for i in range(6)))}
+    sales = {"A1": 5.0, "B1": 45.0, "U0": 50.0}
+
+    def st_of(mp):
+        return SimpleNamespace(m="2026-09", basis="2026-12-22", aid="x1", allsales=dict(sales), is_m=lambda p: p in mp, d={"inventory": inv},
+                               mpids=set(mp), is_mv={})
+    acct = st_of({"A1", "A2", "A3", "B1"})
+    shares(acct)
+    assert (acct.pick, acct.share, acct.sales_share) == (REG, 0.4, 0.5) and acct.basis_text.endswith("중 작은 쪽"), vars(acct)
+    c1, c2 = st_of({"A1", "A2", "A3"}), st_of({"B1"})
+    shares(c1)
+    shares(c2)
+    assert round(c1.share + c2.share, 9) == 0.15 and c1.pick == SALES          # 옛 동작(장마다 작은 쪽) = 계정 0.4 보다 작음
+    shares(c1, acct.pick)
+    shares(c2, acct.pick)
+    assert (round(c1.share, 9), round(c2.share, 9), round(c1.share + c2.share, 9)) == (0.3, 0.1, 0.4) and "계정 전체에서 작은 쪽(등록)" in c1.basis_text
+    shares(c1, SALES)
+    assert round(c1.share, 9) == 0.05 and c1.pick == SALES                     # 계정이 판매를 고르면 계약 장도 판매 비중
+
+
 def test_post_purchase() -> None:
     """D-324 ①④: 로켓그로스 리뷰 이벤트 공제(totalPostPurchaseDeductionAmount) = 원문 값 → 9 '리뷰 이벤트' 줄 · 날짜별 표 위치 · 판단 문장만 쓰던 것 없앰."""
     st = SimpleNamespace(own=defaultdict(float), common=[], loc=defaultdict(list), j=[], share=0.5, reg_share=0.4, fixed_reg={"비중": 0.4},

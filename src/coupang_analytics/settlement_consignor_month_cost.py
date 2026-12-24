@@ -431,7 +431,12 @@ def reg_month(rows: list, month: str) -> dict:
             "뺀 상품(그 달 뒤 등록)": [r["등록상품ID"] for r in rows if r not in got], "근거": why}
 
 
-def shares(st: MonthState) -> None:
+SALES, REG = "판매", "등록"
+
+
+def shares(st: MonthState, pick: str | None = None) -> None:
+    """9 적용 비중(D-237 계정×달마다 판매·등록 중 작은 쪽) — pick = 계약 장(D-473)에서 계정 전체가 그 달 고른 쪽(SALES·REG) ·
+    계약 장도 같은 쪽을 씀(장 합 = 계정 D-234 · D-476 T-221 · 옛 = 장마다 작은 쪽이라 Σ장 < 계정) · None = 이 장이 작은 쪽(계정 1장)."""
     tot = sum(st.allsales.values())
     man = sum(v for p, v in st.allsales.items() if st.is_m(p))
     st.sales_share = man / tot if tot else 0.0
@@ -443,9 +448,13 @@ def shares(st: MonthState) -> None:
     st.fixed_reg = reg_month(rows, st.m)                  # 계정 정액 3종(D-271) = 그 달 말일까지 등록 상품
     st.reg = {"구함": bool(n), "기준": f"정산 기준일 {st.basis} 상품조회 사본(`_raw/{st.aid}_vendor_inventory_p1.json.gz` · 쿠팡 전체 건수와 같음) · D-241 ①",
               "등록 상품 수": n, "관리 상품 수": mm, "비중": st.reg_share, "상품별": rows, "계정 정액(D-271 · 그 달 말일까지 등록)": st.fixed_reg}
-    st.share = min(st.sales_share, st.reg_share) if st.reg_share is not None else st.sales_share
+    own = REG if st.reg_share is not None and st.reg_share < st.sales_share else SALES
+    st.pick = pick or own
+    if st.pick == REG and st.reg_share is None:
+        raise ValueError(f"{st.aid} {st.m} 계정 전체는 등록 비중을 골랐는데 이 장은 등록 비중 자료 없음(D-476)")
+    st.share = st.reg_share if st.pick == REG else st.sales_share
     reg_txt = f"등록 비중 {mm}/{n}={pct(st.reg_share)}" if n else "등록 비중 자료 없음"
-    st.basis_text = f"판매 비중 {pct(st.sales_share)} · {reg_txt} 중 작은 쪽"
+    st.basis_text = f"판매 비중 {pct(st.sales_share)} · {reg_txt} 중 " + (f"계정 전체에서 작은 쪽({st.pick})" if pick else "작은 쪽")
 
 
 def item_share(st: MonthState, cat: str) -> float:

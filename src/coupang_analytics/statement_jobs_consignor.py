@@ -65,10 +65,13 @@ def _why(exc: Exception) -> str:
 
 
 def _sources(ctx, acct: str) -> list[dict]:
-    """계정 하나 → 월 형식 자료(계약 1장마다 · D-473 · 계약 없는 계정 = 계정 1장 · 계약 1건 = 계정 1장에 그 계약 표시)."""
+    """계정 하나 → 월 형식 자료(계약 1장마다 · D-473 · 계약 없는 계정 = 계정 1장 · 계약 1건 = 계정 1장에 그 계약 표시) ·
+    계약 2건 이상 = 계약 장마다 'whole'(계정 1장 계산 · 9 적용 비중 = 계정이 그 달 고른 쪽 D-476 → 장 합 = 계정)."""
     out = []
-    for doc, a in CT.month_accounts(ctx, acct):
-        src = CM.account_source(ctx, acct) if a is None else CM.account_source(ctx, acct, a)
+    pairs = CT.month_accounts(ctx, acct)
+    whole = CM.account_source(ctx, acct) if any(a is not None for _doc, a in pairs) else None
+    for doc, a in pairs:
+        src = CM.account_source(ctx, acct) if a is None else {**CM.account_source(ctx, acct, a), "whole": whole}
         src["contract"] = doc
         out.append(src)
     return out

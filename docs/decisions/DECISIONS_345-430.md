@@ -493,7 +493,7 @@ umpy`) · 우리 코드는 numpy 를 직접 안 씀 · 정산 바퀴 끝 '남는
 - 근거: 감사 표 `output\_점검_261124_산식코드반영\산식_코드반영_감사.md` · 전후(옛 엑셀 관리 지급): roum0502 +15,129 · gyi0101 +279,616 · nicoable +5,802 · 새 정산서 금액 변화 0(측정한 것) · 예정 기록 = `settlement_forecast` RG_DETAIL(output44 RG 예정 59,418줄 중 이 칸 든 기록 0).
 - 버린 대안: 보류 해제액을 그대로 더함(PENDING 지급 줄 돈 757,462 를 두 번 셈) · E1 경고만(D-261 원문과 다름).
 - 영향 범위: `settlement_statement_deduct.py`·`settlement_statement_account.py`·`settlement_consignor_month_*`·`settlement_forecast.py`·`settlement_consignor_gsheet.py` · 이미 낸 정산서 재발행 = 소유자(T-72).
-- 상태: ACTIVE (구현·병합 R253 — `e75ab0f`·`8a5e64a`·`a835727`·`35f3a19` · 배포 전 · 부분 SUPERSEDED by D-405 — ⑤ 막는 검사 범위 = 윙)
+- 상태: ACTIVE (구현·병합 R253 — `e75ab0f`·`8a5e64a`·`a835727`·`35f3a19` · 배포 전 · 부분 SUPERSEDED by D-405 — ⑤ 막는 검사 범위 = 윙 · 부분 SUPERSEDED by D-477 — ③ 해제 줄과 짝 맞은 지급 줄 보류형 = 확정·입금 해제 날 지급 완료(짝 없는 해제만 확인 필요))
 
 ### D-405 [CONSIGNOR_STATEMENT_PENDING_SPLIT] E1(상품 줄 정산 예정 판매 ≥ 0) = 윙만 막음 · 로켓그로스 음수(반품이 판매보다 많은 순액)는 쿠팡 값 그대로 통과 (2026-11-25, R254)
 - 결정(소유자 2026-11-25 · 통제 세션 질문 카드 답 원문): "(가) 쿠팡 값 그대로 (권장)" — 질문 = 남은 6달(fe3276 10·ljung0622 10·nicoable 11·roum0502 10·11·sg0141n 11)의 로켓그로스 정산 예정 판매 음수 처리 · 카드 설명 = "로켓그로스 음수는 실제 순액과 일치하므로 그대로 두고 막지 않음. 윙은 지금처럼 막음. 옛 엑셀과 금액 차이 0." ① 새 형식 검산 E1 = 상품 줄(이름 묶은 뒤)의 **윙** 정산 예정 판매 < 0 이면 검산 실패(그 달 시트 제외) ② 로켓그로스 정산 예정 판매 음수는 금액을 바꾸지 않고 통과 ③ 'wing_c1' 칸 없는 옛 json 은 전체 예정 판매로 봄(막는 쪽).

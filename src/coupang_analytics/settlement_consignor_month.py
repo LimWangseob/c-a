@@ -164,11 +164,20 @@ def drop_late(st: MonthState) -> None:
                 st.is_mv[v] = False
 
 
-def build_month(ctx, account, month: str, judge: ConsignorJudge) -> dict:
-    """계정 1개 × 판매 달 1개 → 정산서 자료 dict(키 = 샘플 data_*.json 과 같음).
-    account = 계정 이름('이름-사업자-계정ID')·계정ID 또는 `account_source()` 결과(여러 달을 부를 때 한 번만 계산) · ctx = 정산서 공통 자료
-    (`settlement_statement_context.load` · account 가 source 면 None 가능)."""
-    src = _resolve(ctx, account)
+def account_pick(src: dict, month: str, judge: ConsignorJudge) -> str | None:
+    """계약 장(D-473)이 쓸 9 적용 비중 쪽(D-476 T-221 · D-237 '계정×달마다 작은 쪽' = 고르는 단위는 계정) — src['whole'] = 같은 계정 1장
+    `account_source()` 결과로 그 달 1~9·비중까지 계산해 계정이 고른 쪽('판매'·'등록') · 계정 1장(whole 없음) = None(이 장이 고름) · 달마다 한 번."""
+    whole = src.get("whole")
+    if whole is None:
+        return None
+    got = whole.setdefault("_pick", {})
+    if month not in got:
+        got[month] = _state(whole, month, judge).pick
+    return got[month]
+
+
+def _state(src: dict, month: str, judge: ConsignorJudge) -> MonthState:
+    """1~9 계산 + 비중(계약 장 = 계정이 고른 쪽 · D-476)까지 — 10 별도 입금·정리는 `build_month`."""
     st = MonthState(src, month, contract_judge(judge, src))
     drop_late(st)
     sales(st)
@@ -181,7 +190,15 @@ def build_month(ctx, account, month: str, judge: ConsignorJudge) -> dict:
     alloc_pending_costs(st)
     other_common(st)
     expect_values(st)
-    shares(st)
+    shares(st, account_pick(src, month, judge))
+    return st
+
+
+def build_month(ctx, account, month: str, judge: ConsignorJudge) -> dict:
+    """계정 1개 × 판매 달 1개 → 정산서 자료 dict(키 = 샘플 data_*.json 과 같음).
+    account = 계정 이름('이름-사업자-계정ID')·계정ID 또는 `account_source()` 결과(여러 달을 부를 때 한 번만 계산) · ctx = 정산서 공통 자료
+    (`settlement_statement_context.load` · account 가 source 면 None 가능) · 계약 장 source 에 'whole'(계정 1장 source)이 있으면 9 비중 = 계정이 고른 쪽."""
+    st = _state(_resolve(ctx, account), month, judge)
     separate(st)
     return assemble(st)
 

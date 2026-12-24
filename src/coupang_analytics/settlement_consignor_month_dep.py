@@ -30,22 +30,54 @@ def _channel_ratio(st: MonthState) -> dict:
     return r_ch
 
 
-def hold_release_notes(line_info: list, month: str) -> list[str]:
-    """윙 보류 해제 지급 줄(보류 해제액 = pendingAmount · 판매 시작 달 = month) → '확인 필요 — 보류 해제 규칙 미확정' 한 줄(21 · T-176 ①).
-    해제액을 어느 판매 달 정산 금액에 더할지 규칙이 없음(T-175 후보 대조: 차이 0 후보가 하나로 안 정해짐 · 통제 11-24 D-288 · 추정 금지)
+def release_moves(line_info: list) -> tuple[dict, set]:
+    """보류 해제 짝(D-477 · `SL.release_pairs`) → ({보류 줄 key: 해제 줄 정산일}, 짝 맞은 해제 줄 번호) — 지급 줄 보류형 보류는 돈이 이미 그 줄
+    정산금액 안(해제액을 더하면 이중 계상) → 입금만 '해제 날 지급 완료'로 옮김. 같은 key 의 보류 줄이 전부 같은 날 해제된 것만(아니면 짝 버림 = 확인 필요)."""
+    rows = [x[6] for x in line_info]
+    pairs = SL.release_pairs(rows)
+    by: dict = defaultdict(list)
+    for h, i in pairs.items():
+        by[_line_key(rows[h])].append((h, rows[i][2]))
+    moves, done = {}, set()
+    for key, got in by.items():
+        holds = [h for h, x in enumerate(line_info) if x[0] == "보류" and _line_key(x[6]) == key and round(x[6][9])]
+        if len(got) == len(holds) and len({d for _h, d in got}) == 1:
+            moves[key] = got[0][1]
+            done |= {pairs[h] for h, _d in got}
+    return moves, done
+
+
+def _line_key(row) -> tuple:
+    return row[2], row[3], row[4], row[1], row[5]
+
+
+def hold_release_notes(line_info: list, month: str, done: set | frozenset = frozenset()) -> list[str]:
+    """윙 보류 해제 지급 줄(보류 해제액 = pendingAmount · 판매 시작 달 = month) 중 짝 없는 것(done = 짝 맞은 줄 번호 · D-477) →
+    '확인 필요 — 보류 해제 짝 없음' 한 줄(21 · T-176 ①) — 공제형 보류(지급 줄 공제로 빠진 돈)·압류 = 규칙 없음(T-223 · 추정 금지)
     → 금액은 지금 그대로(해제액 안 더함 · 숫자 지어내지 않음) · 상태 '확인 필요'(out.month_status)."""
     cnt: Counter = Counter()
     amt: Counter = Counter()
-    for stt, ch, ym, _pay, rel, _parts, _row in line_info:
-        if ch == "윙" and ym == month and round(rel):
+    for n, (stt, ch, ym, _pay, rel, _parts, _row) in enumerate(line_info):
+        if ch == "윙" and ym == month and round(rel) and n not in done:
             cnt[stt] += 1
             amt[stt] += rel
     if not cnt:
         return []
     order = sorted(cnt, key=lambda s: (AC.STS.index(s) if s in AC.STS else len(AC.STS), s))
     by = " · ".join(f"{s} {cnt[s]}건 {amt[s]:,.0f}원" for s in order)
-    return [f"확인 필요 — 보류 해제 규칙 미확정(해제 {sum(cnt.values())}건 · 합 {sum(amt.values()):,.0f}원 · {by}) — "
-            "이 달 금액은 해제액을 더하지 않은 지금 값 그대로(규칙 확정 전 · D-288)"]
+    return [f"확인 필요 — 보류 해제 짝 없음(공제형 보류·압류 등 · 해제 {sum(cnt.values())}건 · 합 {sum(amt.values()):,.0f}원 · {by}) — "
+            "이 달 금액은 해제액을 더하지 않은 지금 값 그대로(규칙 확정 전 · T-223 · D-477)"]
+
+
+def _at(st: MonthState, key: tuple, stt: str) -> tuple[str, str]:
+    """입금 표 (날짜, 상태) — 짝 맞은 보류 줄(D-477) = (해제 줄 정산일, '지급 완료') · 그 밖 = 그 줄 그대로."""
+    return (st.moves[key], "지급 완료") if stt == "보류" and key in st.moves else (key[0], stt)
+
+
+def _move_notes(st: MonthState) -> list[str]:
+    keys = sorted(k for k in st.moves if str(k[1])[:7] == st.m)
+    return [f"보류 해제 짝 {len(keys)}줄(D-477) — " + " · ".join(f"보류 {k[0]} 지급({k[1][5:]}~{k[2][5:]} {k[4]}%) → {st.moves[k]} 해제 지급 완료" for k in keys)
+            + " — 보류 줄 금액이 이미 이 달 정산 금액 안이라 해제액은 더하지 않고 입금 날짜·상태만 해제 줄로(이중 계상 없음)"] if keys else []
 
 
 def _pay_items(st: MonthState, r_ch: dict) -> list:
@@ -61,8 +93,9 @@ def _pay_items(st: MonthState, r_ch: dict) -> list:
             items.append(((NO_DATE, ym, "", ch, ""), "예정", amt * r_ch[ch]))
             pay_ch[ch] += amt
     st.late = AC.late_final_notes(st.d["L_gen"], st.d["v"], st.basis, st.m)    # 정산일 지난 최종액 회차 없음 = 확인 필요(산식 23 · 상태 = out)
-    st.hold = hold_release_notes(st.d["line_info"], st.m)                       # 보류 해제 줄 = 확인 필요(21 · T-176 · 상태 = out)
-    st.j += st.late + st.hold
+    st.moves, done = release_moves(st.d["line_info"])                            # 짝 맞은 보류 = 해제 날 지급 완료(D-477)
+    st.hold = hold_release_notes(st.d["line_info"], st.m, done)                 # 짝 없는 보류 해제 줄 = 확인 필요(21 · T-176 · 상태 = out)
+    st.j += st.late + st.hold + _move_notes(st)
     for ch in ("윙", "로켓그로스"):
         tot = sum(st.settle_by_ch[ch].values()) + sum(x["정산"] for x in st.pend_check if x["판매 방식"] == ch)
         st.chk.append({"검사": f"{ch} 이 달 판매 기간 지급 줄 정산금액 합 = 이 달 상품별 정산금액 합(계정 전체 · 확정+예정 · 확인 필요로 뺀 예정분 포함)", "값": [pay_ch[ch], round(tot)],
@@ -79,7 +112,7 @@ def _fast_moves(st: MonthState, dep: Counter, status: dict, r_ch: dict, k: float
         a = parts.get(AC.FAST, 0.0)
         if round(a):
             am = k * a * r_ch[r["채널"]]
-            dep[(key[0], status.get(key, "?"), "fast")] -= am
+            dep[(*_at(st, key, status.get(key, "?")), "fast")] -= am
             dep[(FAST, "빠른정산", "fast")] += am
             st.fast["계정 전체"] += a
             st.fast["관리 몫"] += am
@@ -103,7 +136,7 @@ def _cost_locs(st: MonthState, dep: Counter, status: dict, lines8: dict, applied
         frac = located / coupang_total if coupang_total else 0.0
         frac = min(frac, 1.0) if frac >= 0 else 0.0
         for key, a in locs:
-            dep[(key[0], status.get(key, "?"), "cost:" + cat)] -= cost * frac * (a / located if located else 0)
+            dep[(*_at(st, key, status.get(key, "?")), "cost:" + cat)] -= cost * frac * (a / located if located else 0)
         if abs(1 - frac) > 1e-9:
             st.unlocated[cat] += cost * (1 - frac)
 
@@ -116,7 +149,7 @@ def deposits(st: MonthState, lines8: dict, applied: list) -> None:
     status = {key: row[6].split(" ·")[0] for key, row, _r in st.lines()}
     dep: Counter = Counter()
     for key, stt, w in items:
-        dep[(key[0], stt, "in")] += E_m * w / wsum if wsum else 0.0
+        dep[(*_at(st, key, stt), "in")] += E_m * w / wsum if wsum else 0.0
         status.setdefault(key, stt)
     _fast_moves(st, dep, status, r_ch, E_m / wsum if wsum else 0.0)
     _cost_locs(st, dep, status, lines8, applied)
