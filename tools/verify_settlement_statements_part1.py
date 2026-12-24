@@ -350,16 +350,19 @@ def test_migration_inputs() -> None:
         snap = inp / "정산전용상품.json"                                      # 원장 '정산전용상품' 사본 = A 계정ID · C 등록상품ID · E 구분
         snap.write_text(json.dumps([["계정ID", "", "등록상품ID", "", "구분"], ["a1", "x", " 111 ", "", "관리"], ["a1", "", "222"],
                                     ["", "", "333", "", "관리"]]), encoding="utf-8")
-        rows, err = CTX.settle_only_sheet(snap)
-        assert (dict(rows), err) == ({"a1": {"111": "관리", "222": ""}}, ""), rows
+        rows = CTX.settle_only_sheet(snap)
+        assert dict(rows) == {"a1": {"111": "관리", "222": ""}}, rows
+        try:                                                                 # D-478 시트 못 읽음 = 멈춤(빈 값으로 계속 안 함 · 사본 안 만듦)
+            CTX.save_settle_only(inp / "사본.json", lambda: (_ for _ in ()).throw(PermissionError("합성 권한 없음")))
+            raise AssertionError("시트 못 읽었는데 계속함")
+        except CTX.SettleOnlyError as exc:
+            assert "정산전용상품 시트 못 읽음" in str(exc) and "합성 권한 없음" in str(exc) and not (inp / "사본.json").exists(), exc
     from coupang_analytics import settlement_statement_scope as SCOPE
     so = {"a1": {"111": "관리", "222": ""}}
-    ctx = SimpleNamespace(current={"m1"}, ledger={"m1": {"5", "6"}}, listings={"m1": {"노출명"}}, settle_only=so, settle_only_err="",
+    ctx = SimpleNamespace(current={"m1"}, ledger={"m1": {"5", "6"}}, listings={"m1": {"노출명"}}, settle_only=so,
                           ranked={"a1": SCOPE.ranked(so["a1"], {})}, src_vids={})
     assert AC.scope(ctx, "m1") == ("관리대장 상품", {"5", "6"}, {"노출명"}, {})
     assert AC.scope(ctx, "a1")[0] == AC.scope(ctx, "zz")[0] == "계약 종료(관리대장에 계정 없음)"     # 대장 밖 = 정산전용상품이 있어도(D-427)
-    ctx.settle_only_err = "정산전용상품 시트 못 읽음: X"
-    assert AC.scope(ctx, "m1")[0] == "관리대장 상품 · 정산전용상품 시트 못 읽음: X"                    # 못 읽은 사유는 조용히 넘기지 않음
     assert (AC.month_add("2026-01", -1), AC.month_add("2026-12", 1), AC.month_add("9999-99", -1)) == ("2025-12", "2027-01", "9999-99")
 
 
@@ -412,7 +415,7 @@ def test_managed_scope() -> None:
     inv = {"a1": {"16000000001": _inv("2026-01-01", v11="RFM", v12="NORMAL"), "16250000000": _inv("2026-07-01", v41="RFM", v42="NORMAL")}}
     from coupang_analytics import sales_summary
     listings = sales_summary.managed_listings(stores, ledger)
-    ctx = SimpleNamespace(current={"a1"}, ledger=ledger, listings=listings, settle_only={}, settle_only_err="", files={},
+    ctx = SimpleNamespace(current={"a1"}, ledger=ledger, listings=listings, settle_only={}, files={},
                           daily=stores[0], periods=stores[1], ranked={}, src_vids={}, cost_opts={}, inv=inv)
     sc, vids, names, marks = AC.scope(ctx, "a1")
     assert (sc, vids, names, marks) == ("관리대장 상품", {"11", "21"}, {"보냉백 A"}, {}), (sc, vids, names, marks)

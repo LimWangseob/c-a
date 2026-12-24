@@ -5,7 +5,8 @@
 24:00 까지 못 끝난 날(`_완료.json` 없음) = 안 돎(소유자 11-24).
 
 순서(각 단계 = 자식 프로세스 `statements --stage …` · 메모리 격리 · 한 단계가 실패해도 다음 단계는 돎):
-  ① 입력 확인(위탁 = 입력 폴더 고정 이름 8종 · 셀독 = `입력_셀독` 폴더) — 없으면 그 종류만 '중단'
+  ① 입력 확인(위탁 = 입력 폴더 고정 이름(REQUIRED) + 판정표 2개(D-478) · 셀독 = `입력_셀독` 폴더) — 없으면 그 종류만 '중단'
+  ①-2 원장 '정산전용상품' 시트 = 한 번 읽어 배치 폴더에 사본(위탁이 그 사본으로 계산 · 못 읽음 = 위탁 중단 · D-478) · 기준일 = 회차 날짜
   ② 최신 `정산집계_*.xlsx`(없거나 옛 형식 = `stats` 자식 1번)
   확정 장부(`settlement_confirmed.run_job` · D-419 ②) = 쿠팡 확정 값 장부를 원본과 대조·갱신 — 실패해도 다음 단계는 원본으로 돎
   ③ 위탁정산서(`statement_jobs_consignor.run_job`) ④ 셀독 정산서(`statement_jobs_seldoc.run_job`)
@@ -266,9 +267,10 @@ def _diff(opts: dict) -> dict:
 
 # ── 단계 ──────────────────────────────────────────────────
 def check_inputs() -> dict[str, str]:
-    """{단계: 중단 사유('' = 있음)} — 위탁 = 입력 폴더 고정 이름(settlement_statement_context.REQUIRED) · 셀독 = 폴더에 파일."""
+    """{단계: 중단 사유('' = 있음)} — 위탁 = 입력 폴더 고정 이름(settlement_statement_context.REQUIRED) + 판정표 2개(D-478) · 셀독 = 폴더에 파일."""
+    from . import settlement_consignor_month as CM
     from . import settlement_statement_context as SC
-    miss = SC.missing_inputs(INPUTS)
+    miss = SC.missing_inputs(INPUTS) + CM.missing_judges(INPUTS)
     has_seldoc = SELDOC_INPUTS.is_dir() and any(p.is_file() for p in SELDOC_INPUTS.iterdir())
     return {"consignor": f"입력 없음 — {INPUTS.resolve()}: {', '.join(miss)}" if miss else "",
             "seldoc": "" if has_seldoc else f"입력 없음 — {SELDOC_INPUTS.resolve()} 에 파일 없음"}
@@ -348,12 +350,30 @@ def _ledger_stage(opts: dict, run_dir: Path, blog: BatchLog) -> dict:
 
 
 def _job_opts(cycle: str, run_dir: Path, blog: BatchLog, stats: Path | None, skip: dict) -> dict:
-    """일 함수 공통 입력(약속 · 레인 B·D) — 경로는 절대경로. 기준일·발행일 = 배치 실행일."""
-    today = date.today().isoformat()
+    """일 함수 공통 입력(약속 · 레인 B·D) — 경로는 절대경로. 기준일 = 회차 날짜(회차 키 앞 10자 · 다시 돌려도 같은 값 · D-478) ·
+    발행일 = 배치 실행일(정산서 '발행' 표시만 · 금액에 안 씀)."""
+    basis = date.fromisoformat(cycle[:10]).isoformat()
     return {"cycle": cycle, "run_id": blog.run_id, "log": str(blog.path.resolve()), "settle_dir": str(STORE.BASE.resolve()),
             "managed_output": str(STORE.BASE.parent.resolve()), "stats": str(stats.resolve()) if stats else None,
-            "inputs": str(INPUTS.resolve()), "seldoc_inputs": str(SELDOC_INPUTS.resolve()), "basis": today, "issued": today,
+            "inputs": str(INPUTS.resolve()), "seldoc_inputs": str(SELDOC_INPUTS.resolve()), "basis": basis, "issued": date.today().isoformat(),
             "skip_accounts": skip, "sheet": True}
+
+
+SETTLE_ONLY_READ = None                    # 시험 = 가짜 읽기(실 시트 읽기 금지) · None = 원장 '정산전용상품' 시트 실제 읽기
+
+
+def _settle_only_stage(opts: dict, run_dir: Path, blog: BatchLog) -> str:
+    """원장 '정산전용상품' 시트를 배치에서 한 번 읽어 사본 저장 → opts['settle_only'](위탁 옛·새 형식이 같은 사본 · D-478) · 못 읽음 = 사유
+    (위탁 단계 중단 → 셀독 = 위탁 결과를 받으므로 '위탁정산서 단계 중단'으로 멈춤)."""
+    from . import settlement_statement_context as SC
+    try:
+        dest = SC.save_settle_only((run_dir / SC.SETTLE_ONLY_COPY).resolve(), SETTLE_ONLY_READ)
+    except SC.SettleOnlyError as exc:
+        blog.line(f"[정산전용상품] ❌ {exc} — 위탁정산서 안 만듦(빈 값으로 계속하지 않음 · D-478)")
+        return str(exc)
+    opts["settle_only"] = str(dest)
+    blog.line(f"[정산전용상품] 시트 사본 저장 = {dest}")
+    return ""
 
 
 def _diff_stage(prev: dict | None, cons: dict, run_dir: Path, blog: BatchLog) -> dict:
@@ -483,8 +503,9 @@ def _stages(cycle: str, done: dict, prev: dict | None, fails_file: Path, run_dir
     stats, stages[STATS] = pick_stats(run_dir, blog)
     opts = _job_opts(cycle, run_dir, blog, stats, skip)
     stages[LEDGER[0]] = _ledger_stage(opts, run_dir, blog)
+    so_why = "" if fwhy or need["consignor"] or not stats else _settle_only_stage(opts, run_dir, blog)   # 위탁이 돌 때만 읽음
     for name, label, module in JOBS:
-        block = fwhy or need[name] or ("" if stats or name != "consignor" else "정산집계 없음")
+        block = fwhy or need[name] or (so_why if name == "consignor" else "") or ("" if stats or name != "consignor" else "정산집계 없음")
         job = {**opts, "out": str((run_dir / name).resolve()), "consignor": stages.get("consignor")}
         stages[name] = {**_run_job(name, label, module, job, block, run_dir, blog), "out": job["out"],
                         **({"kind": "입력"} if not fwhy and need[name] else {})}

@@ -90,7 +90,7 @@ def test_scope_priority() -> None:
     src_vids = {a: SCOPE.source_vids(rk, inv.get(a) or {}, SCOPE.sales_groups(stores[1].get(a) or {})) for a, rk in ranked.items()}
     assert src_vids["a1"] == {"21"}, src_vids                                         # '관리' 등록상품 → 그 상품의 VID 전부
     listings = sales_summary.managed_listings(stores, ledger)
-    ctx = SimpleNamespace(current={"a1"}, ledger=ledger, listings=listings, settle_only=settle_only, settle_only_err="", ranked=ranked,
+    ctx = SimpleNamespace(current={"a1"}, ledger=ledger, listings=listings, settle_only=settle_only, ranked=ranked,
                           src_vids=src_vids, files={}, daily=stores[0], periods=stores[1], cost_opts={}, inv=inv)
     sc, vids, _names, marks = AC.scope(ctx, "a1")
     assert sc == "관리대장 상품 + 옛 대장 1개(확인 필요 2개)" and vids == {"11", "21"}, (sc, vids)   # 0개 출처는 안 적음
@@ -209,7 +209,7 @@ def test_cost_only_scope() -> None:
                                           SimpleNamespace(option_id="95700000010", product_id="16700000000", product_name="")])]}
     rk = {"16400000000": ("옛 대장", "관리", "옛 대장 3행", "판정표 관리 상품")}
     inv = {"d1": {"16142251017": _inv("2026-04-08", v95322412626="RFM"), "16500000000": _inv("2026-08-01", v95700000003="RFM")}}
-    ctx = SimpleNamespace(current={"d1"}, ledger=ledger, listings={}, settle_only={}, settle_only_err="", files=files,
+    ctx = SimpleNamespace(current={"d1"}, ledger=ledger, listings={}, settle_only={}, files=files,
                           daily={}, periods={}, ranked={"d1": rk}, src_vids={}, cost_opts=opts, inv=inv)
     acc = AC.AccountBase(ctx, acct)
     acc._scope()

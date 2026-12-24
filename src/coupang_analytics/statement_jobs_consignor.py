@@ -5,8 +5,9 @@
 
 - 계정별 격리: 계정 하나가 예외를 내면 그 계정만 skipped(사유) · 나머지는 계속(소유자 11-24 '성공 계정만 생성').
 - 계약 종료 계정(D-427 · 지금 관리대장에 계정 없음 = 옛 형식 '정산서 없음') = 새 형식도 안 만들고 실패·'확인 필요'로도 안 올림(로그 한 줄).
-- 입력 자동 선택(`pick_inputs`): 정산집계 = 정산 폴더의 최신 `정산집계_*.xlsx` · 관리기준 = output 루트 · 기준일·발행일 = 실행일 ·
-  손 입력 = `output/정산서/입력/`(고정 이름 없으면 abort).
+- 입력 자동 선택(`pick_inputs`): 정산집계 = 정산 폴더의 최신 `정산집계_*.xlsx` · 관리기준 = output 루트 · 기준일 = opts 그대로(없으면 abort ·
+  배치 = 회차 날짜) · 발행일 = opts 또는 실행일 · 손 입력 = `output/정산서/입력/`(고정 이름·판정표 2개 없으면 abort) ·
+  정산전용상품 = opts 사본 또는 실행 때 한 번 읽어 결과 폴더에 사본(못 읽으면 abort) · 결과 폴더 `_입력.json` = 기준일·발행일·쓴 입력(D-478).
 - 시트: 판매 달마다 파일 1개(D-241 ⑥) · 주소 = opts['sheets'] 또는 입력 폴더 `위탁자정산서_시트.json` {"YYYY-MM": 주소} ·
   그 달 시트가 없으면 '확인 필요 — 시트 없음(T-43)'(새 달 파일 만들기 = 소유자 OAuth 1회 뒤 · 발송 없음).
 
@@ -31,6 +32,7 @@ from coupang_analytics import settlement_statement_source as SRC
 
 OUT_DIR = "위탁자정산서"
 SHEETS_FILE = "위탁자정산서_시트.json"
+INPUT_RECORD = "_입력.json"         # 결과 폴더의 기준일·발행일·쓴 입력 기록(D-478)
 STATS_GLOB = "정산집계_*.xlsx"
 NO_SHEET = "확인 필요 — 시트 없음(T-43)"
 SKIP_REASON = "정산 받기 실패 계정 — 건너뜀"
@@ -125,11 +127,15 @@ def json_path(out: Path, r: dict) -> Path:
     return out / OUT_DIR / f"{r['account']}{'_' + doc if doc else ''}_{r['month'].replace('-', '')}.json"
 
 
-def save(results: list[dict], out: Path) -> Path:
+def save(results: list[dict], out: Path, record: dict | None = None) -> Path:
+    """계정·달 json(기준일 basis_date · 발행일 issued_date) + `_요약.json` + record 있으면 `_입력.json`(D-478)."""
     folder = out / OUT_DIR
     folder.mkdir(parents=True, exist_ok=True)
+    if record is not None:
+        (folder / INPUT_RECORD).write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
     for r in results:
-        json_path(out, r).write_text(json.dumps(r["data"], ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+        data = {**r["data"], "issued_date": record["발행일"]} if record else r["data"]
+        json_path(out, r).write_text(json.dumps(data, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     (folder / "_요약.json").write_text(json.dumps([summary_row(r) for r in results], ensure_ascii=False, indent=1, default=str),
                                      encoding="utf-8")
     return folder
@@ -159,28 +165,41 @@ def _path(opts: dict, key: str, default: Path) -> Path:
     return _opt_path(opts, key) or default
 
 
-def pick_inputs(opts: dict) -> tuple[CTX.StatementArgs | None, list[str], str | None]:
-    """opts → (StatementArgs, 안내 줄, abort 사유). 빠진 입력(손 입력·정산집계·정산 폴더) = abort 에 이름."""
+def pick_inputs(opts: dict, read=None) -> tuple[CTX.StatementArgs | None, list[str], str | None]:
+    """opts → (StatementArgs, 안내 줄, abort 사유). 빠진 입력(기준일·손 입력·판정표·정산집계·정산 폴더) = abort 에 이름 ·
+    정산전용상품 사본 없음 = 시트를 한 번 읽어 결과 폴더에 저장(read = 시험용) · 못 읽음 = abort(D-478)."""
     output = Path(opts.get("output") or opts["managed_output"])
-    today = f"{date.today():%Y-%m-%d}"
-    basis, issued = opts.get("basis") or today, opts.get("issued") or today
+    basis, issued = opts.get("basis") or "", opts.get("issued") or f"{date.today():%Y-%m-%d}"
     settle_dir = _path(opts, "settle_dir", output / "정산")
     inputs = _path(opts, "inputs", output / "정산서" / "입력")
     stats = _opt_path(opts, "stats") or latest_file(settle_dir, STATS_GLOB)
     out = _path(opts, "out", output / "정산서" / f"위탁정산서_{date.fromisoformat(issued):%y%m%d}")
-    miss = [f"정산 폴더 {settle_dir}"] if not settle_dir.is_dir() else []
-    miss += [f"입력 {n}" for n in CTX.missing_inputs(inputs)]
+    miss = [] if basis else ["기준일(basis · 실행일로 대신하지 않음 · D-478)"]
+    miss += [f"정산 폴더 {settle_dir}"] if not settle_dir.is_dir() else []
+    miss += [f"입력 {n}" for n in CTX.missing_inputs(inputs) + CM.missing_judges(inputs)]
     if stats is None or not stats.is_file():
         miss.append(f"정산집계 파일({settle_dir / STATS_GLOB})")
     if miss:
         return None, [], f"입력 없음 — {', '.join(miss)}"
-    notes = [f"정산집계 = {stats.name} · 기준일 {basis} · 발행 {issued} · 입력 = {inputs}"]
-    so = _opt_path(opts, "settle_only")
-    notes.append(f"정산전용상품 = {'사본 ' + so.name if so else '구글 실시간 읽기'}")
+    date.fromisoformat(basis)
     args = CTX.StatementArgs(out=out, managed_output=_path(opts, "managed_output", output), settle_dir=settle_dir, stats=stats,
-                             basis=basis, inputs=inputs, issued=issued, settle_only=so,
+                             basis=basis, inputs=inputs, issued=issued, settle_only=_opt_path(opts, "settle_only"),
                              only=tuple(opts.get("only") or ()), seldoc_inputs=_opt_path(opts, "seldoc_inputs"))
+    copied = args.settle_only is None
+    try:
+        args = CTX.with_settle_only(args, read)          # 한 실행 = 사본 1개(옛 형식·새 형식이 같은 사본 · D-478)
+    except CTX.SettleOnlyError as exc:
+        return None, [], f"{exc} — 빈 값으로 계속하지 않음(D-478)"
+    notes = [f"정산집계 = {stats.name} · 기준일 {basis} · 발행 {issued} · 입력 = {inputs}",
+             f"정산전용상품 = {'이번 실행 때 읽은 시트 사본 ' if copied else '사본 '}{args.settle_only}"]
     return args, notes, None
+
+
+def input_record(args: CTX.StatementArgs) -> dict:
+    """결과 폴더 `_입력.json` — 같은 입력으로 다시 돌릴 때 쓸 기준일·발행일·입력 경로(D-478)."""
+    return {"기준일": args.basis, "발행일": args.issued, "정산집계": str(args.stats), "입력 폴더": str(args.inputs),
+            "정산전용상품 사본": str(args.settle_only), "판정표": [str(args.inputs / n) for n in (CM.ADDED_FILE, CM.NAMES_FILE)],
+            "관리 기준 output": str(args.managed_output), "정산 폴더": str(args.settle_dir)}
 
 
 def sheet_map(opts: dict, inputs: Path) -> dict:
@@ -235,11 +254,12 @@ def _consignor(args: CTX.StatementArgs, skip: tuple, on_log) -> tuple[list, list
     """(결과, 실패, {계정ID: 정산집계 계정 이름}, abort) — skip = 정산 받기 실패 계정 + 계약 종료 계정(옛 형식 '정산서 없음' · D-427)."""
     try:
         ctx = CTX.load(args)
-    except Exception as exc:  # noqa: BLE001 — 공통 자료를 못 읽음 = 새 형식 전체 중단(사유 보고)
+        judge = CM.load_judge(inputs=args.inputs)
+    except Exception as exc:  # noqa: BLE001 — 공통 자료·판정표를 못 읽음 = 새 형식 전체 중단(사유 보고)
         return [], [], {}, f"위탁자정산서 공통 자료 못 읽음 — {_why(exc)}"
     on_log(CTX.cstart_line(ctx))
     accts = [a for a in ctx.accts if (not args.only or SRC.aid_of(a) in args.only) and SRC.aid_of(a) not in skip]
-    results, failed = build_all(ctx, accts, "", CM.load_judge(inputs=args.inputs), log=on_log)
+    results, failed = build_all(ctx, accts, "", judge, log=on_log)
     return results, failed, {SRC.aid_of(a): a for a in ctx.accts}, None
 
 
@@ -312,12 +332,12 @@ def skip_ids(opts: dict) -> dict:
     return out
 
 
-def run_job(opts: dict, on_log: Callable[[str], None], *, client_for=None) -> dict:
+def run_job(opts: dict, on_log: Callable[[str], None], *, client_for=None, read=None) -> dict:
     """위탁정산서 배치 1회. opts = output(루트 · 없으면 managed_output) · managed_output · settle_dir · inputs · stats · basis · issued ·
     out · skip_accounts({계정명: 사유}) · skip([계정ID]) · only(시험용) · settle_only(정산전용상품 사본) · sheet / write_sheet(bool · 시트 반영) · sheets({달: 주소}) · 그 밖의 칸(cycle·run_id·log 등)은 안 씀.
     결과 = 약속 4칸 + sheet(이번에 그린 가장 최근 판매 달 시트 주소 · 없으면 None) + sheets({달: 그린 주소}).
-    client_for = 시험용(주소 → 가짜 시트 클라이언트)."""
-    args, notes, abort = pick_inputs(opts)
+    client_for = 시험용(주소 → 가짜 시트 클라이언트) · read = 시험용(정산전용상품 시트 읽기 가짜)."""
+    args, notes, abort = pick_inputs(opts, read)
     skip = skip_ids(opts)
     if abort:
         on_log(f"❌ 시작 전 중단 — {abort}")
@@ -334,8 +354,8 @@ def run_job(opts: dict, on_log: Callable[[str], None], *, client_for=None) -> di
     results, failed, names, abort = _consignor(args, tuple(skip) + ended, on_log)
     if abort:
         return _result([], [], st["files"], abort, accounts_dir=acc)
-    folder = save(results, args.out)
-    files = st["files"] + [str(json_path(args.out, r)) for r in results] + [str(folder / "_요약.json")]
+    folder = save(results, args.out, input_record(args))
+    files = st["files"] + [str(json_path(args.out, r)) for r in results] + [str(folder / "_요약.json"), str(folder / INPUT_RECORD)]
     ok, skipped, sheet_ok = _merge(st, results, failed, skip, names)
     drawn: dict = {}
     if opts.get("sheet") is True or opts.get("write_sheet"):

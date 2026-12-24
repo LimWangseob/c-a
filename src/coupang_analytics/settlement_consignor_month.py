@@ -3,7 +3,8 @@
 
 - 기존 위탁정산서 계산(`settlement_statement_deduct.Account`)을 같은 프로세스에서 돌려 중간값을 꺼냄(기존 코드 수정 없음 · pkl 없음).
 - 판정표 2개(AI·소유자 근거 · D-229 — 계정·상품 조건은 코드에 쓰지 않음): 관리 상품 추가(`관리상품_추가_판정.json`) ·
-  상품 이름 묶기(`상품이름_판정.json`). 기본 위치 = 정산서 입력 폴더(`StatementArgs.inputs`). 파일·계정이 없으면 judgments 에 적고 묶지 않음.
+  상품 이름 묶기(`상품이름_판정.json`). 기본 위치 = 정산서 입력 폴더(`StatementArgs.inputs`). 파일 없음 = 시작 전 중단(D-478 · 판정 0건 = 빈 표 `{}` 파일) ·
+  파일에 계정이 없음 = judgments 에 적고 묶지 않음.
 - 계산 단계: 1~4 판매(확정 + 정산 예정 D-242 A안) → 5 광고 → 6 창고·배송비 → 7 밀크런 → 8 재고 보상 → 6·7·8 상품 자료 전 금액 나누기 →
   9 계정 공통 → 비중(D-237·D-241·D-271) → 10 별도 입금(D-236) → 상품표·날짜별 입금·어디로 갔나요·검산·판단.
 - 공개: `load_judge` · `account_source` · `sale_months` · `build_month` · `failed_checks`.
@@ -32,31 +33,36 @@ DIFF_KEYS = ("차이", "검산(실제 = 정산금액 − 공제 − 판매 조�
 
 @dataclass
 class ConsignorJudge:
-    """판정표 2개 — added = {계정ID: [{등록상품ID, 이름, 근거}]} · names = {계정ID: [{표시 이름, 등록상품ID[], 판정, 근거}]} ·
-    notes = 판정표 파일을 못 읽은 사유(정산서 judgments 첫 줄로)."""
+    """판정표 2개 — added = {계정ID: [{등록상품ID, 이름, 근거}]} · names = {계정ID: [{표시 이름, 등록상품ID[], 판정, 근거}]}(파일 없음 = load_judge 가 멈춤 · D-478)."""
     added: dict = field(default_factory=dict)
     names: dict = field(default_factory=dict)
     added_path: str = ""
     names_path: str = ""
-    notes: list = field(default_factory=list)
 
 
-def _table(p: Path | None, what: str, notes: list) -> dict:
+class JudgeMissing(FileNotFoundError):
+    """판정표 파일 없음 = 위탁자정산서 시작 전 중단(빈 판정표로 계산하지 않음 · D-478 · 전역 D-049)."""
+
+
+def missing_judges(inputs: Path) -> list[str]:
+    """입력 폴더에 없는 판정표 이름(위탁자정산서 필수 · 판정 0건 = 빈 표 `{}` 파일 · D-478)."""
+    return [n for n in (ADDED_FILE, NAMES_FILE) if not (inputs / n).is_file()]
+
+
+def _table(p: Path | None, what: str) -> dict:
     if p is None or not p.is_file():
-        notes.append(f"{what} 판정표 파일 없음({p or '경로 없음'}) — 그 판정 없이 계산")
-        return {}
+        raise JudgeMissing(f"{what} 판정표 파일 없음({p or '경로 없음'}) — 판정 0건이면 빈 표 {{}} 파일을 둠(D-478)")
     d = json.loads(p.read_text(encoding="utf-8"))
     return {k: v for k, v in d.items() if not k.startswith("_")}
 
 
 def load_judge(inputs: Path | None = None, added: Path | None = None, names: Path | None = None) -> ConsignorJudge:
-    """판정표 경로 = 인자 → 없으면 입력 폴더(inputs)의 고정 이름. 파일이 없으면 빈 표 + notes(조용히 넘기지 않음)."""
+    """판정표 경로 = 인자 → 없으면 입력 폴더(inputs)의 고정 이름. 파일이 없으면 JudgeMissing(시작 전 중단 · D-478)."""
     added = added or (inputs / ADDED_FILE if inputs else None)
     names = names or (inputs / NAMES_FILE if inputs else None)
-    notes: list = []
-    a = _table(added, "관리 상품 추가", notes)
-    n = _table(names, "상품이름(상품명 묶기)", notes)
-    return ConsignorJudge(added=a, names=n, added_path=str(added or ""), names_path=str(names or ""), notes=notes)
+    a = _table(added, "관리 상품 추가")
+    n = _table(names, "상품이름(상품명 묶기)")
+    return ConsignorJudge(added=a, names=n, added_path=str(added or ""), names_path=str(names or ""))
 
 
 def _file_rows(files: list) -> list:

@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from coupang_analytics import settlement_consignor_gsheet as GS  # noqa: E402
 from coupang_analytics import settlement_consignor_gsheet_pages as GS_PAGES  # noqa: E402
 from coupang_analytics import settlement_consignor_month as CM  # noqa: E402
+from coupang_analytics import settlement_statement_context as CTX  # noqa: E402
 
 
 # ── D-260 위탁자별 PDF ─────────────────────────────────────────
@@ -239,8 +240,13 @@ class BrokenClient(FakeClient):
         raise RuntimeError("합성 시트 오류")
 
 
+SO_HEAD = [["계정ID", "", "등록상품ID", "", "구분"]]
+
+
 def _job_output(base: Path, V) -> None:
     V.touch_inputs(base / "정산서" / "입력")
+    for n in (CM.ADDED_FILE, CM.NAMES_FILE):                       # 판정표 2개 = 필수(판정 0건 = 빈 표 · D-478)
+        (base / "정산서" / "입력" / n).write_text("{}", encoding="utf-8")
     (base / "정산").mkdir()
     for n in ("정산집계_261123_010101.xlsx", "정산집계_261124_010101.xlsx"):
         (base / "정산" / n).write_text("", encoding="utf-8")
@@ -261,7 +267,7 @@ def _job_fakes(V, out: Path, accts: list[str]):
         return d
 
     layer = V.fake_statement_layer(out, accts, bad={"b2"})
-    return layer, V._Patch((CM, "account_source", source), (CM, "sale_months", lambda src: ["2026-09", "2026-10"]),
+    return layer, V._Patch((CTX, "read_settle_only_live", lambda: SO_HEAD), (CM, "account_source", source), (CM, "sale_months", lambda src: ["2026-09", "2026-10"]),
                            (CM, "build_month", build))
 
 
@@ -274,9 +280,42 @@ def test_run_job_abort() -> None:
         assert set(got) == {"ok", "skipped", "files", "abort", "sheet", "sheets", "accounts_dir", "contract_blocks"} and got["sheet"] is None, got
         assert got["accounts_dir"] is None, got
         assert (got["ok"], got["skipped"], got["files"]) == ([], [], []), got
-        assert all(n in got["abort"] for n in CTX.REQUIRED) and "정산집계" in got["abort"] and "정산 폴더" in got["abort"], got
+        assert all(n in got["abort"] for n in CTX.REQUIRED + (CM.ADDED_FILE, CM.NAMES_FILE)) and "정산집계" in got["abort"] and "정산 폴더" in got["abort"], got
+        assert "기준일" in got["abort"], got                                         # D-478 기준일 = 입력 그대로(실행일로 대신하지 않음)
         assert logs and "시작 전 중단" in logs[0], logs
         assert not (Path(d) / "정산서" / "위탁정산서_" ).exists() and not any(Path(d).rglob("*.xlsx")), "중단인데 파일 생김"
+
+
+def test_d478_inputs_fixed() -> None:
+    """D-478 재현 — ① 정산전용상품 시트 못 읽음 = 시작 전 중단(사유 · 사본 없음 · 빈 값으로 계속 안 함) · 읽음 = 결과 폴더 사본 1개로 계산(시트 1번만 읽음) ·
+    사본을 주면 시트 안 읽음 ② 판정표 하나라도 없음 = 중단(이름) ③ 기준일 없음 = 중단 · 준 기준일 그대로."""
+    from coupang_analytics import statement_jobs_consignor as J
+    V = _vs()
+    with tempfile.TemporaryDirectory() as d:
+        base, out = Path(d), Path(d) / "결과"
+        _job_output(base, V)
+        opts = {"output": str(base), "out": str(out), "basis": "2026-11-24", "issued": "2026-11-25"}
+
+        def boom():
+            raise ConnectionError("합성 네트워크 끊김")
+        args, _n, abort = J.pick_inputs(opts, boom)
+        assert args is None and "정산전용상품 시트 못 읽음" in abort and "합성 네트워크 끊김" in abort, abort
+        assert not (out / CTX.SETTLE_ONLY_COPY).exists(), "못 읽었는데 사본 생김"
+        reads: list = []
+        args, notes, abort = J.pick_inputs(opts, lambda: reads.append(1) or SO_HEAD + [["a1", "", "111", "", "관리"]])
+        assert abort is None and reads == [1] and args.settle_only == out / CTX.SETTLE_ONLY_COPY, (abort, reads, args)
+        assert (args.basis, args.issued) == ("2026-11-24", "2026-11-25") and "이번 실행 때 읽은 시트 사본" in notes[1], notes
+        assert dict(CTX.settle_only_sheet(args.settle_only)) == {"a1": {"111": "관리"}}
+        again = CTX.with_settle_only(args, lambda: (_ for _ in ()).throw(AssertionError("사본 있는데 시트 또 읽음")))
+        assert again.settle_only == args.settle_only
+        given, _n, abort = J.pick_inputs({**opts, "settle_only": str(args.settle_only)}, boom)
+        assert abort is None and given.settle_only == args.settle_only, abort                  # 사본 줌 = 시트 안 읽음
+        _a, _n, abort = J.pick_inputs({k: v for k, v in opts.items() if k != "basis"}, boom)
+        assert abort and "기준일" in abort, abort
+        (base / "정산서" / "입력" / CM.NAMES_FILE).unlink()
+        _a, _n, abort = J.pick_inputs(opts, lambda: SO_HEAD)
+        assert abort and CM.NAMES_FILE in abort and CM.ADDED_FILE not in abort, abort
+    print("test_d478_inputs_fixed OK")
 
 
 def test_run_job_isolation_and_sheets() -> None:
@@ -313,7 +352,11 @@ def test_run_job_isolation_and_sheets() -> None:
         assert "정산집계_261124_010101.xlsx" in log, "최신 정산집계 자동 선택 안 됨"
         assert log.count("❌ 정산서 못 만듦 b2") == 1, log                          # print 를 on_log 로 줘도 되돌아 들어오지 않음
         names = {Path(f).name for f in got["files"]}
-        assert {"a1_202609.json", "e5_202610.json", "b2_202609.json", "_요약.json", "전체_합성.xlsx"} <= names, names
+        assert {"a1_202609.json", "e5_202610.json", "b2_202609.json", "_요약.json", J.INPUT_RECORD, "전체_합성.xlsx"} <= names, names
+        rec = json.loads((out / J.OUT_DIR / J.INPUT_RECORD).read_text(encoding="utf-8"))           # D-478 기준일·발행일·쓴 사본 기록
+        assert (rec["기준일"], rec["발행일"]) == ("2026-11-24", "2026-11-24") and Path(rec["정산전용상품 사본"]) == out / CTX.SETTLE_ONLY_COPY, rec
+        assert json.loads((out / CTX.SETTLE_ONLY_COPY).read_text(encoding="utf-8")) == SO_HEAD
+        assert json.loads((out / J.OUT_DIR / "a1_202609.json").read_text(encoding="utf-8"))["issued_date"] == "2026-11-24"
         assert not any(n.startswith(("c3", "d4")) for n in names) and all(Path(f).is_file() for f in got["files"]), names
         # T-218 ③ · D-470 재현: 결과 폴더에 보이는 엑셀 = 전체 1개 · 계정별 엑셀 = 내부 폴더 · PDF 없음
         assert [p.name for p in out.glob("*.xlsx")] == ["전체_합성.xlsx"], list(out.iterdir())
@@ -325,9 +368,9 @@ def test_run_job_isolation_and_sheets() -> None:
         assert [t for t in titles if "(" in t] == ["9월 합성 위탁자 (a1)", "9월 합성 위탁자 (e5)"], titles   # b2·c3·d4 = 안 씀
         layer, cm = _job_fakes(V, out, accts)
         with layer, cm, contextlib.redirect_stdout(io.StringIO()):
-            off = J.run_job({"output": str(base), "out": str(out), "issued": "2026-11-24", "skip": ["d4"]}, print,
+            off = J.run_job({"output": str(base), "out": str(out), "basis": "2026-11-24", "issued": "2026-11-24", "skip": ["d4"]}, print,
                             client_for=client_for)
-            bad = J.run_job({"output": str(base), "out": str(out), "issued": "2026-11-24", "write_sheet": True,
+            bad = J.run_job({"output": str(base), "out": str(out), "basis": "2026-11-24", "issued": "2026-11-24", "write_sheet": True,
                              "sheets": {"2026-09": "X", "2026-10": "Y"}}, print, client_for=lambda s: BrokenClient())
         assert off["ok"] == ["a1"] and not any(x["id"].startswith("시트") for x in off["skipped"]) and off["sheet"] is None, off  # 시트 쓰기 끔
         assert {x["id"]: x["reason"][:10] for x in bad["skipped"] if x["id"].startswith("시트")} == \
@@ -350,7 +393,7 @@ def test_t189_contract_ended_consignor() -> None:
         def build(ctx, src, m, judge):
             built.append(src["aid"])
             return {**synthetic(True, m), "account": src["aid"]}
-        cm = V._Patch((CM, "account_source", lambda ctx, acct: {"aid": acct.rsplit("-", 1)[-1]}),
+        cm = V._Patch((CTX, "read_settle_only_live", lambda: SO_HEAD), (CM, "account_source", lambda ctx, acct: {"aid": acct.rsplit("-", 1)[-1]}),
                       (CM, "sale_months", lambda src: ["2026-09"]), (CM, "build_month", build))
         buf = io.StringIO()
         with layer, cm, contextlib.redirect_stdout(buf):

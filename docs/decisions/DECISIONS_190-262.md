@@ -306,7 +306,7 @@
   품질 지수(radon): 옛 statement_managed·business_statements MI 0.0(C) · 괴물함수 account CC 167 → 새 11개 MI 전부 A · CC 21 이상 함수 0.
 - 버린 대안: A안(큰 2개 `tools/` · 분해 다음 — 소유자 'B안') · `check_complexity.KNOWN_BAD` 에 추가(게이트 약화 D-202).
 - 영향 범위: 새 파일 = 위 src 11 + `tools/settlement_statements.py`·`tools/check_settlement_statements.py`(실출력 검산·게이트 밖)·`tools/verify_settlement_statements_offline.py`(옛 시험 3종 본문 그대로 + 이관 입구 · `run_checks` quick 등록). 원본 폴더는 그대로 둠(분석 스크립트 34개가 import · 백업 `_백업\T25이관전\`). 옛 양식(business_statements `main` — 사업자별 정산내역·전체계정_위탁정산서)은 관리상품 정산서 흐름이 쓰지 않아 옮기지 않음(원본 폴더에서 계속 실행 가능). 앱·배포 zip 변경 없음(5단계 `statements` 명령 전). 다음 = D-217 ① 관리 상품 출처 변경(별도 커밋).
-- 상태: ACTIVE
+- 상태: ACTIVE (부분 SUPERSEDED by D-478 — ③ 정산전용상품 구글 실시간 읽기 기본 → 실행 때 한 번 읽어 결과 폴더 사본으로 계산·못 읽으면 멈춤)
 ### D-220 [RANK_CATCHUP_MISSED_DAY] 직전 실행이 ③ 순위를 못 끝냈으면(단계 기록이 지난 날짜 'sales'·'ranks') 다음 실행에서 오늘 ③·재고 역기록 뒤 그날 칸 ③ 을 1회 더 (2026-11-12, R153)
 - 결정(소유자 2026-11-12 원문: "재발 방지는 (가)로" — 통제 세션이 낸 안 (가) "다음 날 실행 때 어제 단계 기록이 '완료'가 아니면 어제 칸의 ③ 순위를 자동으로 채움" · (나) "지금처럼 경고만·사람이 날짜 지정으로 채움"):
   ① 전체실행·18:00 무인·재부팅 복구(`run_stages`)가 시작할 때 마지막 단계 기록(`output/쿠팡데이타분석_실행단계.json`, 날짜 무관)을 읽어, 날짜가 오늘보다 앞이고 단계가 'sales'(① 끝)·'ranks'(② 끝)면 그날을 '못 끝낸 날'로 본다.

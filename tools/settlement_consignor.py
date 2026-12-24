@@ -26,7 +26,7 @@ from coupang_analytics import settlement_consignor_month as CM  # noqa: E402
 from coupang_analytics import settlement_ledger as SL  # noqa: E402
 from coupang_analytics import settlement_statement_context as CTX  # noqa: E402
 from coupang_analytics.statement_jobs_consignor import (  # noqa: E402,F401 — 본체 = src(exe 에서도 부름 · 시험이 이 이름으로 부름)
-    OUT_DIR, account_months, build_all, pick_accounts, save, statement_failures, summary_row, write_sheet)
+    OUT_DIR, account_months, build_all, input_record, pick_accounts, save, statement_failures, summary_row, write_sheet)
 
 
 def _args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -68,13 +68,14 @@ def main(argv: list[str] | None = None) -> int:
         pass
     a = _args(argv)
     try:
-        ctx = CTX.load(statement_args(a))
+        ctx = CTX.load(statement_args(a))            # 정산전용상품 사본 없음 = 시트 한 번 읽어 출력 폴더에 저장 · 못 읽음 = 멈춤(D-478)
+        judge = CM.load_judge(inputs=a.inputs)       # 판정표 2개 없음 = 멈춤(D-478)
     except FileNotFoundError as exc:
         print(f"❌ 시작 전 중단 — {exc}")
         return 1
     accts = pick_accounts(ctx.accts, [x.strip() for x in a.accounts.split(",") if x.strip()])
-    results, failed = build_all(ctx, accts, a.month, CM.load_judge(inputs=a.inputs))
-    folder = save(results, a.out)
+    results, failed = build_all(ctx, accts, a.month, judge)
+    folder = save(results, a.out, input_record(ctx.args))
     bad = [r for r in results if r["failures"]]
     print(f"자료 {len(results)}개 → {folder} · 검산 실패 {len(bad)}개" + (f" · 못 만듦 {len(failed)}건" if failed else ""))
     if bad or failed:

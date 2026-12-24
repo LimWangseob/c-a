@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,6 +27,7 @@ from coupang_analytics import settlement_statement_source as SRC
 
 MAP_CSV = "사업자_대응표.csv"
 SELDOC_DIR = "입력_셀독"               # 정산서 입력 폴더 옆 셀독 입력 폴더(배치 `statement_batch.SELDOC_INPUTS` 와 같은 자리)
+SETTLE_ONLY_COPY = "정산전용상품_사본.json"   # 실행 때 읽은 원장 '정산전용상품' 시트 사본(출력 폴더 · D-478)
 OWN_JUDGE = "본인차감_처리판정.json"    # 선택 · {"계정": {계정ID: {감지 항목: 근거}}} — D-305 처리 판정표(근거 남긴 파일 · D-229)
 REQUIRED = (MAP_CSV, "체험단_보충.json", "쿠팡_별도보상.json", "svc_digital_judge.json", "ledger.json", SCOPE.SOURCE)
 DIGITAL_RATES = {5.8, 6.4, 7.8}
@@ -41,7 +42,7 @@ class StatementArgs:
     basis: str              # 장부 기준일 YYYY-MM-DD(D-137 ⑤)
     inputs: Path            # 입력 폴더(위 고정 이름)
     issued: str             # 발행일 YYYY-MM-DD(정산서 '발행'·요약 파일 이름)
-    settle_only: Path | None = None   # 원장 '정산전용상품' 시트 사본 json(없으면 구글 실시간 읽기)
+    settle_only: Path | None = None   # 원장 '정산전용상품' 시트 사본 json(없으면 실행 때 한 번 읽어 출력 폴더에 사본 저장 · D-478)
     supp: Path | None = None          # 보충 조회 폴더(옛 기준일 조회 방식 · 보통 없음)
     snap: Path | None = None          # 같은 시각대 조회 스냅샷 폴더(보통 없음)
     only: tuple = ()                      # 이 계정ID 만 정산서 만들기(시험용 · 비면 전 계정)
@@ -61,16 +62,36 @@ def _settle_only_rows(rows: list) -> dict:
     return out
 
 
-def settle_only_sheet(snapshot: Path | None) -> tuple[dict, str]:
-    """원장 '정산전용상품' 시트 → {계정ID: {등록상품ID: 구분}}. 못 읽으면 ({}, 사유) — 사유는 대장 계정 정산서 범위 칸에 적음(D-427)."""
-    if snapshot is not None:
-        return _settle_only_rows(json.loads(snapshot.read_text(encoding="utf-8"))), ""
+class SettleOnlyError(FileNotFoundError):
+    """원장 '정산전용상품' 시트를 못 읽음 = 정산서 시작 전 중단(빈 값으로 계속하지 않음 · D-478 · 전역 D-049)."""
+
+
+def read_settle_only_live() -> list:
+    """원장 '정산전용상품' 시트 값(머리 줄 포함 격자) — 실 시트 읽기(시험은 이 함수를 가짜로 바꿈)."""
+    from coupang_analytics import appconfig, gsheet_api
+    return gsheet_api.GSheetClient(appconfig.get("registry/url", "")).read_values("정산전용상품")
+
+
+def save_settle_only(dest: Path, read=None) -> Path:
+    """실행 때 시트를 한 번 읽어 사본 json(머리 줄 포함 격자 · `정산전용상품_스냅샷.json` 과 같은 꼴)으로 저장 → 사본 경로.
+    계산은 이 사본으로만(같은 입력 = 같은 결과 · D-478) · 못 읽으면 SettleOnlyError(사유) — 빈 값으로 계속하지 않음."""
     try:
-        from coupang_analytics import appconfig, gsheet_api
-        rows = gsheet_api.GSheetClient(appconfig.get("registry/url", "")).read_values("정산전용상품")
-    except Exception as exc:  # noqa: BLE001 — 시트 없음·권한 = 사유를 정산서 범위 칸에 적음(조용히 넘기지 않음)
-        return {}, f"정산전용상품 시트 못 읽음: {exc.__class__.__name__}"
-    return _settle_only_rows(rows), ""
+        rows = (read or read_settle_only_live)()
+    except Exception as exc:  # noqa: BLE001 — 시트 없음·권한·네트워크 = 사유를 붙여 멈춤(조용히 넘기지 않음)
+        raise SettleOnlyError(f"정산전용상품 시트 못 읽음: {exc.__class__.__name__}: {exc}") from exc
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    return dest
+
+
+def settle_only_sheet(snapshot: Path) -> dict:
+    """원장 '정산전용상품' 시트 사본 json → {계정ID: {등록상품ID: 구분}}(사본 = 입력 또는 이번 실행이 저장한 것 · D-478)."""
+    return _settle_only_rows(json.loads(snapshot.read_text(encoding="utf-8")))
+
+
+def with_settle_only(a: "StatementArgs", read=None) -> "StatementArgs":
+    """사본이 없으면 시트를 한 번 읽어 출력 폴더 `정산전용상품_사본.json` 으로 저장한 인자(한 실행 안 여러 번 읽지 않음) · 못 읽음 = SettleOnlyError."""
+    return a if a.settle_only is not None else replace(a, settle_only=save_settle_only(a.out / SETTLE_ONLY_COPY, read))
 
 
 def unjudged(p: Path, svc_judge: dict) -> set:
@@ -120,7 +141,7 @@ def _managed(a: StatementArgs, c: SimpleNamespace) -> None:
     c.current, c.ledger = SCOPE.ledger_scope(a.managed_output)
     c.daily, c.periods = sales_history.load_daily(a.managed_output), sales_history.load_periods(a.managed_output)
     c.listings = sales_summary.managed_listings((c.daily, c.periods), c.ledger)
-    c.settle_only, c.settle_only_err = settle_only_sheet(a.settle_only)
+    c.settle_only = settle_only_sheet(a.settle_only)
     c.sources = SCOPE.load_sources(a.inputs / SCOPE.SOURCE)
     c.ranked = {aid: SCOPE.ranked(c.settle_only.get(aid) or {}, c.sources.get(aid) or {}) for aid in set(c.settle_only) | set(c.sources)}
     inv = c.inv = SCOPE.inventory(a.managed_output)
@@ -130,8 +151,9 @@ def _managed(a: StatementArgs, c: SimpleNamespace) -> None:
 
 def load(a: StatementArgs) -> SimpleNamespace:
     """공통 자료를 한 번 읽음(옛 모듈 전역과 같은 순서·같은 값)."""
-    c = SimpleNamespace(args=a, base=a.settle_dir, basis=a.basis, issued=a.issued, out=a.out)
     a.out.mkdir(parents=True, exist_ok=True)
+    a = with_settle_only(a)                     # 사본 없음 = 시트 한 번 읽어 저장 · 못 읽음 = SettleOnlyError(멈춤 · D-478)
+    c = SimpleNamespace(args=a, base=a.settle_dir, basis=a.basis, issued=a.issued, out=a.out)
     c.extras = SRC.extras(a.inputs / "쿠팡_별도보상.json")
     _accounts(a, c)
     _managed(a, c)

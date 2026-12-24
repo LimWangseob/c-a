@@ -235,10 +235,9 @@ def scope(ctx, aid: str) -> tuple[str, set, set, dict]:
 
 
 def _ledger_scope(ctx, rk: dict) -> str:
-    """대장 계정의 범위 글 — 관리대장 상품 + 출처별 개수(확인 필요 n개) + 원장 정산전용상품 시트를 못 읽은 사유."""
+    """대장 계정의 범위 글 — 관리대장 상품 + 출처별 개수(확인 필요 n개) · 정산전용상품 시트 못 읽음 = 시작 전 중단(D-478 · 범위 칸에 안 씀)."""
     n_check = len(SCOPE.source_checks(rk))
-    return (LEDGER + "".join(f" + {p}" for p in SCOPE.source_counts(rk)) + (f"(확인 필요 {n_check}개)" if n_check else "")
-            + (f" · {ctx.settle_only_err}" if ctx.settle_only_err else ""))
+    return LEDGER + "".join(f" + {p}" for p in SCOPE.source_counts(rk)) + (f"(확인 필요 {n_check}개)" if n_check else "")
 
 
 def ratio(mset: dict, ch: str, ym: str, S: float) -> float:

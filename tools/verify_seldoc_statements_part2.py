@@ -202,7 +202,7 @@ def test_batch_contract() -> None:
         assert res["abort"] is None, res
         a = seen["args"]
         assert all(isinstance(getattr(a, k), Path) for k in ("managed_output", "settle_dir", "stats", "inputs")), a
-        assert str(a.stats).endswith("정산집계_x.xlsx") and a.settle_only is None, a   # 원장 = 구글 실시간(사본 안 씀)
+        assert str(a.stats).endswith("정산집계_x.xlsx") and a.settle_only is None, a   # 사본 안 줌 = 상품군 계산(CTX.load)이 한 번 읽어 출력 폴더에 사본(D-478)
         why = _reasons(res)
         assert "받기 실패" in why["da1"] and not any(x.startswith("da1") for x in res["ok"]), why
         assert len(res["files"]) == 1 and Path(res["files"][0]).parent == Path(bo["out"]), res      # ga1 한 장(위탁 결과 폴더에서)

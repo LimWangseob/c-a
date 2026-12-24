@@ -37,7 +37,7 @@ from verify_consignor_statement_part2 import (  # noqa: E402
 from verify_consignor_statement_part3 import (  # noqa: E402
     test_d260_consignor_pdf, test_d260_month_summary_page, test_d260_pdf_run,
     test_d262_excluded_pending_listed, test_d401_remarks_and_evidence, test_d402_check_status_header,
-    test_inputs_pack, test_new23_cross_week_flag, test_run_job_abort, test_run_job_isolation_and_sheets,
+    test_inputs_pack, test_new23_cross_week_flag, test_run_job_abort, test_run_job_isolation_and_sheets, test_d478_inputs_fixed,
     test_t175_old_forecast_record, test_t189_contract_ended_consignor, test_t198_check_notes_listed,
     test_tool)
 
@@ -47,7 +47,7 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     except AttributeError:
         pass
-    for f in (test_run_job_abort, test_run_job_isolation_and_sheets, test_t189_contract_ended_consignor, test_d262_excluded_pending_listed, test_t198_check_notes_listed, test_inputs_pack):
+    for f in (test_run_job_abort, test_d478_inputs_fixed, test_run_job_isolation_and_sheets, test_t189_contract_ended_consignor, test_d262_excluded_pending_listed, test_t198_check_notes_listed, test_inputs_pack):
         f()
     for f in (test_cum_round, test_product_table, test_rg_kinds, test_common_fixed, test_t198_fixed_fee_month_reg, test_t221_contract_share_pick, test_post_purchase, test_ad_nocamp_d317, test_t186_wing_ad_deducted, test_t186_wing_ad_carry, test_t186_ad_bills_file, test_t198_ad_progress_month, test_t200_ad_no_file_as_deducted, test_t186_2025_bill_not_owed, test_t186_partly_deducted, test_t186_rg_month_border, test_t179_milk_months, test_t179_ad_wait, test_t201_ad_unpaid, test_t201_ad_check_order, test_t201_cost_unpaid, test_d474_milk_fifo_closed, test_t198_ad_wait_two_channels, test_t179_cfs_no_line_period, test_t179_cash_reference, test_t179_pending_rg_missing_70,
               test_t175_old_forecast_record, test_new23_cross_week_flag, test_d401_remarks_and_evidence, test_d402_check_status_header, test_expect_values, test_flow_fixed, test_t125_additional_pay, test_d391_unknown_ship_same_month_wing_ratio, test_failed_checks, test_load_judge,

@@ -312,12 +312,23 @@ def test_failed_checks() -> None:
 
 
 def test_load_judge() -> None:
+    """D-478: 판정표 2개 = 필수 — 파일 없음 = JudgeMissing(시작 전 중단 · 사유에 파일 이름) · 빈 표 {} 파일 = 판정 0건(정상) · 입력 확인 = 빠진 이름."""
     with tempfile.TemporaryDirectory() as tmp:
+        assert CM.missing_judges(Path(tmp)) == [CM.ADDED_FILE, CM.NAMES_FILE]
+        for absent in (CM.ADDED_FILE, CM.NAMES_FILE):
+            try:
+                CM.load_judge(inputs=Path(tmp))
+            except CM.JudgeMissing as exc:
+                assert absent in str(exc) and "D-478" in str(exc), exc
+            else:
+                raise AssertionError("판정표 없는데 계산함")
+            (Path(tmp) / absent).write_text("{}", encoding="utf-8")
+        assert CM.missing_judges(Path(tmp)) == []
         j = CM.load_judge(inputs=Path(tmp))
-        assert j.added == {} and j.names == {} and len(j.notes) == 2, j.notes
+        assert j.added == {} and j.names == {}, j
         (Path(tmp) / CM.NAMES_FILE).write_text(json.dumps({"_설명": "x", "aid1": [{"표시 이름": "가"}]}, ensure_ascii=False), encoding="utf-8")
         j = CM.load_judge(inputs=Path(tmp))
-        assert j.names == {"aid1": [{"표시 이름": "가"}]} and len(j.notes) == 1
+        assert j.names == {"aid1": [{"표시 이름": "가"}]} and j.added == {}
 
 
 def test_sale_months_2025_excluded() -> None:

@@ -36,6 +36,7 @@ import settlement_dl_rounds as ROUND  # noqa: E402
 import settlement_dl_session as SESS  # noqa: E402
 import settlement_dl_watch as WATCH  # noqa: E402
 from coupang_analytics import app_process as AP  # noqa: E402
+from coupang_analytics import settlement_consignor_month as CM  # noqa: E402
 from coupang_analytics import settlement_statement_context as SC  # noqa: E402
 from coupang_analytics import settlement_stats as SS  # noqa: E402
 from coupang_analytics import settlement_watch as W  # noqa: E402
@@ -44,6 +45,8 @@ from coupang_analytics import settlement_runlog as RLG  # noqa: E402
 from coupang_analytics.registry_lock import registry_lock  # noqa: E402
 
 CONS, SELDOC = SB.JOBS[0][2], SB.JOBS[1][2]
+SO_ROWS = [["계정ID", "", "등록상품ID", "", "구분"], ["acc1", "", "111", "", "관리"]]
+SB.SETTLE_ONLY_READ = lambda: SO_ROWS          # 이 시험 = 원장 '정산전용상품' 시트 실제 읽기 금지(가짜 · D-478)
 CALLS: dict = {}
 SHEET = "가짜-위탁자정산서-시트"
 SHEETS: dict = {}                       # 가짜 시트 {주소: {탭: 값}} — 실 구글 시트 쓰기 금지
@@ -115,7 +118,7 @@ def _stats_file(name: str, current: bool = True) -> Path:
 
 def _inputs() -> None:
     SB.INPUTS.mkdir(parents=True, exist_ok=True)
-    for n in SC.REQUIRED:
+    for n in SC.REQUIRED + (CM.ADDED_FILE, CM.NAMES_FILE):          # 판정표 2개 = 위탁 필수 입력(D-478)
         (SB.INPUTS / n).write_bytes(b"x")
     SB.SELDOC_INPUTS.mkdir(parents=True, exist_ok=True)
     (SB.SELDOC_INPUTS / "계약DB_사본.xlsx").write_bytes(b"x")
@@ -193,6 +196,8 @@ def b1_full_run_and_failed_accounts():
         c, s = CALLS["consignor"][0], CALLS["seldoc"][0]
         assert c["skip_accounts"] == {"홍길동-길동상사-acc2": "로그인"}, c["skip_accounts"]   # '(전체)' = 계정 아님 → 보고만
         assert c["cycle"] == key and Path(c["stats"]).name.startswith("정산집계_") and c["sheet"] is True, c
+        assert c["basis"] == key[:10] and s["basis"] == key[:10], (c["basis"], s["basis"])       # D-478 기준일 = 회차 날짜(실행일 아님)
+        assert json.loads(Path(c["settle_only"]).read_text(encoding="utf-8")) == SO_ROWS and Path(c["settle_only"]).name == SC.SETTLE_ONLY_COPY, c
         assert s["consignor"]["files"] and s["consignor"]["state"] == SB.CHECK, s["consignor"]   # 셀독 = 위탁 결과를 받음
         rec = json.loads(SB.RECORD.read_text(encoding="utf-8"))
         assert rec["cycle"] == key and rec["result"] == "일부 실패 --> 확인 필요", rec
@@ -373,7 +378,27 @@ def b4_not_done_failed_names_inputs():
         st = json.loads(SB.RECORD.read_text(encoding="utf-8"))["stages"]
         assert SC.REQUIRED[0] in st["consignor"]["abort"] and "입력 없음" in st["seldoc"]["abort"], st
         assert st["inputs"]["state"] == SB.CHECK, st["inputs"]
-    ok("미완료 날 = 안 돎(기록 없음) · 실패 이름 없음 = 중단 · 입력 없는 종류 = 그 종류만 중단")
+        (SB.INPUTS / SC.REQUIRED[0]).write_bytes(b"x")
+        (SB.INPUTS / CM.NAMES_FILE).unlink()
+        k3 = "2026-11-23T01:30:00"
+        _done(k3)
+        CALLS.clear()
+        assert _batch(k3) == 1 and not CALLS.get("consignor"), CALLS                              # 판정표 없음 = 위탁 중단(D-478)
+        assert CM.NAMES_FILE in json.loads(SB.RECORD.read_text(encoding="utf-8"))["stages"]["consignor"]["abort"]
+        (SB.INPUTS / CM.NAMES_FILE).write_bytes(b"x")
+        (SB.SELDOC_INPUTS / "계약DB_사본.xlsx").write_bytes(b"x")
+
+        def boom():
+            raise ConnectionError("합성 시트 끊김")
+        k4 = "2026-11-24T01:30:00"
+        _done(k4)
+        CALLS.clear()
+        assert _patched([(SB, "SETTLE_ONLY_READ", boom)], lambda: _batch(k4)) == 1 and not CALLS.get("consignor"), CALLS
+        st = json.loads(SB.RECORD.read_text(encoding="utf-8"))["stages"]
+        assert "정산전용상품 시트 못 읽음" in st["consignor"]["abort"] and "합성 시트 끊김" in st["consignor"]["abort"], st   # 빈 값으로 계속 안 함
+        rid = json.loads(SB.RECORD.read_text(encoding="utf-8"))["run_id"]
+        assert not (SB.ROOT_DIR / f"배치_{rid}" / SC.SETTLE_ONLY_COPY).exists(), "못 읽었는데 사본 생김"
+    ok("미완료 날 = 안 돎(기록 없음) · 실패 이름 없음 = 중단 · 입력 없는 종류 = 그 종류만 중단 · 판정표 없음·정산전용상품 못 읽음 = 위탁 중단(D-478)")
 
 
 def b5_lock():

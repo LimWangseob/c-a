@@ -254,7 +254,7 @@ def remarks(st: MonthState, out: dict) -> list:
 
 
 def judgments(st: MonthState, out: dict) -> list:
-    return list(st.judge.notes) + list(st.j) + _judge_tables(st) + [_judge_status(st, out)] + FIXED + _judge_flow(st) + _judge_share(st)
+    return list(st.j) + _judge_tables(st) + [_judge_status(st, out)] + FIXED + _judge_flow(st) + _judge_share(st)
 
 
 def evidence(st: MonthState, merged: dict, names: list) -> dict:

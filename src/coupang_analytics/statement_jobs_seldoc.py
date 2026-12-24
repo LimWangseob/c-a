@@ -19,7 +19,7 @@ opts: root · seldoc_inputs · db · accounts(없으면 `SS.auto_accounts`) · s
       settle_only·supp·snap·only → 주면 상품군 정산서를 이번에 만듦) · steps(("groups", "make") 기본) · strict(False) ·
       skip_accounts({계정명 '대표자-사업자-계정ID': 사유} = 정산 받기 실패 → 그 계정은 안 만들고 skipped)
 배치 꼴(레인 A `statement_batch._job_opts` · 칸 consignor = 위탁 단계 결과): statements = consignor.out · groups = 배치 칸 managed_output·
-settle_dir·stats·inputs(원장 정산전용상품 = 구글 실시간 읽기 · 사본 안 만듦 D-399) · 위탁이 중단이면 abort.
+settle_dir·stats·inputs(원장 정산전용상품 = 사본 안 주면 상품군 계산 때 한 번 읽어 그 출력 폴더에 사본 · 못 읽음 = 멈춤 D-478) · 위탁이 중단이면 abort.
 """
 from __future__ import annotations
 
