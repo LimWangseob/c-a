@@ -2,6 +2,7 @@
 
 | 모듈 | 줄 | 들어옴 | 나감 | 첫 docstring 줄 | 공개 함수·클래스 |
 |---|---|---|---|---|---|
+| output/_시험_261116_장부DB/_4단계3/pending_compare.py | 88 | 0 | 1 | 4단계 2차 — 정산 예정분 관리 몫(D-266·D-267·D-269) 대조: 현행 코드(master · ushare) ↔ 장부 자료로 다시 계산. | wing_actual(aid, sc); rg_month(aid, sc) |
 | output/_시험_261116_장부DB/_4단계3/q.py | 4 | 0 | 0 | 장부_4차 읽기 전용 SQL — python -X utf8 q.py "SQL" |  |
 | output/_시험_261116_장부DB/_4단계3/reg_independent.py | 51 | 0 | 0 | 4단계 2차 — D-271 등록 비율 독립 검산: 쿠팡 상품조회 원본(_raw\{계정}_vendor_inventory_p*.json.gz)을 장부를 거치지 않고 직접 읽어 | raw_prods(aid) |
 | output/_시험_261116_장부DB/_4단계3/t60_compare.py | 76 | 0 | 2 | 4단계 2차 대조 2 — T-60 안재영(sg0141n) 정산서 시험본 data_sg0141n_2026{08..11}.json ↔ 장부(장부_6차 · 11-15 자료). | ad_month(ym) |
@@ -701,4 +702,3 @@
 | src/coupang_analytics/proxy_pool.py | 215 | 23 | 3 | 노출순위(rank) 검색 전용 프록시 — 비로그인 공개검색을 고정 IP 뒤에서 수행(2026-10-01 소유자 결정). | proxy_file_path(); load_manager(); rank_proxy(mgr); rank_proxy_url(reload); rank_proxy_or_skip(log); public_search_proxy(log); rank_proxy_pool_urls(); pick_rank_proxy(tried, log) 외 2 |
 | src/coupang_analytics/rank.py | 274 | 22 | 4 | 검색 노출순위(Q2) — 비로그인 검색에서 광고 제외 오가닉 순위. | human_type_query(page, text); class RankBlocked; class SearchItem; extract_items(page); make_matcher(product_ids, vendor_item_ids, name_substr); warmup(browser); parse_serp_rank(page, matchers, max_rank); organic_rank(browser, keyword, matches, max_rank) |
 | src/coupang_analytics/rank_schedule.py | 236 | 16 | 1 | ③ 노출순위 '재는 날' — 체험단 10일 매일 · 나머지는 계정 2묶음이 하루씩 번갈아(격일) (D-362 · 처음 D-257 3일 간격). | class RankPlan[turn, group_of]; account_key(wb, biz); load_plan(wb); assign(weights, groups, n); refresh_groups(wb, today, log); promo_start(wb, biz, product); ever_measured(wb, biz, product, keyword); is_due(plan, key, day, promo, measured) 외 3 |
-| src/coupang_analytics/registry.py | 106 | 17 | 8 | 셀독계정상품이력관리원장 — 동기화 진입점(대장 → 원장 + 이력)과 공개 API. SSOT=designs/LEDGER_REGISTRY.md. | class SyncResult; sync(reg, snap, now, judge) |
