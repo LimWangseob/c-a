@@ -15,7 +15,7 @@ metadata:
 - **pre-commit 훅**(SSOT=`tools/install_hooks.py` PRE_COMMIT): 커밋마다 `sync_memory.py --stage` 실행 → `docs/memory/` 미러링+`git add` → **메모리가 매 커밋 git 에 저장**됨(새 세션/새 PC 는 클론만으로 스냅샷 확보). 실사용 SSOT 는 여전히 `.claude`, `docs/memory/` 는 백업 스냅샷(직접 수정 금지·다음 커밋에 덮임).
 - **4묶음 알림**: 코드(src/ui/tools .py) 스테이징인데 `docs/DECISIONS.md` 미스테이징이면 경고 출력(**비차단** — 확정사항이면 DECISIONS·DESIGN·메모리도 담으라는 상기).
 
-**push 때에도 적용(소유자 2026-09-25)**: **pre-push 훅**도 `sync_memory.py --stage` 실행 → 미커밋 메모리 변경이 있으면 **자동 커밋**(`--no-verify`, "메모리 스냅샷 자동 동기화(pre-push)")해 push 때에도 무손실. ⚠자동 커밋은 진행 중 push 의 ref 에는 안 들어가므로(git ref 는 push 시작 시 확정) "완료 후 다시 push" 안내 출력 — 단 정상 흐름은 pre-commit 이 이미 매 커밋 메모리를 커밋하므로 이 분기는 거의 안 탐. + `run_checks`(전체)+`check_complexity`.
+**push 때에도 적용(소유자 2026-09-25)**: **pre-push 훅**도 `sync_memory.py --stage` 실행 → 미커밋 메모리 변경이 있으면 **자동 커밋**(`--no-verify` — 훅의 메모리 사본 커밋만 예외, 사람과 세션은 금지 D-479, "메모리 스냅샷 자동 동기화(pre-push)")해 push 때에도 무손실. ⚠자동 커밋은 진행 중 push 의 ref 에는 안 들어가므로(git ref 는 push 시작 시 확정) "완료 후 다시 push" 안내 출력 — 단 정상 흐름은 pre-commit 이 이미 매 커밋 메모리를 커밋하므로 이 분기는 거의 안 탐. + `run_checks`(전체)+`check_complexity`.
 
 **지속성**: 훅은 `.git/hooks` 에 있어 **같은 repo 면 세션 바뀌어도 유지**. 새 클론/새 PC 는 `python tools/install_hooks.py` **1회** 재설치(기존 [[code-health-regression-gate]] 훅과 동일 설치기).
 

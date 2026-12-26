@@ -1,6 +1,7 @@
 # 아키텍처 & 세션 분리 설계 (ARCHITECTURE)
 
 > 궁극 목표: **상품 분석 → 소싱 → 등록 → 주문 → 정산 → 통계** 전 과정을 관리·운영하는 커머스 앱.
+> ⚠ **지금 범위(D-035~D-037·D-479)**: 이 저장소는 쿠팡 분석 앱 + 정산만. 등록·통합 본부 영역 = HQ(`D:\commerce-hq`)로 옮김, 소싱 = `D:\sourcing`, 주문·배송·클레임 = 만들지 않음(`docs/FORBIDDEN.md` F-7). 아래 신규 영역 줄은 옛 계획이며 여기서 만들지 않는다.
 > 현재는 초기 단계(분석·통계·정산 원장 일부 구축). 기능을 **공통 모듈 / 개별(도메인) 모듈**로 체계 분할해
 > **재사용**(도메인이 공통을 호출)과 **융합**(도메인끼리 데이터 백본 경유로 결합)을 가능케 한다.
 > ⚠ **전체 재작성 금지** — 아래는 **점진 이행** 설계다(신규 도메인은 이 계층 위에 얹고, 기존은 제자리 정리).
@@ -23,7 +24,7 @@ L2 도메인(개별·병렬 개발 단위):
      · 상품분석(키워드·노출): kw_ai·kw_recommend·keyword_store·product_match·report  (rank·collector·kw_volume·kw_suggest·kw_metrics=L1 조회 프리미티브·호출)
      · 이미지: detail_images
      · 정산/원장: registry_* 상위·input_list 역기록
-     · (신규) 소싱 · 등록 · 주문 : 아직 없음 → L0/L1 위에 새 모듈로 추가
+     · 소싱(D:\sourcing) · 등록(HQ) : 옮김, 여기서 만들지 않음 · 주문 : 만들지 않음(F-7)
 L3 조립·표현: pipeline(+_sales/_ranks/_process/_paths/_gsheet) · ui/app_qt·ui/app
 ```
 
@@ -40,23 +41,23 @@ L3 조립·표현: pipeline(+_sales/_ranks/_process/_paths/_gsheet) · ui/app_qt
 | **도메인 세션(병렬)** | L2 개별 모듈(레인 A~H, `docs/PARALLEL_DEV.md`) | 자기 레인 파일만 편집·L0/L1 은 **호출만**(변경 필요 시 통합 세션에 요청) |
 
 - **상호 통제 = 의존 방향 + 공유 단일작성자 + 게이트 + 직렬 병합**. 도메인은 자기 worktree/브랜치, 통합 세션이 master 병합.
-- 신규 도메인(소싱/등록/주문)은 **새 레인**으로 추가(그 도메인 모듈 파일 집합을 소유) → 자연히 병렬 확장.
+- 신규 도메인(소싱/등록/주문)은 여기서 만들지 않음(머리 '지금 범위').
 
 ## 4. 점진 이행 로드맵 (big-bang 금지)
 1. **경계 명문화(문서만·지금)**: 이 문서로 L0/L1/L2 경계·의존 규칙 확정. 코드 이동 없음.
 2. **계약 지점 식별 ✅(2026-09-28 완료)**: 도메인이 L1을 부르는 실제 진입함수(collector `discover`/`fetch_*`, workbook 기록 API, input_list/gsheet/registry read/write)를 실측 목록화 → "공개 API"로 고정. SSOT=`docs/L1_CONTRACT.md`, 핀=`tools/pin_l1_contract.py`(run_checks 편입). 부수로 밑줄 진입점 3건(`push_gsheet`·`pull_gsheet_keywords`·`build_idf`) 공개화.
-3. **신규 도메인은 규칙대로**: 소싱/등록/주문은 처음부터 L2 규칙(아래로만 의존·백본 경유 융합)으로 신설.
+3. **신규 도메인**(소싱/등록/주문): 여기서 만들지 않음(머리 '지금 범위') · HQ·`D:\sourcing` 쪽 규칙을 따름.
 4. **기존 강결합 완화는 측정 기반**(죽은코드·복잡도·중복)으로 제자리 점진 — 급하게 재배치 금지.
 
 ## 5. 다음 세션 착수점 (이 문서의 목적)
-- 새 세션은 이 문서 + `docs/PARALLEL_DEV.md` + `MEMORY.md` 를 먼저 읽는다.
-- **1차 작업 후보**(병렬 가능·독립도순): ① L1 "공개 API 계약" 목록화(통합 세션) **✅완료(`docs/L1_CONTRACT.md`)** ② 신규 도메인 스캐폴딩(소싱 등) ③ 기존 도메인(이미지·정산·키워드) 개선을 각 레인 병렬.
+- 새 세션이 읽는 순서 = `docs/START.md` 2절. 구조를 바꾸는 작업이면 이 문서와 `docs/PARALLEL_DEV.md` 를 더 읽는다.
+- **1차 작업 후보**(병렬 가능·독립도순): ① L1 "공개 API 계약" 목록화(통합 세션) **✅완료(`docs/L1_CONTRACT.md`)** ② (없앰 — 신규 도메인은 여기서 만들지 않음) ③ 기존 도메인(이미지·정산·키워드) 개선을 각 레인 병렬.
 - 병합·공유파일은 통합 세션 경유. 2~3레인부터 시작(§PARALLEL_DEV).
 
 SSOT = 이 문서(아키텍처·계층·세션모델) · `docs/PARALLEL_DEV.md`(운영 how-to) · `docs/DECISIONS.md`(확정 결정).
 
 ## 아키텍처 (핵심 모듈)
-> 📦 2026-11-05 `CLAUDE.md` 에서 **원문 그대로** 옮김(D-151·대조표=`docs/decisions/claudemd-move-2026-11-05.md`). ⛔세션에 자동으로 안 읽힘 — 해당 작업 전에 직접 읽는다. 상시 규칙 한 줄 요약은 `docs/START.md` 3절(옛 `CLAUDE.md` '상시 규칙' 원문 = `docs/CONSTRAINTS.md` 끝 절 · D-459). 결정이 어긋나면 `docs/DECISIONS.md` 가 기준(뒤 항목 우선)이고, 어긋남은 작업 전에 보고한다.
+> 📦 2026-11-05 `CLAUDE.md` 에서 **원문 그대로** 옮김(D-151·대조표=`docs/decisions/claudemd-move-2026-11-05.md`). ⛔세션에 자동으로 안 읽힘 — 해당 작업 전에 직접 읽는다. 상시 규칙 한 줄 요약은 `docs/START.md` 3절(옛 '상시 규칙' 줄이 지금 있는 곳 = `docs/CONSTRAINTS.md` 끝 절 · D-459·D-479). 결정이 어긋나면 `docs/DECISIONS.md` 가 기준(뒤 항목 우선)이고, 어긋남은 작업 전에 보고한다.
 
 - `src/coupang_analytics/browser.py` — **실제 Chrome + CDP** 제어(`WingBrowser`). Akamai 봇탐지 통과 핵심.
 - `pipeline.py` — `run_full`=①판매수집(계정마다 로그인→판매분석발견·지표, 통합엑셀 1개 누적+**계정마다 중간저장**, 한 계정 실패해도 다음 진행·키워드/순위 없음). **재부팅 복구**: `write_run_stage`/`read_run_stage`가 `_실행단계.json`에 오늘 단계(sales=①완료·ranks=②완료·done) 기록 → 앱 `--resume`(로그온 트리거)가 이 마커+`resumable_progress`(①진행중)로 **판매수집 건너뛰고 순위부터** 이어서(중단분 없으면 즉시 종료). **전체실행은 단계별**: `run_full(sales_semi)`[①판매] → `select_keywords_stage(grow)`[②] → `track_ranks_stage`[③반자동] — 조립은 전체실행·`--auto`·`--resume` 공통 **`pipeline_stages.run_stages`**(D-024) (인라인 키워드·순위·자동 순위 분기는 D-022 B5 삭제)(§현재 상태). 종료 시 `push_ledger_inventory`(그로스 재고 역기록)·`_push_gsheet`(구글시트). **매일 통계(cross-day)**: `carry_forward=True`면 단일 마스터(`쿠팡데이타분석_통계.xlsx`)를 이어써 **키워드 동결+날짜 컬럼 누적**, ② `select_keywords_stage(grow=True)`면 상한(`KW_MAX_TRACK=10`)·하루(`KW_ADD_PER_DAY=2`) 내 새 키워드만 발굴(기존 제거 안 함). `resume`·`redo_today`=실행모드. **날짜 컬럼(2026-09-16 확정 · 2026-11-19 D-368 변경)**: 라벨=**판매 기준일**(00:10 실행이어도 전날 · `run_day_column` · `column_dates(L)`=(L,L,L))·형식=**년도 없는 '월.일'**(예 09.16, 당분간·`%m.%d`), 판매=그 칸 날짜 하루·순위·재고=실행(다음 날 새벽) 때 잰 값을 **같은 컬럼**에 · 옛 기준 마스터는 새 판 첫 실행 때 `date_basis`가 1회 하루 당김(D-369). 새벽 넘겨도 진행중 파일의 `date_label`로 시작일 기준 고정. **미실행/중단 날짜=날짜만 표기·값 공란**(`workbook.normalize_date_columns`+`ensure_date` 갭필로 시트별 첫날~마지막일 연속 유지·`apply_style`마다 멱등). 과거 D-1 라벨은 재라벨 안 함(앞으로만·경계에 빈 하루 정상). SSOT=`designs/DESIGN.md §일자 컬럼`.

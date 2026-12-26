@@ -1,0 +1,18 @@
+# 이식 시험 정의(전역 D-083·D-084). 고친 기능부터 하나씩 넣는다. 설명 = ~/.claude/hooks/portcheck.py 머리말
+[[feature]]
+name = "START 만들기"
+app = ["docs/decisions/rules-restructure-2026-12-13/build_start.py", "docs/decisions/rules-restructure-2026-12-13/runlog.py"]
+command = ["{python}", "docs/decisions/rules-restructure-2026-12-13/build_start.py", "--input", "{input}", "--output", "{output}"]
+
+[[feature.case]]
+name = "기본"
+input = "tests/port/start/기본/input"
+
+[[feature.case]]
+name = "다른 규칙"
+input = "tests/port/start/다른_규칙/input"
+
+[[feature.bad]]
+name = "요지 없음"
+input = "tests/port/start/요지_없음/input"
+reason = "요지 없음"

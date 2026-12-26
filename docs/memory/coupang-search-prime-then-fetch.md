@@ -18,7 +18,7 @@ metadata:
 - 검색결과는 **SSR**(네비 후 DOM/프라임후 fetch HTML에 상품 있음), 별도 상품 JSON API 없음(XHR은 Akamai 센서·로깅뿐).
 
 **차단 회피(2026-09-08 실측 — 하루 6회+ 반복 실행 시 Akamai가 fetch·네비 둘 다 차단, 아침 첫 실행은 정상):**
-정당한 rate-limiting만(지문위조 금지 준수) — ①warmup이 **Akamai 신뢰 쿠키(_abck·bm_sz·ak_bmsc·bm_sv)는 유지**하고
+정당한 rate-limiting만(지문 위조는 안 씀 — 소유자 판단 사항 N-1) — ①warmup이 **Akamai 신뢰 쿠키(_abck·bm_sz·ak_bmsc·bm_sv)는 유지**하고
 개인화만 비움(매번 새 방문자 되어 재검증→차단되는 것 방지) ②병렬 동시수 `RANK_FETCH_CONCURRENCY=3`(버스트 완화)
 ③fetch 전 무작위 지연 `RANK_FETCH_JITTER_MS=400` ④챌린지 페이지(`sec-if-cpt-container` 등) 감지 시 RankBlocked로
 빠른 종료(선택자 타임아웃 6초). **그래도 근본은 하루 1회 실행** — 과다 반복하면 어떤 코드로도 Akamai 차단됨([[coupang-session-short-lived]]).

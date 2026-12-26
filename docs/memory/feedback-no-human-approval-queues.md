@@ -1,6 +1,6 @@
 ---
 name: feedback-no-human-approval-queues
-description: "사람 승인 대기열 금지 — 근거 남기는 자동 판단(규칙→데이터→AI) — 현행 = D-070·D-157"
+description: "사람 승인 대기열 금지 — 근거 남기는 자동 판단 — 원장 이름 변경 = 글자 규칙→쿠팡 상품번호→AI(D-070), 상품 매칭 = 현행판 3절(AI 중심)·상품명 = D-157"
 metadata:
   node_type: memory
   type: feedback

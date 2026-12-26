@@ -12,7 +12,7 @@ metadata:
 
 - **설계서**: `designs/DESIGN.md`(정책·구조 SSOT), 관련 시 `designs/KEYWORD_SELECTION.md`·`designs/GSHEET_UNIFIED.md`. 로직/정책이 바뀌면 해당 절 + §0 최신요약에 반영.
 - **인계**: repo `STATE.md`(핸드오프 SSOT — 옛 HANDOFF.md 는 2026-11-08 삭제·D-179) — 무엇을 왜 바꿨는지·다음 할 일.
-- **메모리**: 새 사실/함정/핸드오프는 `memory/*.md` + `MEMORY.md` 인덱스 한 줄.
+- (옛 기록 — 현행: 결정 = `docs/DECISIONS.md`, 진행 = `STATE.md`, 메모리에는 위치 안내와 문서에 없는 사실만 · 전역 D-003·D-032) **메모리**: 새 사실/함정/핸드오프는 `memory/*.md` + `MEMORY.md` 인덱스 한 줄.
 
 **Why:** 코드·설계서·메모리가 어긋나면 다음 세션이 오판하거나 누락한다. 사용자가 반복 강조한 원칙(SSOT 일관성).
 **How to apply:** 커밋 단위로 "코드 → 설계서/STATE → 메모리"를 한 세트로 처리. 문서 갱신은 코드와 같은 커밋 또는 바로 뒤 문서 커밋으로. 관련 [[respond-in-korean]] [[fix-from-real-evidence]].
