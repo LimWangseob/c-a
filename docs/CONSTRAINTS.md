@@ -19,7 +19,7 @@
 - fallback 금지(try/except pass, silent None). 응답 한국어.
 
 ## 옛 CLAUDE.md '상시 규칙'(30~50줄)이 지금 있는 곳 (2026-12-27 D-479 — START 3절과 겹쳐 줄임)
-> 옛 원문 = `git show fb81778:docs/CONSTRAINTS.md` 21~43줄 · 대조표 = `docs/decisions/rules-restructure-2026-12-13/claudemd-slim.md`. 현행 문장은 `docs/START.md` 3절 하나만 고친다(`build_start.py`).
+> 옛 원문 = `git show fb81778:docs/CONSTRAINTS.md` 21~43줄 · 대조표 = `docs/decisions/rules-restructure-2026-12-13/claudemd-slim.md`. 현행 문장은 `docs/START.md` 3절 하나만 고친다(글 = `docs/start_text.toml` → `build_start.py`).
 - 로그인 방식·완료 판정 · 프록시 · 순위 반자동 · 동시 개방 · 2차인증 · 지문/TLS · 사무실만·전체실행 순서·무인 강제종료 금지 · `output/` 등 삭제 금지 · 계정 삭제 · 자동 판단 · 조건 코딩 금지(D-229·D-410) · 정산 '소유자 결정' 건 = START 3절(통제 세션 확정 범위 = 현행판 21절 D-288)
 - 비번 재입력·평문 로컬 금지 = 현행판 1절 · IP 정책 맥락별 반대·수집 세션 재사용·DPAPI = 이 파일 위 절
 - 개발·운용 폴더 구조 동일(상대경로) = `docs/PITFALLS.md` 9번 · 구글 관리대장 실패 = 중단(D-134·D-366) = 현행판 4절
