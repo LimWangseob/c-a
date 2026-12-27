@@ -39,3 +39,34 @@ reason = "계정이력"
 name = "비밀번호 열 없음"
 input = "tests/port/registry_backup/비밀번호_열_없음/input"
 reason = "비밀번호"
+
+[[feature]]
+name = "신규계약자 셀독 정산"
+app = ["src/coupang_analytics", "tools/newcontract_settle.py"]
+command = ["{python}", "tools/newcontract_settle.py", "--input", "{input}", "--output", "{output}"]
+
+[[feature.case]]
+name = "기본(계약 나눔·계정 전체·자료 없음 줄)"
+input = "tests/port/newcontract/기본/input"
+
+[[feature.case]]
+name = "체결일 전 주문·계약일부터 판매·보상 뺌"
+input = "tests/port/newcontract/체결일전_보상/input"
+
+[[feature.bad]]
+name = "단가표에 없는 상품"
+input = "tests/port/newcontract/단가표에_없는_상품/input"
+reason = "단가표에 없는 상품"
+
+[[feature.bad]]
+name = "이미 체결일 기준인 정산서에 또 뺄 값(두 번 빼기)"
+input = "tests/port/newcontract/이미_체결일_기준_정산서/input"
+reason = "두 번 빼게 되므로"
+
+[[manual]]
+file = "tools/newcontract_prepare.py"
+sha = "352b66c9e238"
+why = "정산 원본(계정별 쿠팡 정산·판매분석·셀독 계약 DB·판정표, 수백 MB)을 앱 정산 문맥이 읽어야 해서 빈 폴더·가명 자료로 못 돎"
+checked = "표본 3계정(계약 나눔·계정 전체·체결일 전 주문) 실행 정상·검산 2/2 맞음·별건 정산서와 칸 대조(숫자 같음, 체결일 전 주문 계약 1장은 앱 D-472·D-473 규칙 변경으로 다름 → 정산 단계가 멈춤)"
+evidence = "tests/port/newcontract/prepare_실행확인.md"
+evidence_sha = "9989011d92d6"

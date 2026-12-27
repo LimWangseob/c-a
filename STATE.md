@@ -1,8 +1,8 @@
 # STATE <!-- 누적 금지. 매 세션 종료 시 /session-close 가 전체 덮어쓰기. 100줄·9천 자 이하. 핸드오프 SSOT. 할 일 = T-번호 고정·지우지 않음(claude-global D-011). -->
-- BUILD_TAG: R289 · 다음 D = **D-480** · 다음 R = R290 · 원문: 12-13 줄이기 전 STATE 전문= `output\_backup\규칙재정의_20261213\STATE.md` · 경과 = `docs/STATUS_HISTORY.md` · 옮긴줄.md = `output\_backup\STATE정리_261224\`.
-- **현재 Step**: 12-27 R289 T-226 완료(푸시 전) · 다음 = T-224(새 세션 권장 · 별건 `…\신규계약자정산_261209\근거\`) · ⛔ 브랜치 `claude/laughing-ishizaka-4ba30a`·`claude/t130-rg-expected-line-df7022` = 푸시 금지·지우지 않음.
+- BUILD_TAG: R290 · 다음 D = **D-480** · 다음 R = R291 · 원문: 12-13 줄이기 전 STATE 전문= `output\_backup\규칙재정의_20261213\STATE.md` · 경과 = `docs/STATUS_HISTORY.md` · 옮긴줄.md = `output\_backup\STATE정리_261224\`.
+- **현재 Step**: 12-27 R290 T-224 코드 완료(하위 세션) · 남은 = 체결일 기준 규칙 결정·D 후보 확인 · ⛔ 브랜치 `claude/laughing-ishizaka-4ba30a`·`claude/t130-rg-expected-line-df7022` = 푸시 금지·지우지 않음.
 ## 다음 작업 (우선순위 순 · 번호 고정 · 지우지 않음·건너뛰면 이유와 함께 D-011 · 다음 번호 T-227 · T-182 결번 · T-190·T-191 = R263 에서 지움 · 줄 = 상태·제목만, 남은 일·근거 = 원문 같은 T번호)
-- T-224 [Claude · 소유자 12-24 23:55 "둘 다 추천대로 해줘" · 구현 때 D 블록] 셀독 신규계약자 정산을 앱 `src` 로 — 입력 파일 3개(계약·단가·배정) + 산식 코드 · 상품별 예외 금지·애매한 판독만 AI · 완료 기준(전역 D-083·D-084) = 빈 폴더 실행·공통 로그 `log.start`·검산 `run.check` 다 맞음·망가진 입력 `[[feature.bad]]`에서 멈춤(`port.toml` 없으면 커밋 막힘)·README 12-01 문구 정리 
+- T-224 [코드 완료 R290 · D 후보 D-480~ 소유자 확인 대기] 셀독 신규계약자 정산 = 앱 `tools/newcontract_settle.py`·`newcontract_prepare.py`·`src/…/newcontract_*.py` · 12-22 입력 다시 만듦 = 별건과 1칸 다름(20행 +100원 = FASTPRE 상수→규칙, 오류 수정) · ⛔남은 = 지금 앱 정산서(D-472·D-473)를 넣으면 체결일 전 빼기가 겹쳐 멈춤 → 규칙 🔒소유자 결정 · 근거 `output\_검증_261227_T224\`
 - T-226 [완료 R289 — a8d2d2d D-479 ②] 원장 로컬 백업 비밀번호 비우기 · 검산 `tools/registry_backup.py`(이식 시험) · 공통 로그 `src/coupang_analytics/core/log.py` = T-224 도 씀 · 남은 = 설치 뒤 백업 로그 확인
 - T-225 [완료 R287 — c2c08d3 D-478] 정산 입력 고정 · ⛔남은 = zip 전 판정표 2개(관리상품_추가·상품이름, 후보 = `output\_정산서_261116_안재영\_scripts\` 11-16판) 원문 확인 뒤 입력 폴더·운용 PC 에(없으면 전 계정 멈춤 · 넣으면 dalbong1849 24,850)
 - T-221 [완료 R285 — adbfab2 D-476] 공통 비용 장 나눔
