@@ -2,9 +2,10 @@
 
 | 모듈 | 줄 | 들어옴 | 나감 | 첫 docstring 줄 | 공개 함수·클래스 |
 |---|---|---|---|---|---|
-| docs/decisions/rules-restructure-2026-12-13/build_start.py | 111 | 0 | 0 | 쿠팡 분석 START 만들기 — 현행판 줄은 글자 그대로 가져온다(이동만, 전역 설계서 5-1·5-2 ⑥ · D-458). | heads(); gist(name); title(d) |
+| docs/decisions/rules-restructure-2026-12-13/build_start.py | 86 | 0 | 1 | 쿠팡 분석 START 만들기 — 현행판 줄은 글자 그대로 가져온다(이동만, 전역 설계서 5-1·5-2 ⑥ · D-458·D-479). | read(path); title(ledger, number); section(rules, start); build(run, docs); main() |
 | docs/decisions/rules-restructure-2026-12-13/make_slim_table.py | 131 | 0 | 0 | CLAUDE.md 줄이기(D-459) 대조표 만들기·검사 ①② — 원본 줄 하나당 한 행. 판정은 AI(아래 표), 프로그램은 행 수·문장 존재만 검사. | rd(p); verbatim_doc(i) |
 | docs/decisions/rules-restructure-2026-12-13/make_table.py | 148 | 0 | 0 | 대조표 만들기·검사 ①② — 원본 줄 하나당 한 행(설계서 5-2 ①·⑦). 판정은 AI(아래 표), 프로그램은 행 수·문장 존재만 검사. |  |
+| docs/decisions/rules-restructure-2026-12-13/runlog.py | 539 | 1 | 0 | 공통 실행 로그와 실행 요약(전역 D-084) — 모든 앱이 같은 형식. 외부 패키지를 쓰지 않아 이 파일만 복사해 써도 된다. | class ResultError; text(value, keep, name); class Kept; restore(written, folder); class Run[write, received, done, failed, skipped …]; ok(given, result); debug(given, result); warning(given, result, reason) 외 2 |
 | login_source_260904/src/coupang_analytics/browser.py | 352 | 1 | 0 | 실제 Chrome + CDP 제어 (쿠팡 Akamai 봇탐지 통과용). | find_chrome(); is_logged_in(url); class WingBrowser[goto, authenticated, classify_login, login_state, snapshot_login …] |
 | login_source_260904/src/coupang_analytics/credstore.py | 77 | 1 | 0 | PC별 비밀번호 저장소 (Windows DPAPI, 사용자 스코프 암호화). | class CredStore[set_password, get_password] |
 | login_source_260904/src/coupang_analytics/input_list.py | 163 | 1 | 0 | 입력 분석용 엑셀 파싱 (계정·상품·옵션 계층). | class Option; class Product; class Account[label]; class InputList; parse_password_file(path); parse_input_list(path) |
@@ -701,4 +702,3 @@
 | output/_분석_261130_output50/scripts/settle_vat50.py | 21 | 0 | 0 | 윙부가세상세 요청·받기 이력(처리기록_누적 · 읽기만). 사용: python -I -X utf8 settle_vat50.py <누적.csv> <출력> |  |
 | output/_분석_261130_output50/scripts/T201/t201_base.py | 86 | 0 | 6 | T-201 재현 기반 — 사본(output50) 자료로 저장소(worktree) 코드를 오프라인 import → 계정 전부 account_source 를 pickle 로 저장 + 모든 계정×달 정산 결과 기록. | load_sources(); run(srcs) |
 | output/_분석_261130_output50/scripts/T201/t201_diff.py | 37 | 0 | 0 | res_base.json ↔ res_new.json 비교 — 정산금액·5~8 줄 변화, 검산 실패 전후. 인자: 폴더 · 새 태그(기본 new). |  |
-| output/_분석_261130_output50/scripts/T201/t201_peek.py | 25 | 0 | 4 | pickle 원천으로 몇 계정×달만 새 코드로 계산해 검산 줄·판단(밀크런·광고·물류비) 출력. 인자: 폴더 · 계정:달 … |  |

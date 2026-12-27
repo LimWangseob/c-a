@@ -2,6 +2,7 @@
 
 | 모듈 | 줄 | 들어옴 | 나감 | 첫 docstring 줄 | 공개 함수·클래스 |
 |---|---|---|---|---|---|
+| output/_분석_261130_output50/scripts/T201/t201_peek.py | 25 | 0 | 4 | pickle 원천으로 몇 계정×달만 새 코드로 계산해 검산 줄·판단(밀크런·광고·물류비) 출력. 인자: 폴더 · 계정:달 … |  |
 | output/_분석_261130_output50/scripts/T201/t201_seldoc_g.py | 17 | 0 | 0 | 상품군 정산서 파일들 → 계약별 G 최종 지급액('정산서' 시트 'G 최종 지급액' 줄의 세 번째 숫자 = 합). 인자: 폴더들. | g_of(p) |
 | output/_분석_261130_output50/T201_셀독_2회판독/s1_수집.py | 79 | 0 | 0 |  |  |
 | output/_분석_261130_output50/T201_셀독_2회판독/s2_계약DB.py | 24 | 0 | 0 |  |  |
@@ -701,4 +702,3 @@
 | output/_시험_261116_장부DB/_4단계3/7계정/step3.py | 28 | 0 | 1 |  |  |
 | output/_시험_261116_장부DB/_4단계3/7계정/wt_sep.py | 13 | 0 | 0 |  |  |
 | output/_시험_261116_장부DB/_4단계3/compare_account.py | 98 | 0 | 0 | 4단계 2차 대조 — 계정 단위 값(광고·밀크런·서비스이용료·기타) 장부 ↔ 현행 코드(master). | cur_line_share(c, k, since, rat_get) |
-| output/_시험_261116_장부DB/_4단계3/export_master.py | 58 | 0 | 8 | 현행 코드(master `D:\coupang-analytics\src` · import 만 · 수정 없음 D-233)로 계정마다 계정 단위 공제(D·Dm·share)와 | plain(x); one(ctx, acct) |
