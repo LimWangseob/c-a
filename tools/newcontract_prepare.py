@@ -4,6 +4,7 @@
   준비설정 = {"앱 output": 경로, "정산집계": 파일 이름, "기준일", "발행일", "배치 폴더": [앱 정산서 배치 결과 폴더…], "새 계정": {계정ID: 정산집계 계정 이름}}
 계약표 '정산서 파일' 이름이 규칙: `계정_<계정>.xlsx` = 계정 전체가 계약 1건 · `계약_<계정>_<문서>.xlsx` = 배정표로 계약마다 나눔 ·
 그 밖 이름 = '배치 폴더'의 앱 정산서 결과를 그대로 옮김. 계정·상품 조건은 코드에 없음(D-229).
+계약일 = 계약표(소유자 12-27 23:40) — 앱 출처(셀독 계약 DB·신규계약자현황 E열)와 다르면 계약표 값으로 정산서를 자르고 로그에 남김.
 앱 정산 문맥이 필요해 빈 폴더 이식 시험은 못 함 → `docs/port.toml` [[manual]] 실행 확인 기록.
 
     python tools/newcontract_prepare.py --input <준비 입력 폴더> --output <정산 입력 폴더> [--accounts 계정,…]
@@ -20,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from coupang_analytics import settlement_confirmed_read as CONF  # noqa: E402
+from coupang_analytics import settlement_contract_start as CS  # noqa: E402
 from coupang_analytics import settlement_read_store as STORE  # noqa: E402
 from coupang_analytics import settlement_seldoc_groups as G  # noqa: E402
 from coupang_analytics import settlement_statement_account as AC  # noqa: E402
@@ -27,7 +29,7 @@ from coupang_analytics import settlement_statement_context as CTX  # noqa: E402
 from coupang_analytics import settlement_statement_pending as PEND  # noqa: E402
 from coupang_analytics import settlement_statement_source as SRC  # noqa: E402
 from coupang_analytics.core import log  # noqa: E402
-from coupang_analytics.newcontract_count import need  # noqa: E402
+from coupang_analytics.newcontract_count import need, start_cut  # noqa: E402
 from coupang_analytics.newcontract_input import BOOK, COLS, PRICE, RESULT, STATEMENTS, _contract_row, _table  # noqa: E402
 from coupang_analytics.settlement_statement_book import book  # noqa: E402
 from coupang_analytics.settlement_statement_deduct import Account  # noqa: E402
@@ -55,6 +57,33 @@ def daily(ctx, aid, inside, since):
                 e[0] += o["판매수량"]
                 e[1] += o["판매금액"]
     return out
+
+
+def table_start(ctx, rows) -> list:
+    """계약일 출처 = 계약표 — 앱 누적 시작(ctx.cstart)과 다른 계정만 계약표 값으로 바꿈 · [(계정, 앱 값, 계약표 값)]."""
+    changed = []
+    for aid in sorted({x["계정"] for x in rows}):
+        xs = [x for x in rows if x["계정"] == aid and x["계약일"]]
+        if not xs:
+            continue
+        cs = CS.of(ctx, aid)
+        mine = {x["문서"]: x["계약일"] for x in xs}
+        where = "·".join(str(x["행"]) for x in xs)
+        if len(xs) == 1 and xs[0]["정산서 파일"] == f"계정_{aid}.xlsx":       # 계정 전체 = 계약 1건 → 모든 상품 그 날부터
+            d = xs[0]["계약일"]
+            new = CS.Start(d, f"계약일 {d}(신규계약자 계약표 {where}행 · 앱 출처 값 {cs.day or '없음'} 대신)", {},
+                           {k: d for k in cs.docs}, cs.prods, cs.amounts)
+        else:                                      # 계약마다 = 판정표 대상 계약 체결일을 계약표 값으로(계약표에 없는 계약은 그대로)
+            docs = {k: mine.get(str(k)[:8], v) for k, v in cs.docs.items()}
+            if docs == cs.docs:
+                continue
+            base = CS._start(docs, cs.prods)
+            new = CS.Start(base.day, f"계약서별 체결일 = 신규계약자 계약표 {where}행 · " + base.how, base.pdays, docs, cs.prods, cs.amounts)
+        if (new.day, new.pdays) != (cs.day, cs.pdays):
+            ctx.cstart[aid] = new
+            changed.append((aid, cs.day, new.day))
+            log.ok({"계정": aid, "앱 누적 시작": cs.day, "앱 출처": cs.how}, {"계약표 누적 시작": new.day, "출처": new.how})
+    return changed
 
 
 def one(ctx, acct, aid, rows, judge, store, out):
@@ -174,6 +203,7 @@ def main() -> None:
         args.output.mkdir(parents=True, exist_ok=True)
         (args.output / STATEMENTS).mkdir(exist_ok=True)
         ctx = _context(cfg, src, want, args.output)
+        changed = table_start(ctx, mine)
         accts = {SRC.aid_of(a): a for a in ctx.accts}
         judge = json.loads((args.input / "배정표.json").read_text(encoding="utf-8"))["상품"]
         store = json.loads((src / G.PID_STORE).read_text(encoding="utf-8"))
@@ -196,6 +226,10 @@ def main() -> None:
         split = [(a, r["계정G"], sum(v.get("G", 0) for v in r["묶음"].values())) for a, r in res.items() if "전체" not in r["묶음"]]
         off = [s for s in split if abs(s[1] - s[2]) > 2]
         run.check("계약별 정산서 G 합 = 계정 G(차이 2원 이하 · 반올림)", f"{len(split)}계정 · 벗어남 {off}", not off)
+        whole = [(x["행"], x["계약일"], start_cut(args.output / STATEMENTS / x["정산서 파일"])) for x in mine
+                 if x["정산서 파일"] == f"계정_{x['계정']}.xlsx" and x["계약일"]]
+        off = [w for w in whole if not (w[2] or "").startswith(w[1])]
+        run.check("계정 전체 정산서 판매 기간 시작 = 계약표 계약일", f"{len(whole)}장 · 다름 {off} · 앱 출처에서 바꾼 계정 {changed}", not off)
         miss = [x["행"] for x in rows if not (args.output / STATEMENTS / x["정산서 파일"]).is_file()]
         run.check("계약표 정산서 파일 = 모두 만듦·옮김", f"{len(rows)}줄 · 없음 {miss}", not miss)
         for x in rows:

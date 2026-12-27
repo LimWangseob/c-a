@@ -64,8 +64,8 @@ input = "tests/port/newcontract/이미_체결일_기준_정산서/input"
 
 [[manual]]
 file = "tools/newcontract_prepare.py"
-sha = "352b66c9e238"
+sha = "8ef546aea056"
 why = "정산 원본(계정별 쿠팡 정산·판매분석·셀독 계약 DB·판정표, 수백 MB)을 앱 정산 문맥이 읽어야 해서 빈 폴더·가명 자료로 못 돎"
-checked = "표본 3계정(계약 나눔·계정 전체·체결일 전 주문) 실행 정상·검산 2/2 맞음·별건 정산서와 칸 대조(숫자 같음, 체결일 전 주문 계약 1장은 앱 D-472·D-473 규칙 변경으로 다름 → 정산 단계가 멈춤)"
+checked = "표본 4계정(계약 나눔·계정 전체·체결일 전 주문·앱 계약일 출처가 계약표와 다른 계정) 실행 정상·검산 3/3 맞음·별건 정산서와 칸 대조(계약일을 계약표로 바꾼 계정 = 별건 12-22 숫자와 같음·계약 3건 계정 = 이전 정산서와 다른 칸 0)"
 evidence = "tests/port/newcontract/prepare_실행확인.md"
-evidence_sha = "9989011d92d6"
+evidence_sha = "e95af7c16885"
