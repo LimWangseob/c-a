@@ -281,19 +281,46 @@ def init_sheets(client, log=None) -> None:
 
 
 # ── 백업·실행 ────────────────────────────────────────────────────
+_PW = "비밀번호"
+
+
+def blank_passwords(grid: list) -> tuple[list[list], int]:
+    """백업용 사본 — '비밀번호' 열의 값과, 이력의 항목='비밀번호' 줄의 이전값·변경값을 비움(D-479 ②).
+    머리글·다른 칸은 그대로. 반환 = (사본, 비운 칸 수). 원본 grid 는 바꾸지 않는다."""
+    if not grid:
+        return [], 0
+    head = [str(h) for h in grid[0]]
+    pw_cols = [i for i, h in enumerate(head) if h == _PW]
+    i_item = head.index("항목") if "항목" in head else None
+    val_cols = [head.index(c) for c in ("이전값", "변경값") if c in head] if i_item is not None else []
+    out, n = [list(grid[0])], 0
+    for row in grid[1:]:
+        r = list(row)
+        is_pw_line = i_item is not None and i_item < len(r) and str(r[i_item]).strip() == _PW
+        for i in pw_cols + (val_cols if is_pw_line else []):
+            if i < len(r) and r[i] not in (None, ""):        # 엑셀에서 다시 읽은 빈 칸 = None
+                r[i], n = "", n + 1
+        out.append(r)
+    return out, n
+
+
 def backup_local(raws: dict, backup_dir: str | Path, now: datetime, log) -> Path:
-    """원장 파일 전체(시트 5개 값)를 로컬 xlsx 로 저장 — `원장_yymmdd_hhmmss.xlsx`. 비밀번호 포함(로컬 보관)."""
+    """원장 파일 전체(시트 5개 값)를 로컬 xlsx 로 저장 — `원장_yymmdd_hhmmss.xlsx`.
+    비밀번호 값은 비우고 저장(D-479 ② · 열·줄은 그대로 둠 · 이미 있는 백업 파일은 손대지 않음)."""
     d = Path(backup_dir)
     d.mkdir(parents=True, exist_ok=True)
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
+    blanked = 0
     for sheet in ALL_SHEETS:
         ws = wb.create_sheet(sheet)
-        for row in raws.get(sheet) or []:
-            ws.append(list(row))
+        rows, n = blank_passwords(raws.get(sheet) or [])
+        blanked += n
+        for row in rows:
+            ws.append(row)
     path = d / f"원장_{now.strftime('%y%m%d_%H%M%S')}.xlsx"
     wb.save(path)
-    log(f"== [원장] 백업 → {path} ==")
+    log(f"== [원장] 백업 → {path} (비밀번호 {blanked}칸 비움) ==")
     return path
 
 

@@ -16,3 +16,26 @@ input = "tests/port/start/다른_규칙/input"
 name = "요지 없음"
 input = "tests/port/start/요지_없음/input"
 reason = "요지 없음"
+
+[[feature]]
+name = "셀독원장 로컬 백업"
+app = ["src/coupang_analytics", "tools/registry_backup.py"]
+command = ["{python}", "tools/registry_backup.py", "--input", "{input}", "--output", "{output}"]
+
+[[feature.case]]
+name = "기본"
+input = "tests/port/registry_backup/기본/input"
+
+[[feature.case]]
+name = "비밀번호 숫자·수식"
+input = "tests/port/registry_backup/비밀번호_숫자_수식/input"
+
+[[feature.bad]]
+name = "계정이력 시트 없음"
+input = "tests/port/registry_backup/계정이력_시트_없음/input"
+reason = "계정이력"
+
+[[feature.bad]]
+name = "비밀번호 열 없음"
+input = "tests/port/registry_backup/비밀번호_열_없음/input"
+reason = "비밀번호"
