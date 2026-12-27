@@ -58,10 +58,9 @@ name = "단가표에 없는 상품"
 input = "tests/port/newcontract/단가표에_없는_상품/input"
 reason = "단가표에 없는 상품"
 
-[[feature.bad]]
-name = "이미 체결일 기준인 정산서에 또 뺄 값(두 번 빼기)"
+[[feature.case]]
+name = "이미 체결일 기준인 정산서 = 그대로 씀(D-483 (가))"
 input = "tests/port/newcontract/이미_체결일_기준_정산서/input"
-reason = "두 번 빼게 되므로"
 
 [[manual]]
 file = "tools/newcontract_prepare.py"

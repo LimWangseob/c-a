@@ -3,7 +3,7 @@
 산식(소유자 12-23 16:54·17:06): 판매수익 = 쿠팡 실지급 − 판 개수(낱개) × 계약 단가 · 회사 몫 = max(판매수익, 0) × (1 − 계약자 비율) · 계약자 = 나머지.
 계약일 기준(12-23 19:38): 판매 기간 끝이 계약일 전인 정산 줄은 뺌(빠른정산 계정 = 계약별결과 '앞 항목'에서 빠른정산 상환을 뺀 값),
 체결일이 낀 주의 체결일 전 주문 몫도 뺌 · 계약일 전 판매가 있는 계약은 판매도 계약일부터(계약별결과 '일별').
-정산서가 이미 체결일 기준(앱 D-471~D-473 형식)인데 위에서 뺄 값이 생기면 두 번 빼게 되므로 멈춤(어느 규칙으로 할지 = 소유자 결정 후보).
+정산서가 이미 체결일 기준(앱 D-471~D-473 형식 · '판매 기간' 둘째 줄 '누적 시작 = …')이면 그대로 쓰고 위 빼기를 하지 않음(소유자 12-27 23:29 D-483 (가)).
 계정·상품·금액 조건은 코드에 없다(D-229) — 상품 이름·단가·배정·보상 처리는 모두 입력 표."""
 from __future__ import annotations
 
@@ -59,20 +59,20 @@ def _statement(inp: Inputs, x: Row, sales: Sales, run_log) -> None:
     words = tuple(p.word for p in inp.prices.get(x["행"], ()))
     inside = scope(x["행"], x["문서"], res, sales, x["계약일"], words)
     x["inside"] = inside
-    off, _, fast, _ = cut(path, x["계약일"])
-    if fast and any(off.values()):         # 빠른정산 계정 = 상환(±0)을 뺀 앞 항목 합
-        items = (res.get("앞 항목") or {}).get(x["문서"])
-        need(items is not None, f"{x['행']}행: 빠른정산 계정인데 계약별결과에 '앞 항목'({x['문서']}) 없음 — 계약일 전 몫을 정할 수 없음")
-        off["완료"] = fast_free(items)
+    x["앱기준"] = start_cut(path)           # 앱이 이미 체결일부터 자른 정산서 = 그대로 씀, 여기서 빼지 않음(소유자 12-27 23:29 D-483 (가))
+    if x["앱기준"]:
+        off, pre, x["일별"] = {"완료": 0, "예정": 0, "보류": 0}, None, None
+    else:
+        off, _, fast, _ = cut(path, x["계약일"])
+        if fast and any(off.values()):     # 빠른정산 계정 = 상환(±0)을 뺀 앞 항목 합
+            items = (res.get("앞 항목") or {}).get(x["문서"])
+            need(items is not None, f"{x['행']}행: 빠른정산 계정인데 계약별결과에 '앞 항목'({x['문서']}) 없음 — 계약일 전 몫을 정할 수 없음")
+            off["완료"] = fast_free(items)
+        early = has_pre_sales(sales, inside, x["계약일"])
+        pre = pre_sign(inp.folder / "정산", path, x["계정"], inside, x["계약일"]) if early else None
+        x["일별"] = _daily(res, x["문서"]) if early else None
     x["뺀값"] = off
-    pre = pre_sign(inp.folder / "정산", path, x["계정"], inside, x["계약일"]) if has_pre_sales(sales, inside, x["계약일"]) else None
-    x["일별"] = _daily(res, x["문서"]) if has_pre_sales(sales, inside, x["계약일"]) else None
     x["체결일전"] = pre
-    started = start_cut(path)               # 앱이 이미 체결일부터 자른 정산서인데 여기서 또 뺄 값이 있음 = 두 번 뺌 → 규칙 정해질 때까지 멈춤
-    need(not (started and (any(off.values()) or pre or x["일별"])),
-         f"{x['행']}행: 정산서 {path.name} 가 이미 계약 체결일 기준(판매 기간 '{started}' · 앱 D-471~D-473)인데 이 단계가 또 뺄 값이 있음"
-         f"(계약일 전 줄 {off} · 체결일 전 주문 {'있음' if pre else '없음'} · 계약일부터 판매 {'있음' if x['일별'] else '없음'}) — "
-         "두 번 빼게 되므로 어느 규칙으로 할지 정해질 때까지 멈춤")
     pre = pre or ZERO
     done, due, hold = (n - off[k] - pre[k] for n, k in ((pf.done, "완료"), (pf.due, "예정"), (pf.hold, "보류")))
     pf = replace(pf, done=done, due=due, hold=hold, total=done + due + hold)

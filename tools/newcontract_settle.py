@@ -28,7 +28,8 @@ VERSION = "T-224"
 def _row_log(x, orig, off, pre) -> None:
     log.ok({"행": x["행"], "계정": x["계정"], "정산서": x["정산서 파일"], "계약일": x["계약일"],
             "정산서 완료·예정·보류": (orig.done, orig.due, orig.hold)},
-           {"뺀 값(계약일 전 줄)": off, "체결일 전 주문": pre, "계약일부터 판매": bool(x.get("일별"))})
+           {"앱이 이미 체결일 기준(빼지 않음)": x.get("앱기준"), "뺀 값(계약일 전 줄)": off, "체결일 전 주문": pre,
+            "계약일부터 판매": bool(x.get("일별"))})
 
 
 def _reread(path: Path, rows: list) -> list:
