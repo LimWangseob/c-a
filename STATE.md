@@ -1,6 +1,6 @@
 # STATE <!-- 누적 금지. 매 세션 종료 시 /session-close 가 전체 덮어쓰기. 100줄·9천 자 이하. 핸드오프 SSOT. 할 일 = T-번호 고정·지우지 않음(claude-global D-011). -->
 - BUILD_TAG: R293 · 다음 D = **D-485** · 다음 R = R294 · 원문: 12-13 줄이기 전 STATE 전문= `output\_backup\규칙재정의_20261213\STATE.md` · 경과 = `docs/STATUS_HISTORY.md` · 옮긴줄.md = `output\_backup\STATE정리_261224\`.
-- **현재 Step**: 12-28 R293 T-224 원장 D-480~D-484 · 남은 = D 후보 확인 · ⛔ 브랜치 `claude/laughing-ishizaka-4ba30a`·`claude/t130-rg-expected-line-df7022` = 푸시 금지·지우지 않음.
+- **현재 Step**: 12-28 R293 T-224 원장 D-480~D-484 · 남은 = 운영 확인 · ⛔ 브랜치 `claude/laughing-ishizaka-4ba30a`·`claude/t130-rg-expected-line-df7022` = 푸시 금지·지우지 않음.
 ## 다음 작업 (우선순위 순 · 번호 고정 · 지우지 않음·건너뛰면 이유와 함께 D-011 · 다음 T-227 · T-182 결번 · T-190·T-191 = R263 에서 지움 · 줄 = 상태·제목만, 남은 일·근거 = 원문 같은 T번호)
 - T-224 [R290~R293 · D-480~D-484] 셀독 신규계약자 정산 = 앱 `tools/newcontract_settle.py`·`newcontract_prepare.py`·`src/…/newcontract_*.py` · 12-22 입력 다시 만듦 = 별건과 1칸 다름(20행 +100원 = FASTPRE 상수→규칙, 오류 수정) · 앱 정산서(D-472·D-473)는 그대로 씀(D-483 (가)) · 준비 단계 계약일 = 계약표(R292) · 남은 = 운영 확인 · 근거 `output\_검증_261227_T224\`
 - T-226 [완료 R289 — a8d2d2d D-479 ②] 원장 로컬 백업 비밀번호 비우기 · 검산 `tools/registry_backup.py`(이식 시험) · 공통 로그 `src/coupang_analytics/core/log.py` = T-224 도 씀 · 남은 = 설치 뒤 백업 로그 확인
