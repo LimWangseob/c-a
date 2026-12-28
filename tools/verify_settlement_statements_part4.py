@@ -105,6 +105,34 @@ def test_d471_payout_lines() -> None:
     print("test_d471_payout_lines OK")
 
 
+def test_d486_pre_line_out_of_ratio() -> None:
+    """D-486 (가) — 체결일 전에 끝난 줄(PRE_YM) 지급대상은 그 (방식·달) 입금 나눔 비율 분모에서 뺌 → 체결일 뒤 줄에 관리 몫 전부 · '지급일 미정' 잔액 0 ·
+    공제 몫 그대로(G 같음). 숫자 = 36행 rladygks0221 2026-05 로켓그로스(조사 보고 261228: 관리 80,812 ÷ 전체 202,030 · 5/11~17 줄 40,406 PRE)."""
+    from coupang_analytics import settlement_contract_start as CS
+    from coupang_analytics import settlement_statement_account as SA
+    from coupang_analytics import settlement_statement_deduct as DED
+    rg = "로켓그로스"
+    mset = {(rg, "2026-05"): (80_812.0, 202_030.0)}
+    pre_row, post_row = ("가", rg, "2026-05-20", "2026-05-11", "2026-05-17", 100), ("가", rg, "2026-06-29", "2026-05-25", "2026-05-31", 100)
+    info = [("지급 완료", rg, CS.PRE_YM, 40_406.0, 0.0, Counter({SA.LOGI: 1_000.0}), pre_row),
+            ("지급 완료", rg, "2026-05", 161_624.0, 0.0, Counter({SA.LOGI: 2_000.0}), post_row)]
+    st, ded, lines = DED.status_split(info, {}, mset, 80_812.0, {SA.LOGI: ("2026-05", 0.5)}, 0.4)
+    got = {x[0]: (round(x[2]), round(x[3])) for x in lines}
+    assert got == {pre_row: (0, 0), post_row: (80_812, 1_000)}, got          # 고치기 전 = post 64,650 + (None, 예정 16,162)
+    assert round(st["지급 완료"]) == 80_812 and round(st["예정"]) == 0, st
+    assert round(ded["지급 완료"][SA.LOGI]) == 1_000, ded                     # 공제 몫(비율 rates) = 그대로
+    # 줄 생성 전(gen) 몫도 같은 비율 · 체결일 전 줄 없는 달 = 옛 비율 그대로
+    mset2 = {**mset, ("윙", "2026-05"): (30.0, 100.0)}
+    info2 = info + [("지급 완료", "윙", "2026-05", 70.0, 0.0, Counter(), ("가", "윙", "2026-05-27", "2026-05-01", "2026-05-31", 70))]
+    st2, _d, _l = DED.status_split(info2, {(rg, "2026-05"): 0.0, ("윙", "2026-05"): 30.0}, mset2, 80_812.0 + 30.0, {}, 0.4)
+    assert round(st2["지급 완료"]) == 80_812 + 21 and round(st2["예정"]) == 9, st2
+    # 체결일 전 줄이 그 달 전체 이상 = 분모 안 줄임(옛 비율) + 확인 필요 한 줄
+    short = {(rg, "2026-05"): (10.0, 100.0)}
+    assert DED.split_ratio(short, rg, "2026-05", 0.4, DED.pre_pays(info)) == 0.1
+    assert len(DED.pre_short(short, DED.pre_pays(info))) == 1 and DED.pre_short(mset, DED.pre_pays(info)) == []
+    print("test_d486_pre_line_out_of_ratio OK")
+
+
 def _db(path: Path, rows: list) -> None:
     import openpyxl
     wb = openpyxl.Workbook()

@@ -23,16 +23,42 @@ from coupang_analytics.settlement_statement_account import (
     AD, BI, COMP, LOGI, MILK, OWN, REL, SAVER, STS, SVC, AccountBase, ad_files, late_final_notes, milk_months, milk_rows, month_add, num, ratio)
 
 
+def pre_pays(line_info: list) -> Counter:
+    """(판매 방식, 판매 시작 달) → 체결일 전에 끝난 지급 줄(PRE_YM · 관리 몫 0 · D-471) 정산금액 합(D-486)."""
+    out: Counter = Counter()
+    for _st, ch, ym, pay, _rel, _parts, row in line_info:
+        if ym == CS.PRE_YM and row is not None:
+            out[(ch, str(row[3])[:7])] += pay
+    return out
+
+
+def split_ratio(mset: dict, ch: str, ym: str, S: float, pre: Counter) -> float:
+    """입금 나눔 비율(D-486 (가)) — 그 (방식, 달) 관리 정산금 ÷ (전체 정산금 − 체결일 전에 끝난 줄 지급대상) · 그 줄은 관리 몫 0 이라
+    분모에 남기면 체결일 뒤 줄에 덜 나뉘어 잔액이 '지급일 미정'으로 감. 분모 0 이하 = 빼지 않은 비율(ratio) + 확인 필요(pre_short).
+    공제 비율(ratio · line_ratio)은 그대로(G 영향 없음)."""
+    m, a = mset.get((ch, ym), (0.0, 0.0))
+    den = a - pre.get((ch, ym), 0.0)
+    return ratio(mset, ch, ym, S) if ym == CS.PRE_YM or not a or round(den) <= 0 else m / den
+
+
+def pre_short(mset: dict, pre: Counter) -> list[str]:
+    """체결일 전에 끝난 줄 지급대상이 그 (방식, 달) 전체 정산금 이상인데 관리 정산금이 있는 달 = 확인 필요 사유(D-486 · 분모를 안 줄임)."""
+    return [f"확인 필요 — {ch} {ym} 체결일 전에 끝난 지급 줄 {p:,.0f}원 ≥ 그 달 전체 정산금 {mset[(ch, ym)][1]:,.0f}원 · 입금 나눔 비율 분모를 안 줄임(D-486)"
+            for (ch, ym), p in sorted(pre.items())
+            if (ch, ym) in mset and round(mset[(ch, ym)][1]) and round(mset[(ch, ym)][0]) and round(mset[(ch, ym)][1] - p) <= 0]
+
+
 def status_split(line_info: list, gen: dict, mset: dict, settle_m: float, rates: dict, S: float, exact: dict | None = None):
     """관리 상품 몫을 쿠팡 지급 줄마다 나눠 입금 완료·예정·보류로 더한다(소유자 2026-10-27).
-    정산금액 = 그 줄 실제 관리 몫 '줄 지급대상 × 그 줄 판매 달·판매 방식의 관리 상품 정산 비율'(배율 없음 · D-294 ①) ·
+    정산금액 = 그 줄 실제 관리 몫 '줄 지급대상 × 그 줄 판매 달·판매 방식의 관리 상품 정산 비율'(배율 없음 · D-294 ① · 비율 분모 = 체결일 전에 끝난 줄 뺌 D-486) ·
     관리 상품 정산 총액(②) 중 지급 줄·줄 생성 전 몫에 없는 잔액 = '입금 예정(지급일 미정)' 한 줄(끝난 줄에 퍼뜨리지 않음 · D-294 ②) ·
     공제 = 그 줄에서 실제 빠진 항목 금액 × 항목 몫 비율 · rates = {항목: (이 판매 달부터, 비율)} — 관리 시작 전 판매 줄은 0(합 = 공제 관리 몫 그대로) ·
     exact = {(id(장부 줄), 항목): 관리 공제} 가 있는 줄·항목은 비율 대신 그 값(지급 끝난 줄의 물류비·재고 보상 실제 관리 몫 · 비용 리포트 없는 예정 줄 물류비 예상 몫 · T-130) ·
     줄 생성 전 몫 = 예정.
     반환: ({상태: 정산금액}, {상태: {항목: 공제}}, [(장부 줄|None, 상태, 관리 정산금액, 관리 공제)])."""
-    items = [(st, pay * ratio(mset, ch, ym, S), parts, row, ym) for st, ch, ym, pay, _rel, parts, row in line_info]
-    items += [("예정", amt * ratio(mset, ch, ym, S), Counter(), None, ym) for (ch, ym), amt in gen.items() if amt]
+    pre = pre_pays(line_info)
+    items = [(st, pay * split_ratio(mset, ch, ym, S, pre), parts, row, ym) for st, ch, ym, pay, _rel, parts, row in line_info]
+    items += [("예정", amt * split_ratio(mset, ch, ym, S, pre), Counter(), None, ym) for (ch, ym), amt in gen.items() if amt]
     rest = settle_m - sum(x[1] for x in items)
     if round(rest):
         items.append(("예정", rest, Counter(), None, ""))
@@ -67,6 +93,7 @@ class Account(AccountBase):
     """계정 하나 전체 — `run()` = 1부 gather → 2부 공제 → 결과 사전(옛 account() 반환과 같은 키)."""
     exact: dict = {}                # {(id(장부 줄), 항목): 관리 공제} — _cfs_lines 가 계정마다 새로 만듦
     cfs_why: list = []              # 줄 원문·리포트로 못 정한 물류비·보상 = '확인 필요' 사유
+    pre_why: list = []              # 입금 나눔 분모를 못 줄인 (방식, 달) = '확인 필요' 사유(D-486 · _rest_and_status)
     plan_in: tuple | None = None    # 예정 줄 물류비 입력(예정 줄 · 주기 · 주기 시작) — 계약 묶음 나누기(settlement_seldoc_groups)가 다시 씀
     plan_how = f"그 주기 로켓그로스 판매 비율 × 직전 {CFS.PLAN_WEEKS}주기 물류비 환산"
 
@@ -356,6 +383,7 @@ class Account(AccountBase):
             self.Dm[SVC] = self.Dm.get(SVC, 0.0) + sv["잔액 관리"]
         self.pay_m = self.settle_m - sum(self.Dm.values())
         self.st_settle, self.st_ded, self.line_m = status_split(self.line_info, self.L["gen"], self.mset, self.settle_m, self.rates, self.S, self.exact)
+        self.pre_why = pre_short(self.mset, pre_pays(self.line_info))
         for st in STS:
             self.st_ded[st][REL] += rel_m[st]
         if round(sv["잔액 관리"]):                          # 부과는 확정·쿠팡이 아직 안 뺀 돈 = 공제 예정(D-161)
@@ -386,7 +414,7 @@ class Account(AccountBase):
             why.append(f"④ 정산 예정분 관리 몫 확인 필요 {len(self.ucheck)}건(정산대상 {sum(x[3] for x in self.ucheck):,.0f}원은 관리 몫에 안 넣음 · D-262 ③)")
         if self.bad:
             why.append(f"지급 줄 공식 어긋남 {self.bad}")
-        why += self.cfs_why
+        why += self.cfs_why + self.pre_why
         if self.old_fc:
             why.append(f"확인 필요 — 정산 예정 기록 {len(self.old_fc)}줄(T-175 전 저장 · 비즈니스 인사이트·세이버·라이브·리뷰 칸 없음)의 "
                        f"기타 공제 {sum(self.old_fc):,.0f}원에 계정 정액(D-271)이 섞였을 수 있음 — 관리 몫 = 줄 비율(D-162) · 다음 정산 수집부터 나눔")
