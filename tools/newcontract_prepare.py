@@ -3,7 +3,7 @@
 입력 폴더: 계약표.xlsx · 단가표.xlsx · 배정표.json(앱 판정표 형식 · 상품 → 계약 + 근거) · 준비설정.json
   준비설정 = {"앱 output": 경로, "정산집계": 파일 이름, "기준일", "발행일", "배치 폴더": [앱 정산서 배치 결과 폴더…], "새 계정": {계정ID: 정산집계 계정 이름}}
 계약표 '정산서 파일' 이름이 규칙: `계정_<계정>.xlsx` = 계정 전체가 계약 1건 · `계약_<계정>_<문서>.xlsx` = 배정표로 계약마다 나눔 ·
-그 밖 이름 = '배치 폴더'의 앱 정산서 결과를 그대로 옮김. 계정·상품 조건은 코드에 없음(D-229).
+그 밖 이름 = '배치 폴더'의 앱 정산서 결과를 그대로 옮김(그 계정의 계약별결과는 만듦 — 정산 단계가 모든 줄을 읽음). 계정·상품 조건은 코드에 없음(D-229).
 계약일 = 계약표(소유자 12-27 23:40) — 앱 출처(셀독 계약 DB·신규계약자현황 E열)와 다르면 계약표 값으로 정산서를 자르고 로그에 남김.
 계약 장 = 앱 배치 계약 1장과 같은 계산(ContractAccount · 그 계약 체결일 전에 끝난 지급 줄 = 관리 0 · 소유자 12-28 11:52 D-485).
 앱 정산 문맥이 필요해 빈 폴더 이식 시험은 못 함 → `docs/port.toml` [[manual]] 실행 확인 기록.
@@ -103,8 +103,8 @@ def contract_account(ctx, acct, pids, base, inv, plan, key, x):
     return g
 
 
-def one(ctx, acct, aid, rows, judge, store, out):
-    """계정 1개 → 계약별결과 값 + 정산서 파일들."""
+def one(ctx, acct, aid, rows, judge, store, out, make=True):
+    """계정 1개 → 계약별결과 값 + 정산서 파일들 · make=False = 계약별결과(관리 상품·배정·일별)만 — 정산서는 앱 배치 결과를 옮기는 계정(정산 단계가 모든 줄의 결과를 읽음)."""
     base = G._base(ctx, acct)
     inv = ctx.inv.get(aid) or {}
     vp = G.vid_pids(base.opt2pid, inv, ctx.periods.get(aid) or {})
@@ -117,7 +117,8 @@ def one(ctx, acct, aid, rows, judge, store, out):
     if whole:
         need(len(whole) == 1 and len(rows) == len(whole), f"{aid}: 계정 전체 정산서(계정_{aid}.xlsx)와 다른 계약 줄이 함께 있음 {[x['행'] for x in rows]}")
         r["묶음"]["전체"] = {"일별": daily(ctx, aid, mv, whole[0]["계약일"])}
-        book(ctx, base.result, out / STATEMENTS / f"계정_{aid}.xlsx")
+        if make:
+            book(ctx, base.result, out / STATEMENTS / f"계정_{aid}.xlsx")
         return r
     dates = {x["문서"]: x["계약일"] for x in rows}
     mine = judge.get(aid, {})
@@ -134,8 +135,8 @@ def one(ctx, acct, aid, rows, judge, store, out):
     keys = sorted(set(where.values()))
     parts = {k: {p for p in managed if where[p] == k} for k in keys}
     r["배정"] = {k: sorted(v) for k, v in parts.items()}
-    plans = G.plan_parts(base, [parts[k] for k in keys], vp)
-    for k, plan in zip(keys, plans, strict=True):
+    plans = G.plan_parts(base, [parts[k] for k in keys], vp) if make else []
+    for k, plan in zip(keys if make else [], plans, strict=True):
         g = contract_account(ctx, acct, parts[k], base, inv, plan, k, next((x for x in rows if x["문서"] == k), None))
         a = g.run()
         cutd, items = dates.get(k, ""), collections.Counter()
@@ -215,19 +216,21 @@ def main() -> None:
         rows = [x for x in rows if x["정산서 파일"] and (not only or x["계정"] in only)]
         mine = [x for x in rows if x["정산서 파일"].startswith(("계정_", "계약_"))]
         want = {x["계정"] for x in mine}
+        moved = {x["계정"] for x in rows if x not in mine} - want    # 앱 배치 정산서를 옮기는 계정 = 계약별결과만 만듦
         run.received(len(rows))
         src = Path(cfg["앱 output"])
         args.output.mkdir(parents=True, exist_ok=True)
         (args.output / STATEMENTS).mkdir(exist_ok=True)
-        ctx = _context(cfg, src, want, args.output)
+        ctx = _context(cfg, src, want | moved, args.output)
         changed = table_start(ctx, mine)
         accts = {SRC.aid_of(a): a for a in ctx.accts}
         judge = json.loads((args.input / "배정표.json").read_text(encoding="utf-8"))["상품"]
         store = json.loads((src / G.PID_STORE).read_text(encoding="utf-8"))
         res = {}
-        for aid in sorted(want):
+        for aid in sorted(want | moved):
             need(aid in accts, f"{aid}: 정산집계에 정산 줄 없음 — 준비설정 '새 계정'에 정산집계 계정 이름을 넣음")
-            res[aid] = one(ctx, accts[aid], aid, [x for x in mine if x["계정"] == aid], judge, store, args.output)
+            res[aid] = one(ctx, accts[aid], aid, [x for x in (mine if aid in want else rows) if x["계정"] == aid], judge, store, args.output,
+                           aid in want)
             log.ok(aid, {"계정G": res[aid]["계정G"], "묶음G": {k: v.get("G") for k, v in res[aid]["묶음"].items()}})
         for x in rows:
             if x not in mine:                      # 앱 정산서 배치 결과 그대로
@@ -240,7 +243,7 @@ def main() -> None:
         (args.output / RESULT).write_text(json.dumps(old | res, ensure_ascii=False, indent=1), encoding="utf-8")
         for f in (BOOK, PRICE, "배정표.json"):
             shutil.copy2(args.input / f, args.output / f)
-        split = [(a, r["계정G"], sum(v.get("G", 0) for v in r["묶음"].values())) for a, r in res.items() if "전체" not in r["묶음"]]
+        split = [(a, r["계정G"], sum(v.get("G", 0) for v in r["묶음"].values())) for a, r in res.items() if a in want and "전체" not in r["묶음"]]
         for a, acct_g, sum_g in split:             # 계약 장 = 그 계약 체결일 기준이라 합 ≠ 계정 G 가 정상(D-473 ⑧ · 차이 = 계약 전 줄·미배정)
             log.ok({"계정": a, "계정 G": acct_g}, {"계약 장 G 합": sum_g, "차이(계약 체결일 기준)": sum_g - acct_g})
         whole = [(x["행"], x["계약일"], start_cut(args.output / STATEMENTS / x["정산서 파일"])) for x in mine

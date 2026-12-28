@@ -1,8 +1,8 @@
 # STATE <!-- 누적 금지. 매 세션 종료 시 /session-close 가 전체 덮어쓰기. 100줄·9천 자 이하. 핸드오프 SSOT. 할 일 = T-번호 고정·지우지 않음(claude-global D-011). -->
-- BUILD_TAG: R294 · 다음 D = **D-486** · 다음 R = R295 · 원문: 12-13 줄이기 전 STATE 전문= `output\_backup\규칙재정의_20261213\STATE.md` · 경과 = `docs/STATUS_HISTORY.md` · 옮긴줄.md = `output\_backup\STATE정리_261224\`.
+- BUILD_TAG: R295 · 다음 D = **D-486** · 다음 R = R296 · 원문: 12-13 줄이기 전 STATE 전문= `output\_backup\규칙재정의_20261213\STATE.md` · 경과 = `docs/STATUS_HISTORY.md` · 옮긴줄.md = `output\_backup\STATE정리_261224\`.
 - **현재 Step**: 12-28 R294 T-224 D-485 준비 단계 계약 장 = ContractAccount(체결일 기준) · 남은 = T-224 줄 · ⛔ 브랜치 `claude/laughing-ishizaka-4ba30a`·`claude/t130-rg-expected-line-df7022` = 푸시 금지·지우지 않음.
 ## 다음 작업 (우선순위 순 · 번호 고정 · 지우지 않음·건너뛰면 이유와 함께 D-011 · 다음 T-227 · T-182 결번 · T-190·T-191 = R263 에서 지움 · 줄 = 상태·제목만, 남은 일·근거 = 원문 같은 T번호)
-- T-224 [R290~R294 · D-480~D-485] 셀독 신규계약자 정산 = 앱 `tools/newcontract_{prepare,settle}.py`·`src/…/newcontract_*.py` · 정산 단계 = 앱 정산서 그대로(D-483) · 준비 계약일 = 계약표(R292) · 계약 장 = ContractAccount(D-485) · 남은 = 준비설정 배치 폴더 중복으로 전체 실행 끝 멈춤·운영 확인 · 근거 `output\_검증_261227_T224\`·`_검증_261228_D485\`
+- T-224 [R290~R294 · D-480~D-485] 셀독 신규계약자 정산 = 앱 `tools/newcontract_{prepare,settle}.py`·`src/…/newcontract_*.py` · 정산 단계 = 앱 정산서 그대로(D-483) · 준비 계약일 = 계약표(R292) · 계약 장 = ContractAccount(D-485) · 12-22 준비→정산 정상 · 남은 = 계정 2줄 별건 차이·운영 확인 · 근거 `output\_검증_261227_T224\`·`_검증_261228_D485\`
 - T-226 [완료 R289 — a8d2d2d D-479 ②] 원장 로컬 백업 비밀번호 비우기 · 검산 `tools/registry_backup.py`(이식 시험) · 공통 로그 `src/coupang_analytics/core/log.py` = T-224 도 씀 · 남은 = 설치 뒤 백업 로그 확인
 - T-225 [완료 R287 — c2c08d3 D-478] 정산 입력 고정 · ⛔남은 = zip 전 판정표 2개(관리상품_추가·상품이름, 후보 = `output\_정산서_261116_안재영\_scripts\` 11-16판) 원문 확인 뒤 입력 폴더·운용 PC 에(없으면 전 계정 멈춤 · 넣으면 dalbong1849 24,850)
 - T-221 [완료 R285 — adbfab2 D-476] 공통 비용 장 나눔
