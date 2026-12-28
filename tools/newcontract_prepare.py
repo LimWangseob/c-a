@@ -5,6 +5,7 @@
 계약표 '정산서 파일' 이름이 규칙: `계정_<계정>.xlsx` = 계정 전체가 계약 1건 · `계약_<계정>_<문서>.xlsx` = 배정표로 계약마다 나눔 ·
 그 밖 이름 = '배치 폴더'의 앱 정산서 결과를 그대로 옮김. 계정·상품 조건은 코드에 없음(D-229).
 계약일 = 계약표(소유자 12-27 23:40) — 앱 출처(셀독 계약 DB·신규계약자현황 E열)와 다르면 계약표 값으로 정산서를 자르고 로그에 남김.
+계약 장 = 앱 배치 계약 1장과 같은 계산(ContractAccount · 그 계약 체결일 전에 끝난 지급 줄 = 관리 0 · 소유자 12-28 11:52 D-485).
 앱 정산 문맥이 필요해 빈 폴더 이식 시험은 못 함 → `docs/port.toml` [[manual]] 실행 확인 기록.
 
     python tools/newcontract_prepare.py --input <준비 입력 폴더> --output <정산 입력 폴더> [--accounts 계정,…]
@@ -86,6 +87,22 @@ def table_start(ctx, rows) -> list:
     return changed
 
 
+def contract_account(ctx, acct, pids, base, inv, plan, key, x):
+    """계약 장 계산 = 앱 배치와 같은 계약 1장(ContractAccount · 그 계약 체결일 기준 D-473 ②) · 미배정 묶음 = 계약 없음 → 계정 기준일(GroupAccount).
+    체결일 = 계약표 계약일(D-484 · 앱 판정표에 없는 계약도) · x = 그 계약표 줄(없음 = 앱 계약 목록 값)."""
+    if key == REST:
+        return G.GroupAccount(ctx, acct, pids, base, inv, plan)
+    full = [d for d in (base.cs.docs or {}) if str(d).startswith(key)]
+    need(len(full) <= 1, f"{SRC.aid_of(acct)}: 계약 {key} 가 앱 정산 문맥 계약 목록에 여럿 {full}")
+    doc = full[0] if full else key
+    g = G.ContractAccount(ctx, acct, pids, base, inv, plan, doc)
+    if x and x["계약일"]:
+        day = x["계약일"]
+        g.cs = CS.Start(day, f"계약 {key} 체결일 {day}(신규계약자 계약표 {x['행']}행 · 계약 1장 D-473) · 이 계약 상품만",
+                        docs={doc: day}, prods=base.cs.prods)
+    return g
+
+
 def one(ctx, acct, aid, rows, judge, store, out):
     """계정 1개 → 계약별결과 값 + 정산서 파일들."""
     base = G._base(ctx, acct)
@@ -119,15 +136,15 @@ def one(ctx, acct, aid, rows, judge, store, out):
     r["배정"] = {k: sorted(v) for k, v in parts.items()}
     plans = G.plan_parts(base, [parts[k] for k in keys], vp)
     for k, plan in zip(keys, plans, strict=True):
-        g = G.GroupAccount(ctx, acct, parts[k], base, inv, plan)
+        g = contract_account(ctx, acct, parts[k], base, inv, plan, k, next((x for x in rows if x["문서"] == k), None))
         a = g.run()
         cutd, items = dates.get(k, ""), collections.Counter()
-        for x in g.line_info:                      # 계약일 전에 끝난 판매 주의 관리 몫을 항목별로(정산금 − 공제)
+        for x in g.line_info:                      # 계약일 전에 끝난 판매 주의 관리 몫을 항목별로(정산금 − 공제 · 정산서와 같은 비율 규칙)
             if str(x[6][4])[:10] < cutd:
                 items["정산금 " + x[0]] += x[3] * AC.ratio(g.mset, x[1], x[2], g.S)
                 for q, y in x[5].items():
                     sc, rt = g.rates.get(q, ("", 0.0))
-                    items[q + " " + x[0]] -= g.exact.get((id(x[6]), q), y * (rt if str(x[6][3])[:7] >= sc else 0.0))
+                    items[q + " " + x[0]] -= g.exact.get((id(x[6]), q), y * (rt if x[2] >= sc and x[2] != CS.PRE_YM else 0.0))
         items["전체 빠른정산 몫"] = a["Dm"].get(AC.FAST, 0.0)
         r.setdefault("앞 항목", {})[k] = {q: round(y) for q, y in items.items() if round(y)}
         r["묶음"][k] = {"G": round(a["pay_m"]), "못찾은VID": sorted(g.unmapped)}
@@ -224,8 +241,8 @@ def main() -> None:
         for f in (BOOK, PRICE, "배정표.json"):
             shutil.copy2(args.input / f, args.output / f)
         split = [(a, r["계정G"], sum(v.get("G", 0) for v in r["묶음"].values())) for a, r in res.items() if "전체" not in r["묶음"]]
-        off = [s for s in split if abs(s[1] - s[2]) > 2]
-        run.check("계약별 정산서 G 합 = 계정 G(차이 2원 이하 · 반올림)", f"{len(split)}계정 · 벗어남 {off}", not off)
+        for a, acct_g, sum_g in split:             # 계약 장 = 그 계약 체결일 기준이라 합 ≠ 계정 G 가 정상(D-473 ⑧ · 차이 = 계약 전 줄·미배정)
+            log.ok({"계정": a, "계정 G": acct_g}, {"계약 장 G 합": sum_g, "차이(계약 체결일 기준)": sum_g - acct_g})
         whole = [(x["행"], x["계약일"], start_cut(args.output / STATEMENTS / x["정산서 파일"])) for x in mine
                  if x["정산서 파일"] == f"계정_{x['계정']}.xlsx" and x["계약일"]]
         off = [w for w in whole if not (w[2] or "").startswith(w[1])]
