@@ -53,3 +53,4 @@ Thumbs.db
 # 전역 도구(codecheck·importgraph) 기준선 캐시 · 조사용 실명 자료(T-224 이관값) — 커밋 금지
 /.ledgers/
 /research/t224/이관값.json
+/research/t224/probe_3cases/
