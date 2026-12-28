@@ -28,6 +28,7 @@ from verify_settlement_statements_part4 import (  # noqa: E402
 from verify_settlement_statements_part5 import (  # noqa: E402
     test_d472_cut_by_product, test_d472_month_rules, test_d472_sources, test_d473_batch_keys, test_d473_contract_account,
     test_d473_contract_plan, test_d473_fav_unknown_hold, test_d473_statements_run, test_d475_fav_unknown_share, test_d475_share)
+from verify_newcontract_offline import test_rg_net_is_settle_target  # noqa: E402  (T-224 신규계약자 체결일 전 주문)
 
 
 def main() -> int:
@@ -78,6 +79,7 @@ def main() -> int:
     test_d473_statements_run()
     test_d473_batch_keys()
     test_d473_fav_unknown_hold()
+    test_rg_net_is_settle_target()
     test_d475_share()
     test_d475_fav_unknown_share()
     test_scope_judge()

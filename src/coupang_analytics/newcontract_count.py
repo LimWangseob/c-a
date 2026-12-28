@@ -231,8 +231,8 @@ def orders(settle: Path, aid: str, inside, signed: str, monday: str) -> list:
         for h, rows in _sheets(f):
             for r in rows:
                 if str(r[h["발생일(결제완료일)"]])[:10] < signed and inside(str(r[h["옵션ID"]])):
-                    net = r[h["정산대상액"]] - r[h["판매수수료"]] - r[h["판매수수료 VAT"]]
-                    out.append(("로켓그로스", str(r[h["매출인식일"]])[:10], r[h["매출금액(A*B-C)"]], net))
+                    # 정산대상액 = 매출금액 − 판매자할인쿠폰 − 판매수수료 − VAT(쿠팡 원본 · 수수료를 다시 빼지 않음 · 소유자 12-28 T-224 ①)
+                    out.append(("로켓그로스", str(r[h["매출인식일"]])[:10], r[h["매출금액(A*B-C)"]], r[h["정산대상액"]]))
                     ids[str(r[h["주문ID"]]), str(r[h["옵션ID"]])] = 1
     for f in _growth(settle, aid, "입출고-배송비", monday) if ids else []:
         for h, rows in _sheets(f):
