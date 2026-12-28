@@ -72,8 +72,16 @@ evidence_sha = "a00db2f895af"
 
 [[manual]]
 file = "src/coupang_analytics/settlement_statement_deduct.py"
-sha = "625e5a2e2d3d"
+sha = "4000b95aacb5"
 why = "위탁정산서 계정 계산(Account)은 앱 정산 문맥(계정별 쿠팡 정산·상품별 월별·판매분석·셀독 계약 DB·판정표, 수백 MB)을 읽어야 해서 빈 폴더·가명 자료로 못 돎"
-checked = "12-22 준비 입력 3계정 고치기 전/뒤 준비 단계 실행 정상(검산 2/2) · 정산서 4장 G·E 같음·입금 완료/예정만 바뀜(36행 +16,162·42행 +57,505·24행 +74,564) · 정산 단계 결과 다른 칸 6개 = Q칸(완료·예정)뿐·회사 몫 변화 0·검산 5/5 · 계약별결과.json 같음"
+checked = "12-22 준비 입력 3계정 고치기 전/뒤 준비 단계 실행 정상(검산 2/2) · 정산서 4장 G·E 같음·입금 완료/예정만 바뀜(36행 +16,162·42행 +57,505·24행 +74,564) · 정산 단계 결과 다른 칸 6개 = Q칸(완료·예정)뿐·회사 몫 변화 0·검산 5/5 · 계약별결과.json 같음 · 함수 이동 뒤 2계정 다시 실행 = 다른 칸 0"
 evidence = "tests/port/statement/deduct_실행확인.md"
-evidence_sha = "7a9c0a880961"
+evidence_sha = "deec40e62573"
+
+[[manual]]
+file = "src/coupang_analytics/settlement_statement_account.py"
+sha = "2e1b3449c23e"
+why = "위탁정산서 계정 계산(Account)은 앱 정산 문맥(계정별 쿠팡 정산·상품별 월별·판매분석·셀독 계약 DB·판정표, 수백 MB)을 읽어야 해서 빈 폴더·가명 자료로 못 돎"
+checked = "12-22 준비 입력 3계정 고치기 전/뒤 준비 단계 실행 정상(검산 2/2) · 정산서 4장 G·E 같음·입금 완료/예정만 바뀜(36행 +16,162·42행 +57,505·24행 +74,564) · 정산 단계 결과 다른 칸 6개 = Q칸(완료·예정)뿐·회사 몫 변화 0·검산 5/5 · 계약별결과.json 같음 · 함수 이동 뒤 2계정 다시 실행 = 다른 칸 0"
+evidence = "tests/port/statement/deduct_실행확인.md"
+evidence_sha = "deec40e62573"

@@ -20,32 +20,8 @@ from coupang_analytics import settlement_managed_alloc as MA
 from coupang_analytics import settlement_statement_cfs as CFS
 from coupang_analytics.settlement_consignor_month_cost import reg_month, reg_rows
 from coupang_analytics.settlement_statement_account import (
-    AD, BI, COMP, LOGI, MILK, OWN, REL, SAVER, STS, SVC, AccountBase, ad_files, late_final_notes, milk_months, milk_rows, month_add, num, ratio)
-
-
-def pre_pays(line_info: list) -> Counter:
-    """(판매 방식, 판매 시작 달) → 체결일 전에 끝난 지급 줄(PRE_YM · 관리 몫 0 · D-471) 정산금액 합(D-486)."""
-    out: Counter = Counter()
-    for _st, ch, ym, pay, _rel, _parts, row in line_info:
-        if ym == CS.PRE_YM and row is not None:
-            out[(ch, str(row[3])[:7])] += pay
-    return out
-
-
-def split_ratio(mset: dict, ch: str, ym: str, S: float, pre: Counter) -> float:
-    """입금 나눔 비율(D-486 (가)) — 그 (방식, 달) 관리 정산금 ÷ (전체 정산금 − 체결일 전에 끝난 줄 지급대상) · 그 줄은 관리 몫 0 이라
-    분모에 남기면 체결일 뒤 줄에 덜 나뉘어 잔액이 '지급일 미정'으로 감. 분모 0 이하 = 빼지 않은 비율(ratio) + 확인 필요(pre_short).
-    공제 비율(ratio · line_ratio)은 그대로(G 영향 없음)."""
-    m, a = mset.get((ch, ym), (0.0, 0.0))
-    den = a - pre.get((ch, ym), 0.0)
-    return ratio(mset, ch, ym, S) if ym == CS.PRE_YM or not a or round(den) <= 0 else m / den
-
-
-def pre_short(mset: dict, pre: Counter) -> list[str]:
-    """체결일 전에 끝난 줄 지급대상이 그 (방식, 달) 전체 정산금 이상인데 관리 정산금이 있는 달 = 확인 필요 사유(D-486 · 분모를 안 줄임)."""
-    return [f"확인 필요 — {ch} {ym} 체결일 전에 끝난 지급 줄 {p:,.0f}원 ≥ 그 달 전체 정산금 {mset[(ch, ym)][1]:,.0f}원 · 입금 나눔 비율 분모를 안 줄임(D-486)"
-            for (ch, ym), p in sorted(pre.items())
-            if (ch, ym) in mset and round(mset[(ch, ym)][1]) and round(mset[(ch, ym)][0]) and round(mset[(ch, ym)][1] - p) <= 0]
+    AD, BI, COMP, LOGI, MILK, OWN, REL, SAVER, STS, SVC, AccountBase, ad_files, late_final_notes, milk_months, milk_rows, month_add, num, pre_pays,
+    pre_short, ratio, split_ratio)
 
 
 def status_split(line_info: list, gen: dict, mset: dict, settle_m: float, rates: dict, S: float, exact: dict | None = None):
