@@ -311,9 +311,19 @@ class WingBrowser:
             raise ProxyConfigurationError(
                 "자격증명 프록시 사용 중 PROXY_ALLOW_AUTH=False 입니다."
             )
+        self._proxy_cdp = self._attach_proxy_auth(self.page)
 
+    def proxy_auth_for(self, page):
+        """다른 탭에도 같은 프록시 인증을 붙인다(T-214 측정 rank_probe 의 새 탭 IP 확인 · 탭을 닫기 전에 detach).
+        인증 프록시가 아니면 None. 첫 탭은 __enter__ 에서 _maybe_setup_proxy_auth 가 붙인다(그 흐름은 그대로)."""
+        if self._proxy_user is None:
+            return None
+        return self._attach_proxy_auth(page)
+
+    def _attach_proxy_auth(self, page):
+        """page 에 CDP Fetch 프록시 인증 세션을 붙여 돌려준다(Proxy challenge 에만 자격증명 · 그 밖 요청은 그대로 통과)."""
         user, pw = self._proxy_user, self._proxy_pass or ""
-        cdp = self.context.new_cdp_session(self.page)
+        cdp = self.context.new_cdp_session(page)
         cdp.send("Fetch.enable", {"handleAuthRequests": True, "patterns": [{"urlPattern": "*"}]})
 
         def _on_auth(params):
@@ -354,7 +364,7 @@ class WingBrowser:
 
         cdp.on("Fetch.authRequired", _on_auth)
         cdp.on("Fetch.requestPaused", _on_paused)
-        self._proxy_cdp = cdp
+        return cdp
 
     # ── 창 숨김/표시 (실행 중 위치 이동 — headless 아님, Akamai 통과 유지) ──
     def _set_bounds(self, bounds: dict) -> None:

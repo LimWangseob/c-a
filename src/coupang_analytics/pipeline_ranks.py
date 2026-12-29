@@ -18,6 +18,7 @@ from . import human_mouse
 from . import memory_log as ML
 from . import proxy_blocklist
 from . import proxy_pool
+from . import rank_probe   # T-214 측정(로그만 · D-487 후보 · 원인 판정까지)
 from . import rank_schedule
 from .browser import WingBrowser
 from .kw_recommend import rank_label
@@ -330,6 +331,7 @@ class _SemiState:
     dead_streak: int = 0        # 성공 없이 이어진 IP 불량 수(_DEAD_STREAK_STOP 이면 ③ 마침)
     gave_up: bool = False       # IP 불량이 너무 이어져 ③ 을 마침(새 IP 로 더 돌지 않음)
     unfilled: list = field(default_factory=list)   # 끝날 때 남은 빈 칸 (사업자, 상품, 키워드)
+    probe: rank_probe.Session = field(default_factory=rank_probe.off)   # T-214 측정(세션마다 새로 · 로그만)
 
 
 # 끝난 ③ 순위의 요약(UI 완료 문구·도구가 읽음 — 빈 칸이 남으면 '완료' 대신 ⚠·2026-10-13). run_stages 가 시작 때 비움.
@@ -350,7 +352,9 @@ def _track_ranks_semi(wb, path, log, should_stop, date_label: str | None = None,
 
     def _run_semi(browser, egress) -> bool:
         st.halted, st.halt_reason, st.miss_streak = False, "", 0   # 새 egress → 이어서(누적 카운터·미룬 키워드 유지)
+        st.probe = rank_probe.Session(browser, log)   # T-214: 세션 시작 Chrome 판
         _semi_browser_prep(browser)
+        st.probe.check("홈")                          # T-214: 홈 로드 직후 _abck 상태
         if not RP._connection_down(browser) and not RP._search_box_present(browser) and _semi_on_dead(st, browser, "", log):
             return not st.gave_up and not should_stop()   # 검색 전에 IP 불량 판정 → 키워드 소모 없이 새 IP(D-090)
         while not should_stop():
@@ -359,6 +363,7 @@ def _track_ranks_semi(wb, path, log, should_stop, date_label: str | None = None,
                 break
             if not _semi_next_pass(st, wb, date_label, on_pass, log):
                 break
+        st.probe.after_block(st.halted and st.halt_reason in ("block", _DEAD_BLOCK) and not should_stop(), egress)
         return st.halted and not should_stop() and not st.gave_up   # 차단 중단 → drive_rank 가 새 egress 로 이어서
 
     proxy_down = drive_rank(offscreen=False, run_once=_run_semi, log=log, should_stop=should_stop,
@@ -573,10 +578,13 @@ def _semi_search_one(st: _SemiState, browser, kw, should_stop, log):
     RP._interruptible_sleep(pause, should_stop)   # 다 치고 잠깐 멈춤(중지 반응 유지)
     if should_stop() or st.halted:
         return None, False, True
+    st.probe.before_enter()              # T-214: 세션 첫 Enter 직전 _abck 상태(멈춤 뒤·제출 앞)
     st.submitted += 1
+    st.probe.submitted()                 # T-214: 세션 안 검색 순번
     st.resubmits += bool(RP._submit_search(browser, kw))   # 앱이 Enter(제출) — 검색이 출발 안 했을 때만 버튼/폼(이중요청 방지)
     st.measured_any = True               # 실제 검색 발생 → 다음 키워드는 '검색 사이' 간격 적용
     pg, blocked = RP._wait_results_loaded(browser, kw, should_stop, config.RANK_SEMI_AUTO_WAIT_SEC)
+    st.probe.after_result(pg is not None)   # T-214: 세션 첫 검색 결과(통과·차단·미로딩) 뒤 _abck 상태
     return pg, blocked, False
 
 

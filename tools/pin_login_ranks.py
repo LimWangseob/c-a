@@ -11,6 +11,7 @@
 """
 
 from pin_login_ranks_common import _FakeWing  # noqa: E402
+import verify_rank_probe_offline as T214  # noqa: E402  (T-214 측정 검증 — 핀이 화면 함수를 바꾸기 전에 실제 함수를 잡아 둠)
 import os
 import tempfile
 from pathlib import Path
@@ -94,6 +95,7 @@ def main() -> int:
         for k, v in saved.items():   # 순위 config 원복(다른 검증 오염 방지 — 별 프로세스지만 방어적)
             setattr(config, k, v)
         PR.random = _orig_random
+    T214.main()   # T-214 A 실측판(rank_probe): 측정 켬/끔 동작 같음·쿠키 값 안 남김(D-487 후보 · 원인 판정까지)
     print("=" * 60)
     print("  [완료] 핀 테스트 모두 통과")
     print("=" * 60)

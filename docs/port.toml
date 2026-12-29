@@ -85,3 +85,28 @@ why = "위탁정산서 계정 계산(Account)은 앱 정산 문맥(계정별 쿠
 checked = "12-22 준비 입력 3계정 고치기 전/뒤 준비 단계 실행 정상(검산 2/2) · 정산서 4장 G·E 같음·입금 완료/예정만 바뀜(36행 +16,162·42행 +57,505·24행 +74,564) · 정산 단계 결과 다른 칸 6개 = Q칸(완료·예정)뿐·회사 몫 변화 0·검산 5/5 · 계약별결과.json 같음 · 함수 이동 뒤 2계정 다시 실행 = 다른 칸 0"
 evidence = "tests/port/statement/deduct_실행확인.md"
 evidence_sha = "deec40e62573"
+
+[[manual]]
+file = "src/coupang_analytics/rank_probe.py"
+sha = "80f9c50d1a8b"
+why = "실제 Chrome·CDP·쿠팡 검색 화면·프록시 인증이 있어야 도는 순위 화면 조작 코드라 빈 폴더·가명 자료로 못 돎"
+checked = "12-29 노트북 라이브: 순위 반자동 3검색(프록시·45~75s·시크릿 창) [T214] 홈·엔터전·결과 줄 정상·쿠키 값 없음·요약 차단 0 · 차단 뒤 새 탭 IP 다시 확인 = 같음·탭 닫힘 · 오프라인 켬/끔 91건 같음"
+evidence = "tests/port/rank/probe_실행확인.md"
+evidence_sha = "7fb09eeca5e6"
+
+[[manual]]
+file = "src/coupang_analytics/pipeline_ranks.py"
+sha = "ec54d42f01b1"
+why = "실제 Chrome·CDP·쿠팡 검색 화면·프록시 인증이 있어야 도는 순위 화면 조작 코드라 빈 폴더·가명 자료로 못 돎"
+checked = "12-29 노트북 라이브: 순위 반자동 3검색(프록시·45~75s·시크릿 창) [T214] 홈·엔터전·결과 줄 정상·쿠키 값 없음·요약 차단 0 · 차단 뒤 새 탭 IP 다시 확인 = 같음·탭 닫힘 · 오프라인 켬/끔 91건 같음"
+evidence = "tests/port/rank/probe_실행확인.md"
+evidence_sha = "7fb09eeca5e6"
+
+[[manual]]
+file = "src/coupang_analytics/browser.py"
+sha = "b36f6b292076"
+why = "실제 Chrome·CDP·쿠팡 검색 화면·프록시 인증이 있어야 도는 순위 화면 조작 코드라 빈 폴더·가명 자료로 못 돎"
+checked = "12-29 노트북 라이브: 순위 반자동 3검색(프록시·45~75s·시크릿 창) [T214] 홈·엔터전·결과 줄 정상·쿠키 값 없음·요약 차단 0 · 차단 뒤 새 탭 IP 다시 확인 = 같음·탭 닫힘 · 오프라인 켬/끔 91건 같음"
+evidence = "tests/port/rank/probe_실행확인.md"
+evidence_sha = "7fb09eeca5e6"
+
