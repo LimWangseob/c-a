@@ -493,3 +493,4 @@
 - D-490 A [SETTLEMENT_VID_ANY_NAME_MANAGED] 정산서 관리 판정 = VID 의 판매 기록 이름 중 하나라도 관리 상품명이면 관리(통합판매현황 D-488 과 같은 규칙) (2026-12-30, R303)
 - D-491 A [SELDOC_ITEM_PRICE_INPUT] 셀독 품목 표 빈 단가·수량 = 입력 칸 → 금액·합계 수식 (2026-12-30, R304)
 - D-492 A [SELDOC_FILE_PER_CONTRACTOR] 셀독 정산서 = 계약자마다 파일 1개(요약+계약별 시트) (2026-12-30, R304) · 참고 D-491
+- D-493 A [GATE_FAST_COMMIT_PUSH] 커밋 = 영향 시험만 · 전체 = 푸시 1번 (2026-12-30, R304)

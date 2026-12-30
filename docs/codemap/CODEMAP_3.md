@@ -642,6 +642,7 @@
 | output/_통제_261118_재개준비/윙화면_sg0141n/_s/top_products.py | 36 | 0 | 0 |  |  |
 | output/_통제_261119_T96/v5_같은달RG원문.py | 114 | 0 | 0 | T-96 ② — 검산2 n4 V4 위에 '같은 categoryId 의 같은 달 로켓그로스 원문 비율(다른 계정 포함 · 이미 끝난 정산주기만)' 출처를 더해 215칸 회귀 포함 시험. | same_month_rg(x, m, strict); predict(d, v) |
 | output/_통제_261119_T96/w7_줄나누기_후보.py | 37 | 0 | 0 | WBpeak RG 물류비 줄 나누기 후보 시험: A 현행(전 기간 비율 하나) · B 줄 판매 달의 by_m 비율 · 기준 = FIFO(원문 정산주기 비용 · w5). |  |
+| research/batch_261229/reconcile_batch.py | 511 | 0 | 2 | 배치 결과 폴더 하나의 위탁정산서(consignor) ↔ 셀독 정산서(seldoc) 누락·파일 수 대조 — 조사용(읽기만 · 원본·앱 코드 안 고침). | load_json(p); read_table(ws); read_total(path); signed_in(path); perf(path); classify_inner(folder, aids); read_month_jsons(folder); read_seldoc(path) 외 9 |
 | research/ledger_count/a_gap_by_account.py | 50 | 0 | 0 | 셀독 매출 현황 A — 일별 합 vs 쿠팡 월 합계 차이를 계정별로 나눔(읽기만 · 2026-12-30 소유자 질문). | main(scripts, src, ym) |
 | research/ledger_count/compare_roster.py | 43 | 0 | 6 | 결과 파일 계정목록(managed_counts) ↔ 지금 관리대장 비교(읽기만 · 2026-12-30 소유자 질문). | main(path) |
 | research/ledger_count/count_ledger.py | 86 | 0 | 6 | 관리대장 계정·상품 개수 세기(읽기만 · 2026-12-30 소유자 질문). | main() |
@@ -665,7 +666,7 @@
 | research/t224/migrate.py | 145 | 0 | 2 | T-224 1회 변환(조사용) — 별건 신규계약자 정산(근거 폴더 상수·행설정·결과)을 앱 입력 폴더로 옮긴다. | ymd(v); statement(s) |
 | research/t224/probe_3cases/lines_diff.py | 68 | 0 | 0 | 조사용(T-224 · 12-28 36·42·24행) — 옛·새 정산서의 '관리 상품 입금 내역' 줄을 (지급일·판매 기간·방식·비율·상태)로 맞대어 | lines(p); main() |
 | research/t224/probe_3cases/rg_net_check.py | 35 | 0 | 1 | 조사용(T-224 · 12-28 36행) — 로켓그로스 주정산 '판매수수료' 파일의 '정산대상액'이 수수료를 이미 뺀 값인지 줄마다 센다. | main() |
-| src/coupang_analytics/__init__.py | 1 | 628 | 0 | coupang-analytics: 쿠팡 윙 판매통계 수집 + 검색 순위 추적. |  |
+| src/coupang_analytics/__init__.py | 1 | 629 | 0 | coupang-analytics: 쿠팡 윙 판매통계 수집 + 검색 순위 추적. |  |
 | src/coupang_analytics/account_suspend.py | 129 | 10 | 1 | 계정 정지(승인 반려) 감지 → 관리대장 계정아이디 칸 취소선 표기(가역) — 소유자 2026-11-11. | mark_suspended(account_id, vendor_code, out_dir, now); clear_suspended(account_id, out_dir); suspended_ids(out_dir); struck_accounts(rows, strike_grid); apply_strikes(client, sheet, rows, struck_now, unstrike, out_dir, log, dry_run) |
 | src/coupang_analytics/app_process.py | 315 | 33 | 3 | 앱·정산 프로그램 프로세스 제어 — D-010(소유자 2026-10-09). | settlement_watch_cmd(parent_pid, since, manual); start_settlement_watch(log, since, manual); transfer_login_cmd(retry, file); settle_login_cmd(account_id); start_settle_login(log, account_id); transfer_settle_cmd(parent_pid); start_transfer_settle(log, parent_pid); start_transfer_login(log, retry, file) 외 9 |
 | src/coupang_analytics/appconfig.py | 67 | 75 | 1 | 설정을 **프로젝트 루트의 config.json(보존 폴더)** 에 저장·관리 — 레지스트리(QSettings) 대체/병행. | load(); save(cfg); get(key, default); set(key, value); update(items); ensure_exists() |
@@ -701,4 +702,3 @@
 | src/coupang_analytics/input_list.py | 764 | 105 | 4 | 입력 분석용 엑셀 파싱 (계정·상품·옵션 계층). | class Option; class Product[display_title]; class Account[label]; class InputList; account_labels(rows); read_xlsx_rows(path); class PwCandidate; parse_password_candidates(rows) 외 11 |
 | src/coupang_analytics/kw_ai.py | 344 | 11 | 1 | AI 기반 키워드 앵커 추출 + 관련성·쇼핑성 판정 (OpenAI ChatGPT). | class KeywordAIError; analyze_product(title, api_key, model, n); generate_keywords(title, use, identities, attributes, api_key, model, n); judge_keywords(title, candidates, api_key, model, use, core, identities); select_keywords(title, candidates_info, use, core, identities, n, api_key, model); recommend_title(current_title, keywords, brand, api_key, model) |
 | src/coupang_analytics/kw_metrics.py | 43 | 11 | 2 | 키워드의 쿠팡 1페이지 경쟁 지표. | class KeywordCompetition[rocket_ratio]; page1_competition(browser, keyword) |
-| src/coupang_analytics/kw_recommend.py | 441 | 12 | 7 | 키워드 추천/선정 — AI 용도·핵심(core) + AI 조합생성 + 핵심/연관 판정 + 핵심 밀착 선정. | class KeywordRec; class TrackKeyword; comp_from_idx(comp_idx); select_keywords_light(title, naver, ai_key, n, browser, log, exclude); recommend(seed_keyword, naver, browser, top_n); recommend_from_title(title, naver, browser, ai_key, top_n); rank_label(rank); keyword_in_title(keyword, title) 외 2 |
