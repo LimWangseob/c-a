@@ -3,9 +3,11 @@
 3계층(designs/CODE_HEALTH_PLAN.md §단계1):
   1) pre-commit  : **메모리 백업**(`sync_memory.py --stage`=외부 .claude 메모리를 docs/memory/ 로 미러링·스테이징,
                    세션·PC 바뀌어도 손실 방지) + **4묶음 알림**(코드 변경인데 DECISIONS.md 없으면 경고·비차단)
-                   + 스테이징된 .py 문법 컴파일 + `run_checks.py --quick --skip-if-passed`(빠른 것 전부·같은 내용 통과 기록 있으면 건너뜀).
+                   + 스테이징된 .py 문법 컴파일 + `run_checks.py --impact --skip-if-passed`(커밋될 변경에 걸린 검사만 · 문서만 =
+                   문서 검사만 · 분석 못 하면 빠른 것 전부 · 같은 내용 통과 기록 있으면 건너뜀 · D-493 · tools/gate_select.py).
   2) pre-push    : **메모리 백업**(`sync_memory.py --stage` + 미커밋 메모리 변경이면 자동 커밋=push 때에도 손실 방지)
-                   + `run_checks.py --skip-if-passed=push`(오프라인 게이트 전부·올라갈 커밋 내용 전체 통과 기록 있으면 건너뜀) + `check_complexity.py`(MI 회귀 차단·괴물함수 경고).
+                   + `run_checks.py --skip-if-passed=push`(오프라인 게이트 전부 = 전체는 여기서 1번 · 올라갈 커밋 내용 전체 통과 기록
+                   있으면 건너뜀 · research/ 미추적은 기록 무효 사유 아님 D-493 ②) + `check_complexity.py`(MI 회귀 차단·괴물함수 경고).
 
 훅 본문은 이 파일이 유일 출처(SSOT)다. 새 PC/재설치:
     python tools/install_hooks.py            # 설치(.git/hooks/ 에 기록)
@@ -40,13 +42,14 @@ dec=$(git diff --cached --name-only -- docs/DECISIONS.md)
 if [ -n "$code" ] && [ -z "$dec" ]; then
   echo "⚠ [4묶음] 코드 변경인데 docs/DECISIONS.md 갱신이 없습니다 — 확정사항이면 DECISIONS.md·designs/DESIGN.md·메모리도 이 커밋에 담으세요(commit-with-design-and-memory)."
 fi
-# ③ 회귀 게이트(빠른): 스테이징 .py 문법 + run_checks --quick.
+# ③ 회귀 게이트(커밋): 스테이징 .py 문법 + run_checks --impact(바뀐 파일에 걸린 검사만 · 문서만 = 문서 검사만 · D-493).
 files=$(git diff --cached --name-only --diff-filter=ACM -- '*.py')
 if [ -n "$files" ]; then
   python -m py_compile $files
 fi
 # 같은 내용이 이미 통과했으면(/session-close 게이트 등) 다시 돌리지 않음 — 내용이 다르면 그대로 검사(D-180).
-python tools/run_checks.py --quick --skip-if-passed
+# 전체(모든 검사)는 pre-push 에서 1번 — 영향 밖 회귀는 거기서 잡힘(D-493 ④).
+python tools/run_checks.py --impact --skip-if-passed
 """
 
 PRE_PUSH = f"""#!/bin/sh
@@ -95,7 +98,7 @@ def install() -> int:
         path.write_text(body, encoding="utf-8", newline="\n")
         path.chmod(0o755)
         print(f"  ✅ 설치: {path}")
-    print("완료 — 이제 커밋 시 빠른 검증, 푸시 시 전체+품질 게이트가 자동으로 돕니다.")
+    print("완료 — 이제 커밋 시 바뀐 파일에 걸린 검증(문서만 = 문서 검사), 푸시 시 전체+품질 게이트가 자동으로 돕니다.")
     print("(응급 우회: git commit --no-verify — 상시 사용 금지)")
     return 0
 

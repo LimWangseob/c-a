@@ -4,9 +4,10 @@
 (verify_offline [6]도 기본은 결정적 모킹 — 실 API는 VERIFY_REAL_API=1 옵트인).
 
     python tools/run_checks.py           # 전체 (pre-push)
-    python tools/run_checks.py --quick   # 빠른 (pre-commit, CHECKS 의 quick=False 항목[verify_offline] 제외)
+    python tools/run_checks.py --quick   # 빠른 (CHECKS 의 quick=False 항목 제외 · 커밋 훅은 아래 --impact)
     python tools/run_checks.py -j 1      # 한 번에 하나씩(예전 방식). 기본은 동시 3개(D-180)
-    python tools/run_checks.py --quick --skip-if-passed        # pre-commit: 같은 내용이 이미 통과했으면 건너뜀
+    python tools/run_checks.py --quick --skip-if-passed        # 같은 내용이 이미 통과했으면 건너뜀
+    python tools/run_checks.py --impact --skip-if-passed       # pre-commit: 커밋될 변경에 걸린 검사만(D-493 · gate_select.py)
     python tools/run_checks.py --skip-if-passed=push < refs    # pre-push: 올라갈 커밋 내용이 이미 전체 통과했으면 건너뜀
 
 통과하면 그때 작업 폴더 내용의 키를 기록한다(check_stamp.py). 건너뛰기는 내용이 한 글자라도 다르면 일어나지 않는다.
@@ -37,6 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_stamp  # noqa: E402
+import gate_select  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -84,6 +86,8 @@ CHECKS = [
     ("샵마인 비번↔관리대장 동기화(DPAPI·필드탐색·대조·되쓰기·비번 비노출)", "tools/verify_shopmine_sync_offline.py", True),
     ("계정 정지 감지→대장 취소선(판정·열·상태파일·백업 탭 없음·가역)", "tools/verify_account_suspend_offline.py", True),
     ("회귀 게이트 자체(동시 실행·통과 기록·PC 전체 1개·낮은 우선순위 D-377)", "tools/verify_run_checks_offline.py", True),
+    ("회귀 게이트 자체 2부(커밋 = 영향 시험만·문서만 = 문서 검사·research 미추적·푸시 전체 D-493)",
+     "tools/verify_run_checks_part2.py", True),
     ("옵션 분리 이력 = 같은 VID 블록만·미매칭 확인 필요·빈 칸 채움 VID 대조·키워드 0 로그·이력 바로잡기 도구(T-162)",
      "tools/verify_option_split_offline.py", True),
     ("앱 진행 로그창 탭별 표시(탭·작업·시작 줄·복사)", "tools/verify_ui_log_tabs_offline.py", True),
@@ -158,12 +162,13 @@ def times_path() -> Path:
 _TIMES_HEAD = ["시작", "작업폴더", "종류", "결과", "잠금대기초", "걸린초", "검사합계초", "검사수", "검사별초"]
 
 
-def _log_times(root: Path, quick: bool, outcome: str, waited: float, began: float, wall: float, results: list) -> None:
+def _log_times(root: Path, kind: str, outcome: str, waited: float, began: float, wall: float, results: list) -> None:
     """게이트 한 번 = 한 줄 · 시작 = 잠금을 얻고 검사를 시작한 시각(began = time.time() · 기다린 초는 잠금대기초 칸 ·
     시작+걸린초 = 끝). 못 쓰면 경고만 출력(게이트 결과는 그대로 · 조용히 넘기지 않음).
+    종류 = 빠른·전체·문서·영향(문서·영향 = 커밋 게이트 D-493).
     ⚠T-157(2026-11-25) 전 코드가 쓴 줄의 '시작' 칸에는 끝난 시각이 들어 있음(칸 이름·순서는 같음)."""
     p = times_path()
-    row = [time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(began)), str(root), "빠른" if quick else "전체", outcome,
+    row = [time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(began)), str(root), kind, outcome,
            f"{waited:.1f}", f"{wall:.1f}", f"{sum(r[2] for r in results):.1f}", str(len(results)),
            ";".join(f"{r[0]}={r[2]:.1f}" for r in results)]
     try:
@@ -226,11 +231,34 @@ def _report(name: str, ok: bool, dur: float, out: str) -> None:
         print("  " + "─" * 52)
 
 
+def _recent_secs() -> dict[str, float]:
+    """검사별 가장 최근 걸린 초(시간 기록 '검사별초' 칸) — 시작 순서용. 기록이 없거나 못 읽으면 빈 값(목록 순서 그대로)."""
+    try:
+        with times_path().open(encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.DictReader(f))
+    except (OSError, csv.Error):
+        return {}
+    secs: dict[str, float] = {}
+    for r in reversed(rows):
+        for part in (r.get("검사별초") or "").split(";"):
+            name, _, sec = part.rpartition("=")
+            if name and name not in secs:
+                try:
+                    secs[name] = float(sec)
+                except ValueError:
+                    pass
+    return secs
+
+
 def run_all(checks: list, jobs: int, root: Path | None = None) -> list[tuple[str, bool, float, str]]:
-    """checks 를 jobs 개씩 동시에 실행. 목록 앞(가장 오래 걸리는 시뮬레이션)부터 시작, 결과는 CHECKS 순서."""
+    """checks 를 jobs 개씩 동시에 실행. 최근 기록상 오래 걸린 것부터 시작(기록 없는 검사 = 맨 앞 · 같으면 목록 순서 ·
+    D-180 '가장 오래 걸리는 것부터'를 목록 위치 대신 실측으로 — 12-30 게이트 자체 검사 70~100초가 목록 끝이라 늦게 시작해
+    걸린 시간을 늘림 · D-493). 결과는 CHECKS 순서."""
     results: list = [None] * len(checks)
+    secs = _recent_secs()
+    order = sorted(range(len(checks)), key=lambda i: -secs.get(checks[i][0], float("inf")))
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
-        futs = {ex.submit(_run, name, script, root): i for i, (name, script, _) in enumerate(checks)}
+        futs = {ex.submit(_run, checks[i][0], checks[i][1], root): i for i in order}
         for f in as_completed(futs):
             i = futs[f]
             ok, dur, out = f.result()
@@ -251,6 +279,7 @@ def _already_passed(root: Path, mode: str | None, quick: bool) -> bool:
 def _args(argv: list[str] | None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="회귀 게이트")
     ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--impact", action="store_true", help="커밋될 변경에 걸린 검사만(문서만 = 문서 검사만 · D-493)")
     ap.add_argument("-j", "--jobs", type=int, default=DEFAULT_JOBS)
     ap.add_argument("--skip-if-passed", nargs="?", const="worktree", choices=["worktree", "push"], default=None)
     return ap.parse_args(argv)
@@ -264,22 +293,41 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _gate(a: argparse.Namespace, root: Path, waited: float = 0.0) -> int:
-    checks = [c for c in CHECKS if not a.quick or c[2]]
-    label = "빠른 검증(--quick)" if a.quick else "전체 검증"
-    if a.skip_if_passed and _already_passed(root, a.skip_if_passed, a.quick):
+    quick = a.quick or a.impact
+    kind = "빠른" if a.quick else "전체"
+    label = {"빠른": "빠른 검증(--quick)", "전체": "전체 검증"}[kind] if not a.impact else "커밋 검증(--impact)"
+    docs_ok, doc_lines, changed = True, [], []
+    if a.impact:                         # 문서 검사 = 건너뛰기와 상관없이 늘(키에 .md 가 없어 문서만 커밋은 건너뜀 · D-493 ①)
+        changed = gate_select.changes(root)
+        docs_ok, doc_lines = gate_select.doc_checks(root, changed)
+        for line in doc_lines:
+            print("  · " + line.replace("\n", "\n    "))
+        if not docs_ok:
+            print("  ❌ 문서 검사(줄 수 상한) 막힘")
+            _log_times(root, "문서", "실패", waited, time.time(), 0.0, [])
+            return 1
+    if a.skip_if_passed and _already_passed(root, a.skip_if_passed, quick):
         print(f"  ⏭ {label} 건너뜀 — 같은 내용이 이미 통과함(통과 기록: check_stamp · D-180)")
-        _log_times(root, a.quick, "건너뜀", waited, time.time(), 0.0, [])
+        _log_times(root, "영향" if a.impact else kind, "건너뜀", waited, time.time(), 0.0, [])
         return 0
     key = check_stamp.worktree_key(root)
+    checks = [c for c in CHECKS if not a.quick or c[2]]
+    if a.impact:                         # 커밋될 변경을 보고 고름(D-493 ①④ · 고른 까닭을 늘 출력)
+        pk = gate_select.pick(root, changed, CHECKS)
+        kind, checks = pk.kind, pk.checks
+        label = f"커밋 검증(--impact · {kind})"
     print("=" * 64)
     print(f"  회귀 게이트 — {label} ({len(checks)}종 · 동시 {max(1, a.jobs)}개)")
+    if a.impact:
+        for line in pk.notes:
+            print("  · " + line.replace("\n", "\n    "))
     print("=" * 64)
     began, started = time.time(), time.monotonic()
     results = run_all(checks, a.jobs, root)
     wall = time.monotonic() - started
     total = sum(d for _, _, d, _ in results)
     failed = [n for n, ok, _, _ in results if not ok]
-    _log_times(root, a.quick, "실패" if failed else "통과", waited, began, wall, results)
+    _log_times(root, kind, "실패" if failed else "통과", waited, began, wall, results)
     print("=" * 64)
     if failed:
         print(f"  ❌ 실패 {len(failed)}종: {', '.join(failed)}  (걸린 시간 {wall:.1f}s · 검사 합계 {total:.1f}s)")
@@ -287,8 +335,9 @@ def _gate(a: argparse.Namespace, root: Path, waited: float = 0.0) -> int:
         return 1
     print(f"  ✅ 전부 통과 ({len(results)}종, 걸린 시간 {wall:.1f}s · 검사 합계 {total:.1f}s)")
     print("=" * 64)
-    if key and key == check_stamp.worktree_key(root):   # 검사 도중 내용이 바뀌었으면 기록 안 함
-        check_stamp.record(root, key, a.quick)
+    # 기록 = 빠른·전체를 다 돌았을 때만(영향·문서 = 일부만 돌아 기록 안 함 → 푸시가 전체를 1번 돎 · D-493 ④)
+    if kind in ("빠른", "전체") and key and key == check_stamp.worktree_key(root):   # 검사 도중 바뀌었으면 기록 안 함
+        check_stamp.record(root, key, kind == "빠른")
     _warn_untracked(root)
     return 0
 

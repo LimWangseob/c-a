@@ -435,10 +435,10 @@ def s12_untracked_warn():
         RC.ROOT, RC.CHECKS = root, [("게이트", str(p), True)]
         try:
             (root / "plans").mkdir()
-            (root / "plans" / "계획.md").write_text("메모\n", encoding="utf-8")
+            (root / "plans" / "계획.txt").write_text("메모\n", encoding="utf-8")
             (root / "docs" / "memory" / "새메모.md").write_text("m2\n", encoding="utf-8")   # 키에서 빠지는 경로 = 경고 대상 아님
             rc, out = _main([])
-            assert rc == 0 and "git 에 안 올린 파일 1개" in out and "plans/계획.md" in out, out
+            assert rc == 0 and "git 에 안 올린 파일 1개" in out and "plans/계획.txt" in out, out
             assert "새메모.md" not in out, "키에서 빠지는 메모리 사본까지 경고함: " + out
             head = _git(root, "rev-parse", "HEAD")
             ref = f"refs/heads/master {head} refs/heads/master {'0' * 40}\n"
@@ -540,7 +540,7 @@ def _scenarios():
     s12_untracked_warn()
     s13_times_start()
     s14_racy_index()
-    print("회귀 게이트 자체(동시 실행·통과 기록·PC 하나만·우선순위) 오프라인 검증 통과")
+    print("회귀 게이트 자체(동시 실행·통과 기록·PC 하나만·우선순위) 오프라인 검증 통과 — 커밋 영향 고르기 = verify_run_checks_part2.py")
 
 
 if __name__ == "__main__":

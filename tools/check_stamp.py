@@ -4,6 +4,10 @@
 키에서 빼는 경로(EXCLUDE)는 검사 입력이 아닌 것만 둔다:
   - docs/memory : 훅이 커밋·푸시 때 자동으로 미러링하는 메모리 사본
   - .claude     : 로컬 Claude 설정·작업 폴더(git 추적 대상 아님)
+  - research/·모든 .md(KEY_DROP · 추적·미추적 모두 · D-493 보완 소유자 12-30 22:21 "모두 추천대로 진행해줘"):
+    검사가 입력으로 읽지 않음(12-30 원문 확인: CHECKS 47종·부품의 .md·docs/·designs/·research 언급 = 머리말·주석 근거
+    표기와 임시 폴더 시험 파일뿐 · 앱이 research 코드를 불러 쓰면 전역 훅이 막음). 문서·조사만 바뀐 커밋·푸시 = 코드 검사 0회.
+  그 밖의 미추적 파일은 그대로 키에 들어가 푸시 때 통과 기록을 못 쓴다(D-379 판정 유지 · 경고 출력).
 기록 파일 = `git rev-parse --git-path checks-pass.json`(작업 폴더마다 따로·git 추적 안 함).
 """
 from __future__ import annotations
@@ -16,6 +20,7 @@ import tempfile
 from pathlib import Path
 
 EXCLUDE = ("docs/memory", ".claude")
+KEY_DROP = ("research", ":(glob,icase)**/*.md")   # 키에서 빼는 검사 입력 아닌 문서·조사(위 머리말)
 _ZERO = "0" * 40
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -45,7 +50,7 @@ def _git_path(root: Path, name: str) -> Path:
 
 
 def _key(root: Path, fill: list[str]) -> str:
-    """임시 인덱스에 fill 명령으로 내용을 담고 EXCLUDE 를 뺀 트리 해시."""
+    """임시 인덱스에 fill 명령으로 내용을 담고 EXCLUDE·KEY_DROP 을 뺀 트리 해시(작업 폴더 키·커밋 키 똑같이)."""
     with tempfile.TemporaryDirectory() as d:
         idx = Path(d) / "index"
         real = _git_path(root, "index")
@@ -53,12 +58,12 @@ def _key(root: Path, fill: list[str]) -> str:
             shutil.copy2(real, idx)             # 파일 상태 캐시 재사용(빠름) · 시각 보존 = git 의 같은 초 수정 감지(racy) 유지(copyfile 은 놓침 · S14)
         env = {**clean_env(), "GIT_INDEX_FILE": str(idx)}
         _git(root, fill, env)
-        _git(root, ["rm", "-r", "--cached", "-q", "--ignore-unmatch", "--", *EXCLUDE], env)
+        _git(root, ["rm", "-r", "--cached", "-q", "--ignore-unmatch", "--", *EXCLUDE, *KEY_DROP], env)
         return _git(root, ["write-tree"], env)
 
 
 def worktree_key(root: Path) -> str | None:
-    """지금 작업 폴더 내용(무시 파일 제외·새 파일 포함)의 키. git 이 아니면 None."""
+    """지금 작업 폴더 내용(무시 파일 제외·새 파일 포함 · research/·.md 제외)의 키. git 이 아니면 None."""
     try:
         return _key(root, ["add", "-A", "--", ".", *[f":(exclude){p}" for p in EXCLUDE]])
     except (subprocess.CalledProcessError, OSError):
@@ -74,10 +79,10 @@ def commit_key(root: Path, rev: str) -> str | None:
 
 
 def untracked(root: Path) -> list[str]:
-    """키에 들어가지만 커밋에는 없는 파일 = git 에 안 올린(무시 목록에도 없는) 파일 · EXCLUDE 제외(D-379).
+    """키에 들어가지만 커밋에는 없는 파일 = git 에 안 올린(무시 목록에도 없는) 파일 · EXCLUDE·KEY_DROP 제외(D-379·D-493).
     있으면 작업 폴더 키 ≠ 커밋 키 → 푸시 때 통과 기록을 못 씀."""
     out = _git(root, ["ls-files", "-z", "--others", "--exclude-standard", "--", ".",   # -z = 한글 이름 그대로
-                      *[f":(exclude){p}" for p in EXCLUDE]])
+                      *[f":(exclude){p}" for p in EXCLUDE], ":(exclude)research", ":(exclude,glob,icase)**/*.md"])
     return [name for name in out.split("\0") if name]
 
 
