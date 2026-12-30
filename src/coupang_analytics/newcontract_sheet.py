@@ -75,21 +75,25 @@ def contract(ws, r, x, c, C):
         row("비고", x["비고"])
         ws.row_dimensions[r].height = SH._name_height(x["비고"], per_line=46)
     r += 1
-    put(ws, r, 1, 5, "품목", bold=True, color=SH.GRAY, border=SH.THIN, rows=len(c.items) + 1)
-    for c1, c2, t in ((6, 11, "품목"), (12, 16, "단가 (VAT 포함)"), (17, 20, "수량")):
-        put(ws, r, c1, c2, t, size=9, bold=True, color=SH.GRAY, fill=SH.LIGHT, align="center")
-    C["품목"], own, top = [], x.get("품목금액"), r + 1              # own = 단가 없이 상품별 계약금액만 적힌 계약서
-    if own:
-        ws.cell(r, 12).value = "계약금액 (VAT 포함)"
+    own = x.get("품목금액")                                         # own = 단가 없이 상품별 계약금액만 적힌 계약서
+    if not own:                                                     # 계약 품목 표 = 앱 셀독 정산서와 같은 표(빈 단가·수량 = 담당자 입력 → 금액·합계 수식 · 소유자 12-30)
+        r, C["품목"] = SH.item_table(ws, r, c.items)
+        for rr, name, _ in C["품목"]:
+            ws.row_dimensions[rr].height = SH._name_height(name or "", per_line=20)
+        C["계약금액"] = row("계약금액", c.amount, fmt=SH.WON_VAT, color=INPUT)
+    else:
+        put(ws, r, 1, 5, "품목", bold=True, color=SH.GRAY, border=SH.THIN, rows=len(c.items) + 1)
+        for c1, c2, t in ((6, 11, "품목"), (12, 16, "계약금액 (VAT 포함)"), (17, 20, "수량")):
+            put(ws, r, c1, c2, t, size=9, bold=True, color=SH.GRAY, fill=SH.LIGHT, align="center")
+        C["품목"], top = [], r + 1
         need(len(own) == len(c.items) and sum(own) == c.amount, f"{x['행']}행: 품목 계약금액 {own} ≠ 품목 수·계약금액 {c.amount}")
-    for name, price, qty in c.items:
-        r += 1
-        put(ws, r, 6, 11, name, border=SH.THIN)
-        put(ws, r, 12, 16, own[r - top] if own else "계약서에 없음" if price is None else price, fmt=SH.WON, color=INPUT if own else SH.BLACK, align="right", border=SH.THIN)
-        put(ws, r, 17, 20, "없음" if qty is None else qty, fmt=SH.EA, align="right", border=SH.THIN)
-        ws.row_dimensions[r].height = SH._name_height(name, per_line=24)
-        C["품목"].append((r, name, price))
-    C["계약금액"] = row("계약금액", f"=SUM(L{top}:L{r})" if own else c.amount, fmt=SH.WON_VAT, color=SH.BLACK if own else INPUT)
+        for name, price, qty in c.items:
+            r += 1
+            put(ws, r, 6, 11, name, border=SH.THIN)
+            put(ws, r, 12, 16, own[r - top], fmt=SH.WON, color=INPUT, align="right", border=SH.THIN)
+            put(ws, r, 17, 20, "없음" if qty is None else qty, fmt=SH.EA, align="right", border=SH.THIN)
+            ws.row_dimensions[r].height = SH._name_height(name, per_line=24)
+        C["계약금액"] = row("계약금액", f"=SUM(L{top}:L{r})", fmt=SH.WON_VAT, color=SH.BLACK)
     if x.get("목표"):
         C["목표률"] = row("목표수익률", x["목표"][2] / 100, fmt='0%"  (계약금액 대비)"', color=INPUT)
         profit = f"ROUND({C['계약금액']}*{C['목표률']},0)"
@@ -175,7 +179,7 @@ def goods(ws, r, x, pf, C):
             if len(hit) > 1:
                 hit = [k for k in hit if items[k - a]["글자"] in name]
             if len(hit) == 1:
-                ws.cell(rr, 12).value = f'=IF(ISNUMBER(O{hit[0]}),O{hit[0]},"계약서에 없음")'
+                ws.cell(rr, 11).value = f'=IF(ISNUMBER(O{hit[0]}),O{hit[0]},"계약서에 없음")'   # K = 품목 표 단가 칸(SH.ITEM_COLS)
     r = z + 1
     put(ws, r, 1, 20, f'=IF(SUM({C["상품금액"]})=SUM({C["판매금액"]}),"","상품별 = 쿠팡 판매분석 기준, 월별 = 쿠팡 정산 기준이라 합계가 조금 다를 수 있음")', size=8, color=SH.GRAY)
     return r + 2

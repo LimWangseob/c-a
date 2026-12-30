@@ -11,6 +11,7 @@ import math
 from pathlib import Path
 
 import openpyxl
+from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
 from coupang_analytics.settlement_seldoc_source import Contract, Perf, goal_total, reach
@@ -88,8 +89,32 @@ def _row(ws, r: int, label: str, value, *, fmt=None, bold=False) -> int:
     return r + 1
 
 
-def _none(v, fmt: str):
-    return (v, fmt) if v is not None else ("없음", None)
+INPUT, YELLOW = "1F4FD8", "FFF2CC"                                    # 담당자 입력 칸 = 파란 글씨 · 빈 동안 노란 바탕
+ITEM_COLS = ((6, 10, "품목"), (11, 13, "단가 (VAT 포함)"), (14, 15, "수량"), (16, 20, "금액 (단가 × 수량)"))
+
+
+def item_table(ws, r: int, items: list) -> tuple[int, list]:
+    """계약 품목 표(소유자 12-30) — 계약서에 없는 단가·수량(품목이 없으면 품목명도) = 빈 칸(파란 글씨 · 빈 동안 노란 바탕)
+    → 담당자가 넣으면 금액(단가 × 수량)·품목 합계 수식이 따라 바뀜. 계약금액은 계약서 금액 그대로(품목 합계로 안 바꿈).
+    반환 = (다음 행, [(행, 품목명, 단가)])."""
+    items = items or [(None, None, None)]
+    put(ws, r, 1, 5, "품목", bold=True, color=GRAY, border=THIN, rows=len(items) + 2)
+    for c1, c2, t in ITEM_COLS:
+        put(ws, r, c1, c2, t, size=9, bold=True, color=GRAY, fill=LIGHT, align="center")
+    top, out = r + 1, []
+    for k, (name, price, qty) in enumerate(items, top):
+        put(ws, k, 6, 10, name, color=BLACK if name is not None else INPUT, border=THIN)
+        put(ws, k, 11, 13, price, fmt=WON, color=BLACK if price is not None else INPUT, align="right", border=THIN)
+        put(ws, k, 14, 15, qty, fmt=EA, color=BLACK if qty is not None else INPUT, align="right", border=THIN)
+        put(ws, k, 16, 20, f'=IF(AND(ISNUMBER(K{k}),ISNUMBER(N{k})),ROUND(K{k}*N{k},0),"")', fmt=WON, align="right", border=THIN)
+        out.append((k, name, price))
+    end = top + len(items) - 1
+    for col in ("F", "K", "N"):                                         # 빈 입력 칸만 노란 바탕(채우면 사라짐 · 계약서 값 칸은 안 칠함)
+        ws.conditional_formatting.add(f"{col}{top}:{col}{end}", FormulaRule(formula=[f'ISBLANK({col}{top})'],   # 조건부 서식 바탕 = bgColor(fgColor 만 주면 엑셀이 안 칠함)
+                                                                                    fill=PatternFill("solid", start_color=YELLOW, end_color=YELLOW)))
+    put(ws, end + 1, 6, 15, "품목 합계", size=9, bold=True, color=GRAY, align="right", border=THIN)
+    put(ws, end + 1, 16, 20, f'=IF(COUNT(P{top}:P{end})=0,"",SUM(P{top}:P{end}))', fmt=WON, bold=True, align="right", border=THIN)
+    return end + 2, out
 
 
 def _goal_text(c: Contract) -> str:
@@ -107,18 +132,8 @@ def _contract(ws, r: int, c: Contract, note: str = "", invest: bool = False) -> 
     if note:                                                            # 판정표 '비고'(예: 상계 관계 · 소유자 11-24 '두 장 다')
         ws.row_dimensions[r].height = _name_height(note, per_line=40)
         r = _row(ws, r, "비고", note)
-    items = c.items or [("없음", None, None)]
-    put(ws, r, 1, 5, "품목", bold=True, color=GRAY, border=THIN, rows=len(items) + 1)
-    for c1, c2, t in ((6, 11, "품목"), (12, 16, "단가 (VAT 포함)"), (17, 20, "수량")):
-        put(ws, r, c1, c2, t, size=9, bold=True, color=GRAY, fill=LIGHT, align="center")
-    for k, (name, price, qty) in enumerate(items, 1):
-        put(ws, r + k, 6, 11, name, border=THIN)
-        pv, pf_ = _none(price, WON)
-        qv, qf = _none(qty, EA)
-        put(ws, r + k, 12, 16, pv, fmt=pf_, align="right", border=THIN)
-        put(ws, r + k, 17, 20, qv, fmt=qf, align="right", border=THIN)
-    r += len(items) + 1
-    r = _row(ws, r, "계약금액", c.amount, fmt=WON_VAT)
+    r, _ = item_table(ws, r, c.items)
+    r = _row(ws, r, "계약금액", c.amount, fmt=WON_VAT)                    # 계약금액 = 늘 계약서 금액(소유자 12-30 · 품목 합계로 안 바꿈)
     r = _row(ws, r, "약정 수익률 · 수익금" if invest else "목표수익률 · 목표수익금", _goal_text(c))
     return _row(ws, r, "약정 지급 총액" if invest else "목표 정산 총액", goal_total(c.amount, c.profit),
                 fmt=WON_INVEST if invest else WON_GOAL, bold=True)
