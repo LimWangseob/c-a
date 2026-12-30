@@ -666,7 +666,10 @@
 | research/t224/migrate.py | 145 | 0 | 2 | T-224 1회 변환(조사용) — 별건 신규계약자 정산(근거 폴더 상수·행설정·결과)을 앱 입력 폴더로 옮긴다. | ymd(v); statement(s) |
 | research/t224/probe_3cases/lines_diff.py | 68 | 0 | 0 | 조사용(T-224 · 12-28 36·42·24행) — 옛·새 정산서의 '관리 상품 입금 내역' 줄을 (지급일·판매 기간·방식·비율·상태)로 맞대어 | lines(p); main() |
 | research/t224/probe_3cases/rg_net_check.py | 35 | 0 | 1 | 조사용(T-224 · 12-28 36행) — 로켓그로스 주정산 '판매수수료' 파일의 '정산대상액'이 수수료를 이미 뺀 값인지 줄마다 센다. | main() |
-| src/coupang_analytics/__init__.py | 1 | 629 | 0 | coupang-analytics: 쿠팡 윙 판매통계 수집 + 검색 순위 추적. |  |
+| research/t231/compare.py | 95 | 0 | 0 | T-231 셀독 전·후 대조 — 인자: <배치 원본 폴더> <전 출력> <후 출력> <보고 md>. | lines(res); cells(p); files(res) |
+| research/t231/map_diff.py | 15 | 0 | 0 | T-231 두 사업자_대응표 대조 — 인자: 옛 csv 새 csv. 계정ID 기준 사업자·대표자 다름·한쪽에만 있음. | load(p) |
+| research/t231/rerun_seldoc.py | 48 | 0 | 3 | T-231 셀독 단계 다시 돌리기 — 12-29 배치 입력(_seldoc_입력.json) 그대로 · 경로만 이 PC 사본으로 바꿈. |  |
+| src/coupang_analytics/__init__.py | 1 | 630 | 0 | coupang-analytics: 쿠팡 윙 판매통계 수집 + 검색 순위 추적. |  |
 | src/coupang_analytics/account_suspend.py | 129 | 10 | 1 | 계정 정지(승인 반려) 감지 → 관리대장 계정아이디 칸 취소선 표기(가역) — 소유자 2026-11-11. | mark_suspended(account_id, vendor_code, out_dir, now); clear_suspended(account_id, out_dir); suspended_ids(out_dir); struck_accounts(rows, strike_grid); apply_strikes(client, sheet, rows, struck_now, unstrike, out_dir, log, dry_run) |
 | src/coupang_analytics/app_process.py | 315 | 33 | 3 | 앱·정산 프로그램 프로세스 제어 — D-010(소유자 2026-10-09). | settlement_watch_cmd(parent_pid, since, manual); start_settlement_watch(log, since, manual); transfer_login_cmd(retry, file); settle_login_cmd(account_id); start_settle_login(log, account_id); transfer_settle_cmd(parent_pid); start_transfer_settle(log, parent_pid); start_transfer_login(log, retry, file) 외 9 |
 | src/coupang_analytics/appconfig.py | 67 | 75 | 1 | 설정을 **프로젝트 루트의 config.json(보존 폴더)** 에 저장·관리 — 레지스트리(QSettings) 대체/병행. | load(); save(cfg); get(key, default); set(key, value); update(items); ensure_exists() |
@@ -699,6 +702,3 @@
 | src/coupang_analytics/holiday_source.py | 100 | 12 | 1 | 공휴일 실 소스 — 한국천문연구원 특일정보 API(data.go.kr `getRestDeInfo`). SSOT=designs/SETTLEMENT_MODULE.md §2. | class HolidayApiError; parse_rest_days(payload, year); make_fetch(service_key, http_get, timeout); fetch_from_store(store, **kw) |
 | src/coupang_analytics/human_mouse.py | 158 | 3 | 1 | 사람처럼 마우스 이동·스크롤·호버를 **실제 브라우저 입력**으로 재현(위조 아님, 실제 Input 이벤트). | human_move(page, x, y); human_scroll(page, bursts); approach_search(page); browse_serp(page) |
 | src/coupang_analytics/human_typing.py | 194 | 2 | 1 | 사람처럼 한 글자씩 실제 키보드로 입력 — 붙여넣기(비신뢰 input) 대신 **신뢰 키이벤트**. | human_key_delay(); type_focused(page, text, jamo, delay) |
-| src/coupang_analytics/input_list.py | 764 | 105 | 4 | 입력 분석용 엑셀 파싱 (계정·상품·옵션 계층). | class Option; class Product[display_title]; class Account[label]; class InputList; account_labels(rows); read_xlsx_rows(path); class PwCandidate; parse_password_candidates(rows) 외 11 |
-| src/coupang_analytics/kw_ai.py | 344 | 11 | 1 | AI 기반 키워드 앵커 추출 + 관련성·쇼핑성 판정 (OpenAI ChatGPT). | class KeywordAIError; analyze_product(title, api_key, model, n); generate_keywords(title, use, identities, attributes, api_key, model, n); judge_keywords(title, candidates, api_key, model, use, core, identities); select_keywords(title, candidates_info, use, core, identities, n, api_key, model); recommend_title(current_title, keywords, brand, api_key, model) |
-| src/coupang_analytics/kw_metrics.py | 43 | 11 | 2 | 키워드의 쿠팡 1페이지 경쟁 지표. | class KeywordCompetition[rocket_ratio]; page1_competition(browser, keyword) |
