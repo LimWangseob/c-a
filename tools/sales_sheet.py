@@ -3,8 +3,9 @@
 앱 야간 실행과 같은 함수(`workbook_sales.refresh_sales_sheet` · designs/SALES_SUMMARY.md). 원본 입력은 고치지 않는다.
 입력 폴더 = 쿠팡데이타분석_통계.xlsx · 판매분석_일별/ · 판매분석_기간/ (있으면 상품정보_일별/ · _상품ID_전체.json) ·
 기준.json {"오늘": "YYYY-MM-DD", "갱신": "YYYY-MM-DD HH:MM"}(기준 전일 = 오늘 − 1 · 머리말 갱신 시각).
-앱이 시트를 그리지 않으면(판매 기록 못 읽음 · ① 상품 수 검산 ⑥ 관리대장 밖 매출 ≠ B − A · D-489) 이유를 알리고 멈춘다(결과 파일 안 만듦).
-검산 = 상세 전체 합계 = 계정 소계 합(날마다) · 관리대장 밖 등록상품ID 수 = 상품 등록 수 − 관리 상품을 등록상품ID로 센 수.
+앱이 시트를 그리지 않으면(판매 기록 못 읽음) 이유를 알리고 멈춘다(결과 파일 안 만듦).
+검산 = 상세 전체 합계 = 계정 소계 합(날마다) · 관리대장 밖 등록상품ID 수 = 상품 등록 수 − 관리 상품을 등록상품ID로 센 수 ·
+앱의 상품 수 검산(밖 + 섞인 몫 매출 = 직접 관리 − 관리대장 · D-489)이 '검산 실패'를 적지 않음. 하나라도 틀리면 결과 파일 안 만듦.
 
     python tools/sales_sheet.py --input <입력 폴더> --output <결과 폴더>
 """
@@ -53,12 +54,14 @@ def _checks(rows: list) -> tuple[list, list]:
     total = rows[next(i for i in range(head, len(rows)) if rows[i][0] == "전체 합계") + 1]
     subs = [(rows[i][0], rows[i + 1]) for i in range(head, len(rows)) if str(rows[i][1] or "").startswith("소계")]
     bad = [rows[head][d] for d in days if (_num(total[d]) or 0) != sum(_num(s[d]) or 0 for _a, s in subs)]
-    line = {r[0]: str(r[1]) for r in rows[:head] if r[0] in ("관리 상품 수", "상품 등록 수", "그중 관리대장 밖")}
+    line = {r[0]: str(r[1]) for r in rows[:head] if r[0] in ("관리 상품 수", "상품 등록 수", "그중 관리대장 밖", "관리 상품과 섞인 몫")}
     a_ids = _count(A_IDS, line.get("관리 상품 수", ""))
     b_ids, out = (_count(NUM, line.get(k, "")) for k in ("상품 등록 수", "그중 관리대장 밖"))
     same = a_ids is not None and b_ids is not None and out == b_ids - a_ids
     checks = [("상세 전체 합계 금액 = 계정 소계 금액 합(날마다 · 미수집 계정 빼고)", f"{len(days)}일 · 계정 {len(subs)} · 다른 날 {bad}", not bad),
-              ("관리대장 밖 등록상품ID 수 = 상품 등록 수 − 관리 상품을 등록상품ID로 센 수", f"{out} = {b_ids} − {a_ids}", same)]
+              ("관리대장 밖 등록상품ID 수 = 상품 등록 수 − 관리 상품을 등록상품ID로 센 수", f"{out} = {b_ids} − {a_ids}", same),
+              ("앱 상품 수 검산(밖 + 섞인 몫 매출 = 직접 관리 − 관리대장) 통과", line.get("관리 상품과 섞인 몫", "줄 없음"),
+               "관리 상품과 섞인 몫" in line and not line["관리 상품과 섞인 몫"].startswith("검산 실패"))]
     return checks, [(a, s[days[0]]) for a, s in subs]
 
 

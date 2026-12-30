@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+from dataclasses import replace
 from datetime import date
 
 from pathlib import Path
@@ -56,7 +57,7 @@ def t14_renamed_day():
     print("[T14] 관리 상품 범위 — 같은 상품명으로 한 번이라도 관리 상품에 든 VID 는 쿠팡 상품명이 바뀐 날에도 셈(D-488)")
     with tempfile.TemporaryDirectory() as d:
         # v1 = 블록 VID · s1 = 같은 등록상품(I1) 다른 옵션 — 10-12 = 이름 같음, 10-13·10-14 = 쿠팡 상품명이 잠깐 바뀜(취소 포함)
-        # n1 = 같은 등록상품이지만 관리 상품명을 쓴 적 없음(D-380 범위 밖 그대로 · 매출 0 — 매출이 있으면 ⑥ 검산에서 멈춤 = T15)
+        # n1 = 같은 등록상품이지만 관리 상품명을 쓴 적 없음(D-380 범위 밖 그대로 · 매출이 있으면 '섞인 몫' 줄 = T15)
         # o1 = 위탁자 본인 상품(등록상품 다름)
         SH.record(d, "a1", "2026-10-12", "2026-10-12", {"v1": _m("v1", "상품A", 100, "I1"), "s1": _m("s1", "상품A", 1000, "I1"),
                                                         "n1": _m("n1", "다른이름", 0, "I1")})
@@ -95,33 +96,57 @@ def _counts_fixture():
     return mine, every, per
 
 
+def _summary(wb) -> dict:
+    cells = [list(r) for r in wb.wb[WS.SALES_SHEET].iter_rows(values_only=True)]
+    return {r[0]: r[1] for r in cells if r[0] in ("관리 상품 수", "상품 등록 수", "그중 관리대장 밖", "관리 상품과 섞인 몫")}
+
+
 def t15_product_counts():
-    print("[T15] ① 상품 수 새 기준 — A 판매 발생 = 쿠팡 상품 묶음 · B·밖 = 등록상품ID · 밖 매출 = B − A · 다르면 멈춤(D-489)")
+    print("[T15] ① 상품 수 새 기준 — A 판매 발생 = 쿠팡 상품 묶음 · B·밖·섞인 몫 = 등록상품ID · 밖 + 섞임 = B − A · 틀리면 "
+          "상품 수 줄만 '검산 실패'(D-489)")
     mine, every, per = _counts_fixture()
     ids = SS.inventory_ids((every, per))
-    c = SD.product_counts(mine, every, ids, 2, date(2026, 12, 1), date(2026, 12, 2))
+    s, e = date(2026, 12, 1), date(2026, 12, 2)
+    c = SD.product_counts(mine, every, ids, 2, s, e)
     # A 묶음: 캠핑테이블 {v1·v2·v3}(v1 이 '새이름'과 이음) 18,000 · 보호대 {v4·v7·v6}(월 합계 이름 '보호대 리뉴얼'로 이음) 3,000 = 2
     # A ID: I1·I2·I3·I4·I6·I7 = 6 중 매출 5 · B: + I9·I8·J1·VID:y2 = 10 중 매출 7 · 밖 4 중 매출 2 = 7,000 + 4,000
     assert (c.a_sold, c.a_ids, c.a_ids_sold) == (2, 6, 5), c
     assert (c.b_accounts, c.b_ids, c.b_sold) == (2, 10, 7), c
-    assert (c.out_ids, c.out_sold, c.out_amount) == (4, 2, 11000), c
-    assert SD.sold_groups(mine[0], {}, date(2026, 12, 1), date(2026, 12, 2)) == 3, "월 합계 이름 없으면 보호대 둘로 나뉨"
+    assert (c.out_ids, c.out_sold, c.out_amount, c.mixed_ids, c.error) == (4, 2, 11000, 0, ""), c
+    assert SD.sold_groups(mine[0], {}, s, e) == 3, "월 합계 이름 없으면 보호대 둘로 나뉨"
     every["a1"]["2026-12-02"]["옵션"]["z1"] = {"상품": "다른이름", "판매금액": 500, "등록상품ID": "I1"}   # 관리 I1 에 관리 밖 옵션
-    try:
-        SD.product_counts(mine, every, SS.inventory_ids((every, per)), 2, date(2026, 12, 1), date(2026, 12, 2))
-        raise AssertionError("관리·관리 밖 옵션이 섞인 등록상품ID = 멈춰야 함")
-    except SD.ScaleError as exc:
-        assert "관리대장 밖 매출 합 11,000 ≠ B − A 11,500" in str(exc) and "a1 I1 관리 10,000 · 전체 10,500" in str(exc), exc
-    with tempfile.TemporaryDirectory() as d:                               # 시트 = 그리지 않음(지난 시트 유지)·❌ 로그
-        SH.record(d, "a1", "2026-12-01", "2026-12-01", {"v1": _m("v1", "상품A", 1000, "I1")})
+    every["a1"]["2026-12-02"]["옵션"]["z2"] = {"상품": "다른이름2", "판매금액": 0, "등록상품ID": "I4"}    # 판매 0 섞임
+    m = SD.product_counts(mine, every, SS.inventory_ids((every, per)), 2, s, e)
+    assert (m.out_ids, m.out_amount, m.mixed_ids, m.mixed_sold, m.mixed_amount, m.error) == (4, 11000, 2, 1, 500, ""), m
+    assert m.a_ids == 6 and m.b_ids == 10, "섞인 ID = A·B 에 1개씩(밖 아님)"
+    mine[0]["a1"]["2026-12-02"]["옵션"].pop("v1")                           # 같은 VID 가 어떤 날만 관리(D-488 전 모양)
+    every["a1"]["2026-12-02"]["옵션"]["v1"]["판매금액"] = 300
+    bad = SD.product_counts(mine, every, SS.inventory_ids((every, per)), 2, s, e)
+    assert "밖 11,000 + 섞임 500 ≠ 직접 관리 − 관리대장 11,800원" in bad.error and "a1 I1 관리 10,000 · 전체 10,800" in bad.error, bad
+    with tempfile.TemporaryDirectory() as d:                               # 시트 = 섞인 몫 줄 · 4월~어제
+        SH.record(d, "a1", "2026-04-03", "2026-04-03", {"v1": _m("v1", "상품A", 1000, "I1"), "z1": _m("z1", "다른이름", 500, "I1"),
+                                                        "x1": _m("x1", "남의상품", 700, "I9")})
+        SH.record(d, "a1", "2026-12-01", "2026-12-01", {"v1": _m("v1", "상품A", 2000, "I1")})
         wb, logs = _wb(), []
-        WS.refresh_sales_sheet(wb, d, log=logs.append, today=date(2026, 12, 2))
-        before = wb.wb[WS.SALES_SHEET]
-        SH.record(d, "a1", "2026-12-01", "2026-12-01", {"v1": _m("v1", "상품A", 1000, "I1"), "z1": _m("z1", "다른이름", 500, "I1")})
         msg = WS.refresh_sales_sheet(wb, d, log=logs.append, today=date(2026, 12, 2))
-    assert msg.startswith("[통합판매현황] ❌ 상품 수 검산 실패 — 지난 시트 유지") and wb.wb[WS.SALES_SHEET] is before, msg
-    assert any("❌" in x for x in logs), logs
-    ok("A 판매 발생 2(같은 이름·같은 VID·월 합계 이름으로 묶음) · ID 6/5 · B 10/7 · 밖 4/2·11,000 = B − A · 기간 밖 제외 · 섞인 ID = 멈춤·지난 시트 유지")
+        got = _summary(wb)
+        assert got["그중 관리대장 밖"] == "1개 · 판매 발생 1 · 매출 700원 (04.01~12.01 · 관리 상품이 하나도 안 든 등록상품ID)", got
+        assert got["관리 상품과 섞인 몫"] == ("1개 · 판매 발생 1 · 매출 500원 (04.01~12.01 · 관리 상품이 든 등록상품ID 안의 관리 밖 옵션 · "
+                                            "밖 + 섞인 몫 = 직접 관리 − 관리대장)"), got
+        assert got["상품 등록 수"].startswith("2개 (04.01~12.01 ") and "❌" not in msg and not any("❌" in x for x in logs), (got, msg)
+        orig = SD.product_counts                                            # 검산 실패 = 상품 수 줄만 · 매출 줄은 새로 그림
+        try:
+            SD.product_counts = lambda *a: replace(orig(*a), error="밖 1 + 섞임 0 ≠ 직접 관리 − 관리대장 2원 (시험)")
+            SH.record(d, "a1", "2026-12-01", "2026-12-01", {"v1": _m("v1", "상품A", 3000, "I1")})
+            msg = WS.refresh_sales_sheet(wb, d, log=logs.append, today=date(2026, 12, 2))
+        finally:
+            SD.product_counts = orig
+        got = _summary(wb)
+    assert got["그중 관리대장 밖"] == got["관리 상품과 섞인 몫"] == "검산 실패 — 밖 1 + 섞임 0 ≠ 직접 관리 − 관리대장 2원 (시험)", got
+    assert _day_amounts(wb, 1) == [3000] and msg.endswith(" · ❌ 상품 수 검산 실패"), (msg, _day_amounts(wb, 1))
+    assert any(x.strip().startswith("[통합판매현황] ❌ 상품 수 검산 실패 — 상품 수 줄에 '검산 실패' 표시") for x in logs), logs
+    ok("A 판매 발생 2 · ID 6/5 · B 10/7 · 밖 4/2·11,000 · 섞인 몫 2개(판매 1·500원) = A·B 안 · 밖 + 섞임 = B − A · "
+       "같은 VID 어떤 날만 관리 = 검산 실패 문구 · 시트 = 4월~어제·섞인 몫 줄 · 검산 실패 = 두 줄만 '검산 실패'·매출 새로 그림·❌ 로그")
 
 
 def main() -> int:

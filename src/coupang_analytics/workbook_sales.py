@@ -104,12 +104,10 @@ def refresh_sales_sheet(owb, out_dir="output", log=None, today: date | None = No
     all_d, all_p = ({a: r for a, r in raw.items() if a in managed} for raw in (daily, periods))   # 결과 계정 전체(D-130·D-132)
     daily, periods = (sales_summary.scope(daily, seen, listings, related),
                       sales_summary.scope(periods, seen, listings, related))
-    try:                                                                    # D-489: 이번 달 1일~어제 상품 수
-        scale = sales_dashboard.product_counts((daily, periods), all_d, ids, len(labels), yesterday.replace(day=1), yesterday)
-    except sales_dashboard.ScaleError as exc:                              # ⑥ 관리대장 밖 매출 ≠ B − A = 그리지 않음
-        msg = f"[통합판매현황] ❌ 상품 수 검산 실패 — 지난 시트 유지 · {exc}"
-        log(f"  {msg}")
-        return msg
+    scale = sales_dashboard.product_counts((daily, periods), all_d, ids, len(labels), sales_dashboard.FIRST_DAY,
+                                           yesterday)                      # D-489: 4월~어제 상품 수
+    if scale.error:                                                         # 검산 실패 = 상품 수 줄에만 적음(매출 줄은 그림)
+        log(f"  [통합판매현황] ❌ 상품 수 검산 실패 — 상품 수 줄에 '검산 실패' 표시 · {scale.error}")
     summary = sales_summary.build(daily, labels, yesterday)
     board = sales_dashboard.build(daily, periods, labels, yesterday)
     board.managed, board.scale = managed_counts(owb), scale
@@ -120,7 +118,8 @@ def refresh_sales_sheet(owb, out_dir="output", log=None, today: date | None = No
     q, a = day.total[key]
     month = board.kpis[2]
     msg = (f"[통합판매현황] 갱신(관리 상품 기준) — 전일 {yesterday:%m.%d} {q:,}개·{a:,}원 · 이번 달 누계 "
-           f"{month.amount:,}원 · 계정 {len(day.accounts)}개(전일 미수집 {day.missing[key]})")
+           f"{month.amount:,}원 · 계정 {len(day.accounts)}개(전일 미수집 {day.missing[key]})"
+           + (" · ❌ 상품 수 검산 실패" if scale.error else ""))
     log(f"  {msg}")
     return msg
 

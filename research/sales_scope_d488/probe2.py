@@ -1,4 +1,4 @@
-"""D-489 조사 — 새 상품 세는 기준(sales_dashboard.product_counts)을 실자료로 계산(읽기만). 옛 범위(D-488 전)·새 범위 둘 다.
+"""D-489 조사 — 새 상품 세는 기준(섞인 몫 포함)(sales_dashboard.product_counts)을 실자료로 계산(읽기만). 옛 범위(D-488 전)·새 범위 둘 다.
 
 사용: python probe2.py <output 폴더> <시작 YYYY-MM-DD> <끝 YYYY-MM-DD> [ids 출처: all|periods]
 """
@@ -34,10 +34,22 @@ def main() -> None:
     every = {a: r for a, r in daily.items() if a in man}
     for name, m in (("옛 범위", man), ("새 범위", SS.ever_managed((daily, per), man, lst, rel))):
         mine = (SS.scope(daily, m, lst, rel), SS.scope(per, m, lst, rel))
-        try:
-            print(name, asdict(SD.product_counts(mine, every, ids, len(labels), s, e)))
-        except SD.ScaleError as exc:
-            print(name, "멈춤:", exc)
+        c = SD.product_counts(mine, every, ids, len(labels), s, e)
+        print(name, asdict(c))
+        if name == "새 범위":
+            _mixed(mine, every, ids, s, e)
+
+
+def _mixed(mine, every, ids, s, e) -> None:
+    """섞인 등록상품ID 목록(계정·ID·관리 밖 옵션 매출) — D-489 ③ 섞인 몫 줄 확인."""
+    ao, bo = SD._opt_sums(mine[0], ids, s, e), SD._opt_sums(every, ids, s, e)
+    a = SD._by_id(ao)
+    got: dict = {}
+    for (aid, pid, v), w in bo.items():
+        if (aid, pid) in a and (aid, pid, v) not in ao:
+            got.setdefault((aid, pid), []).append((v, w))
+    for k, opts in sorted(got.items()):
+        print("  섞임", k, "관리 밖 옵션", len(opts), "매출", sum(w for _v, w in opts))
 
 
 if __name__ == "__main__":

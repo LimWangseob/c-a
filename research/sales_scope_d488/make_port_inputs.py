@@ -1,7 +1,8 @@
-"""이식 시험 입력 만들기(한 번) — tools/sales_sheet.py 용 입력 폴더 3개(기본 · 다른 계정 · 섞인 등록상품ID) · 가명 자료.
+"""이식 시험 입력 만들기(한 번) — tools/sales_sheet.py 용 입력 폴더 4개(기본 · 다른 계정 · 섞인 등록상품ID · 판매기록 손상) · 가명 자료.
 
-사용: python make_port_inputs.py <tests/port/sales_sheet 폴더> <설정 json>
-설정 json = {"폴더 이름": {"오늘", "갱신", "계정": [{"사업자", "ID", "블록": [VID…], "일별": {날짜: {VID: [이름, 금액, 등록상품ID]}}}]}}
+사용: python make_port_inputs.py <tests/port/sales_sheet 폴더> <설정 json> [만들 폴더 이름,…]
+설정 json = {"폴더 이름": {"오늘", "갱신", "계정": [{"사업자", "ID", "블록": [VID…], "일별": {날짜: {VID: [이름, 금액, 등록상품ID]}}}],
+            "깨짐": [판매분석_일별 아래 파일…](선택 · 그 파일을 JSON 이 아닌 글로 덮어씀 = 망가진 입력)}}
 """
 from __future__ import annotations
 
@@ -30,11 +31,16 @@ def make(folder: Path, spec: dict) -> None:
     wb.apply_style()
     wb.save(folder / "쿠팡데이타분석_통계.xlsx")
     (folder / "기준.json").write_text(json.dumps({"오늘": spec["오늘"], "갱신": spec["갱신"]}, ensure_ascii=False), encoding="utf-8")
+    for rel in spec.get("깨짐") or []:
+        (folder / "판매분석_일별" / rel).write_text("{깨짐", encoding="utf-8")
 
 
 def main() -> None:
     root, spec = Path(sys.argv[1]), json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+    only = set(sys.argv[3].split(",")) if len(sys.argv) > 3 else set(spec)
     for name, s in spec.items():
+        if name not in only:
+            continue
         make(root / name / "input", s)
         print(name, "만듦")
 

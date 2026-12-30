@@ -107,7 +107,8 @@ def _kpis(ws, r, d) -> int:
 
 def _scale_rows(ws, r, d) -> int:
     """① 맨 위 — [셀독 관리 상품] 관리 계정 수 · 관리 상품 수(계정목록 · 판매 발생) · 누적 매출금액 → [위탁자 직접 관리 상품]
-    계정 수 · 상품 등록 수(등록상품ID) · 그중 관리대장 밖 · 누적 매출금액(D-489 · 상품 수 = 이번 달 1일~어제). 마지막 행 반환."""
+    계정 수 · 상품 등록 수(등록상품ID) · 그중 관리대장 밖 · 관리 상품과 섞인 몫 · 누적 매출금액(D-489 · 상품 수 = 4월~어제).
+    마지막 행 반환."""
     if not d.managed:
         return r
     r += 1
@@ -153,16 +154,21 @@ def _cum_text(d, amount, gaps) -> str:
 
 
 def _own_lines(ws, r, d) -> int:
-    """위탁자 직접 관리 상품(관리 상품 포함) 4줄 — 결과 계정 전체 상품·등록상품ID 단위(D-130·D-489). 관리대장 밖 = 관리 상품이
-    하나도 안 든 등록상품ID(매출 = B − A 검산 통과 값). A 상품 수와 단위가 달라 서로 빼지 않음."""
+    """위탁자 직접 관리 상품(관리 상품 포함) 5줄 — 결과 계정 전체 상품·등록상품ID 단위(D-130·D-489). 관리대장 밖 = 관리 상품이
+    하나도 안 든 등록상품ID · 섞임 = 관리 상품이 든 등록상품ID 안의 관리 밖 옵션 몫(밖 + 섞임 = B − A). 검산 실패면 두 줄에
+    '검산 실패'(소유자 ② · 매출 줄은 그대로). A 상품 수와 단위가 달라 서로 빼지 않음."""
     c = d.scale
     r += 1
     _span(ws, r, 1, DASH_COLS, "위탁자 직접 관리 상품(관리 상품 포함) — 쿠팡 판매분석 기준", bold=True, fill=_FILL_HEAD, box=True)
     r = _line(ws, r, "계정 수", f"{c.b_accounts:,}개 (통합판매현황에 줄이 있는 계정 · 자료가 빠진 계정 포함)")
     r = _line(ws, r, "상품 등록 수", f"{c.b_ids:,}개 ({_cspan(c)} 판매분석 일별 기록에 나온 등록상품ID · 판매 0 포함 · "
                                      f"판매 발생 {c.b_sold:,})")
-    r = _line(ws, r, "그중 관리대장 밖", f"{c.out_ids:,}개 · 판매 발생 {c.out_sold:,} · 매출 {c.out_amount:,}원 ({_cspan(c)} · "
-                                         "관리 상품이 하나도 안 든 등록상품ID)")
+    bad = f"검산 실패 — {c.error}" if c.error else ""
+    r = _line(ws, r, "그중 관리대장 밖", bad or f"{c.out_ids:,}개 · 판매 발생 {c.out_sold:,} · 매출 {c.out_amount:,}원 "
+                                              f"({_cspan(c)} · 관리 상품이 하나도 안 든 등록상품ID)")
+    r = _line(ws, r, "관리 상품과 섞인 몫", bad or f"{c.mixed_ids:,}개 · 판매 발생 {c.mixed_sold:,} · 매출 {c.mixed_amount:,}원 "
+                                                f"({_cspan(c)} · 관리 상품이 든 등록상품ID 안의 관리 밖 옵션 · "
+                                                "밖 + 섞인 몫 = 직접 관리 − 관리대장)")
     return _line(ws, r, "누적 매출금액", _cum_text(d, *d.own_cum))
 
 

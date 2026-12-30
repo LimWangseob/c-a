@@ -71,8 +71,9 @@ class Dashboard:
 
 @dataclass
 class Scale:
-    """① 상품 수(D-489 · 소유자 2026-12-30) — 같은 기간 일별 기록(판매 0 포함). A = 관리 상품 · B = 결과 계정 전체 상품 ·
-    밖 = B 중 관리 상품이 하나도 안 든 등록상품ID. A(쿠팡 상품 묶음)와 B(등록상품ID)는 단위가 달라 서로 빼지 않음."""
+    """① 상품 수(D-489 · 소유자 2026-12-30) — 4월~어제 일별 기록(판매 0 포함). A = 관리 상품 · B = 결과 계정 전체 상품 ·
+    밖 = B 중 관리 상품이 하나도 안 든 등록상품ID · 섞임 = 관리 상품이 든 등록상품ID 안의 관리 밖 옵션 몫.
+    A(쿠팡 상품 묶음)와 B(등록상품ID)는 단위가 달라 서로 빼지 않음. 검산 = 밖 + 섞임 매출 = B − A(틀리면 error)."""
     span: tuple               # (시작, 끝)
     a_sold: int               # A 판매 발생 = 매출 > 0 쿠팡 상품(같은 상품명이거나 같은 VID 로 이어진 것 = 1개)
     a_ids: int                # 비교용 — A 를 등록상품ID 로 센 수 · 그중 매출 > 0
@@ -80,13 +81,13 @@ class Scale:
     b_accounts: int           # 통합판매현황에 줄이 있는 계정(자료 빠진 계정 포함)
     b_ids: int                # B 등록상품ID 수 · 그중 매출 > 0
     b_sold: int
-    out_ids: int              # 관리대장 밖 등록상품ID 수 · 그중 매출 > 0 · 매출 합(= B − A)
+    out_ids: int              # 관리대장 밖 등록상품ID 수 · 그중 매출 > 0 · 매출 합
     out_sold: int
     out_amount: int
-
-
-class ScaleError(ValueError):
-    """관리대장 밖 매출 합 ≠ B − A(D-489 ⑥) — 한 등록상품ID 에 관리·관리 밖 옵션이 섞임 → 시트를 새로 그리지 않음."""
+    mixed_ids: int = 0        # 관리·관리 밖 옵션이 섞인 등록상품ID 수 · 그중 밖 옵션 매출 > 0 · 밖 옵션 매출 합
+    mixed_sold: int = 0
+    mixed_amount: int = 0
+    error: str = ""           # 검산 실패 문구(밖 + 섞임 ≠ B − A) — 상품 수 줄에만 적고 매출 줄은 그대로(소유자 ②)
 
 
 # ── 기간 ──────────────────────────────────────────────────────
@@ -242,20 +243,28 @@ def _month_received(day_recs: dict, per: dict | None, s: date, e: date) -> tuple
 def product_counts(mine: tuple, every: dict, ids: dict, accounts: int, s: date, e: date) -> Scale:
     """① 상품 수(D-489 · D-139 대체) — s~e 일별 기록(판매 0 포함). mine = (관리 상품 일별, 관리 상품 기간 저장)(scope 로 거른 것) ·
     every = 결과 계정 전체 일별 · ids = {계정ID: {VID: 등록상품ID}}(sales_summary.inventory_ids · 모르면 'VID:번호') ·
-    accounts = 통합판매현황에 줄이 있는 계정 수. 관리대장 밖 매출 합 ≠ B − A 면 ScaleError(그리지 않음 · 소유자 ⑥)."""
-    a, b = _id_sums(mine[0], ids, s, e), _id_sums(every, ids, s, e)
+    accounts = 통합판매현황에 줄이 있는 계정 수. 밖 + 섞임 매출 ≠ B − A 면 error 에 적음(시트는 그림 · 소유자 ②)."""
+    ao, bo = _opt_sums(mine[0], ids, s, e), _opt_sums(every, ids, s, e)
+    a, b = _by_id(ao), _by_id(bo)
     out = {k: w for k, w in b.items() if k not in a}
-    if sum(out.values()) != sum(b.values()) - sum(a.values()):
-        mixed = [f"{aid} {pid} 관리 {a[(aid, pid)]:,} · 전체 {b.get((aid, pid), 0):,}"
-                 for aid, pid in sorted(a) if a[(aid, pid)] != b.get((aid, pid), 0)]
-        raise ScaleError(f"관리대장 밖 매출 합 {sum(out.values()):,} ≠ B − A {sum(b.values()) - sum(a.values()):,} "
-                         f"({s:%m.%d}~{e:%m.%d} · 관리·관리 밖 옵션이 섞인 등록상품ID {len(mixed)}개: {'; '.join(mixed[:3])})")
+    mixed: dict = {}
+    for (aid, pid, v), w in bo.items():
+        if (aid, pid) in a and (aid, pid, v) not in ao:
+            mixed[(aid, pid)] = mixed.get((aid, pid), 0) + w
+    error = ""
+    if sum(out.values()) + sum(mixed.values()) != sum(b.values()) - sum(a.values()):
+        odd = [f"{aid} {pid} 관리 {a[(aid, pid)]:,} · 전체 {b.get((aid, pid), 0):,}" for aid, pid in sorted(a)
+               if a[(aid, pid)] + mixed.get((aid, pid), 0) != b.get((aid, pid), 0)]
+        error = (f"밖 {sum(out.values()):,} + 섞임 {sum(mixed.values()):,} ≠ 직접 관리 − 관리대장 "
+                 f"{sum(b.values()) - sum(a.values()):,}원 ({s:%m.%d}~{e:%m.%d} · 맞지 않는 등록상품ID {len(odd)}개: "
+                 f"{'; '.join(odd[:3])})")
     return Scale((s, e), sold_groups(mine[0], mine[1], s, e), len(a), sum(w > 0 for w in a.values()), accounts,
-                 len(b), sum(w > 0 for w in b.values()), len(out), sum(w > 0 for w in out.values()), sum(out.values()))
+                 len(b), sum(w > 0 for w in b.values()), len(out), sum(w > 0 for w in out.values()), sum(out.values()),
+                 len(mixed), sum(w > 0 for w in mixed.values()), sum(mixed.values()), error)
 
 
-def _id_sums(daily: dict, ids: dict, s: date, e: date) -> dict:
-    """{(계정, 등록상품ID): s~e 일별 판매금액 합} — 기록에 나온 옵션 전부(판매 0 포함 · 같은 ID 의 그로스·판매자배송 = 1개)."""
+def _opt_sums(daily: dict, ids: dict, s: date, e: date) -> dict:
+    """{(계정, 등록상품ID, VID): s~e 일별 판매금액 합} — 기록에 나온 옵션 전부(판매 0 포함)."""
     out: dict = {}
     lo, hi = s.isoformat(), e.isoformat()
     for aid, recs in daily.items():
@@ -263,8 +272,16 @@ def _id_sums(daily: dict, ids: dict, s: date, e: date) -> dict:
         for day, r in recs.items():
             if lo <= day <= hi:
                 for v, o in (r.get("옵션") or {}).items():
-                    k = (aid, known.get(v) or f"VID:{v}")
+                    k = (aid, known.get(v) or f"VID:{v}", v)
                     out[k] = out.get(k, 0) + int(o.get("판매금액") or 0)
+    return out
+
+
+def _by_id(opts: dict) -> dict:
+    """{(계정, 등록상품ID): 금액} — 같은 ID 의 옵션(그로스·판매자배송 포함) = 1개."""
+    out: dict = {}
+    for (aid, pid, _v), w in opts.items():
+        out[(aid, pid)] = out.get((aid, pid), 0) + w
     return out
 
 

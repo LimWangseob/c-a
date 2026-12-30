@@ -124,10 +124,14 @@ input = "tests/port/sales_sheet/기본/input"
 name = "다른 계정(취소 음수·판매 0 옵션)"
 input = "tests/port/sales_sheet/다른_계정/input"
 
-[[feature.bad]]
-name = "관리·관리 밖 옵션이 섞인 등록상품ID(D-489 ⑥)"
+[[feature.case]]
+name = "관리·관리 밖 옵션이 섞인 등록상품ID(D-489 섞인 몫 줄)"
 input = "tests/port/sales_sheet/섞인_등록상품ID/input"
-reason = "관리대장 밖 매출"
+
+[[feature.bad]]
+name = "판매분석 일별 기록 손상(JSON 아님)"
+input = "tests/port/sales_sheet/판매기록_손상/input"
+reason = "판매 기록 읽기 실패"
 
 [[manual]]
 file = "tools/run_checks.py"
