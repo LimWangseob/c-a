@@ -112,9 +112,12 @@
 | output/_샘플_261115_위탁자정산서/_백업/표시변경전_261116/render_gsheet.py | 689 | 0 | 1 | 위탁자 정산서 3차 형식(정산서_시각샘플_261115.html) → 구글시트 그리기 (샘플용 · 저장소 밖). | col(x); tf(size, bold, color); cell(value, size, bold, color, bg, align, fmt, runs, wrap, valign, pad); amt(v, signed, size, bold, bg, color); class Page[row, spacer, height]; pending(d); head(pg, title, sub, who); h2(pg, title, small, x1) 외 18 |
 | output/_샘플_261118_고정형식정산서/_render_fixed_sample.py | 450 | 0 | 5 | D-343 고정 형식 샘플(코드 수정 전 · 승인용) — 기존 자료 json(읽기만) → 고정 형식 Page → HTML → Chrome PDF. | amt(v, **kw); common_key(name); fixed_common(d); fixed_sep(d); fixed_flow(d); p1_cards(d, L); p1_table(d, L); p1_common_box(d) 외 13 |
 | output/_설계_261119_셀독고객별시트/시안_생성.py | 370 | 0 | 0 | 셀독 계약자별 상품 현황 — 양식 시안 생성기(1단계 설계용 · 앱 코드 아님 · 읽기만). | jgz(p); pages(acc, kind); read_result(); read_account(acc); read_daily(acc, days); norm(t); cname(rep); build() 외 6 |
-| output/_셀독매출현황/scripts/monthly_sales.py | 279 | 2 | 6 | 셀독 매출 현황(내부 보고용) — 월별 산출. 별건(DECISIONS·STATE·T번호와 무관 · 소유자 2026-12-01). | basis_day(stats_path); pick_src(); months_upto(y, m); ledger_accounts(owb); compute(src, basis, target); span_text(m); month_label(m); gap_text(m) 외 3 |
+| output/_셀독매출현황/scripts/month_total.py | 241 | 1 | 1 | 셀독 매출 현황 — 쿠팡 월 합계 기준 보고용 파일(별건 · 소유자 2026-12-29 "쿠팡 월 합계 기준으로도 만들어줘"). | products(store, ym, accounts); sold_groups(day, per, ym); range_gap(raw, day, rec, span); total(prods, key); build(src, ym); write(d, path); main() |
+| output/_셀독매출현황/scripts/monthly_sales.py | 279 | 3 | 6 | 셀독 매출 현황(내부 보고용) — 월별 산출. 별건(DECISIONS·STATE·T번호와 무관 · 소유자 2026-12-01). | basis_day(stats_path); pick_src(); months_upto(y, m); ledger_accounts(owb); compute(src, basis, target); span_text(m); month_label(m); gap_text(m) 외 3 |
 | output/_셀독매출현황/scripts/photo_method.py | 149 | 0 | 1 | 셀독 매출 현황 — 옛 사진 표와 같은 방식(별건 · 소유자 2026-12-01 "11월도 사진과 같은 방식으로 산출해줘"). | account_month(src, aid, ym); run(src, ym); write(res, out_dir, tag); main() |
-| output/_셀독매출현황/scripts/report_month.py | 230 | 0 | 1 | 셀독 매출 현황 — 한 달 보고용 파일(별건 · 소유자 2026-12-01 "11월분은 파일로 생성해줘. 세부 내역도 추가시트에 | vid_to_pid(periods); products(store, ym, v2p, accounts); daily_totals(store, ym, accounts); ledger_products_per_account(owb); build(src, ym); write(d, path); main() |
+| output/_셀독매출현황/scripts/report_month.py | 230 | 2 | 1 | 셀독 매출 현황 — 한 달 보고용 파일(별건 · 소유자 2026-12-01 "11월분은 파일로 생성해줘. 세부 내역도 추가시트에 | vid_to_pid(periods); products(store, ym, v2p, accounts); daily_totals(store, ym, accounts); ledger_products_per_account(owb); build(src, ym); write(d, path); main() |
+| output/_셀독매출현황/scripts/sheet_month.py | 360 | 0 | 3 | 셀독 매출 현황 — 결과 구글시트 '통합판매현황'으로 만드는 한 달 보고용 파일(별건). | values(path); stats_values(path, sheet); stats_roster(path); num(x); read_board(rows, ym); aid_of(label); read_roster(rows); local_part(src, ym, b) 외 2 |
+| output/_셀독매출현황/scripts/stage_src.py | 76 | 0 | 0 | 운용 PC 변경분 zip + 받아 둔 기준본 → 매출 계산에 필요한 자료만 새 폴더에 모은다(별건 · 기준본·zip 은 읽기만). | wanted(rel); overlay(path, last, dest); main() |
 | output/_셀독매출현황/신규계약자정산_261209/근거/개수세기.py | 128 | 5 | 2 | 판 개수 세기 — 원가 개수의 범위를 '실지급' 계산과 똑같이 맞춤(소유자 12-23 17:21 "로직을 소스코드에 반영해야 함, 그래야 다음에 오류가 없음"). | path_of(s); pack(product, option); pid_map(daily, months); count(daily, months, inside, start); settled_qty(path); check(row, counted, before, settled, waiting); after(daily, months, inside, end); scope(row, cfg, result, signed, words) 외 1 |
 | output/_셀독매출현황/신규계약자정산_261209/근거/개수세기_시험.py | 26 | 1 | 1 | 개수세기 규칙 시험 — 12-23에 틀렸던 경우(관리대장에 없는 옵션 · 계약일 전날 판매 · 월 합계에만 있는 판매 · 묶음)를 그대로 재현. | stops(f, *a) |
 | output/_셀독매출현황/신규계약자정산_261209/근거/계약별계산.py | 156 | 0 | 10 | 신규계약자현황 43줄 — 계약별 상품군 계산(별건 · 앱 코드 수정 없음 · 읽기만). 앱 위탁정산서 계산(settlement_seldoc_groups.GroupAccount)을 그대로 부른다. | daily(ctx, aid, inside, since, vp); one(ctx, acct, aid, res); main() |
@@ -699,6 +702,3 @@
 | output/_시험_261116_장부DB/_4단계3/7계정/stats1103.py | 13 | 0 | 0 |  |  |
 | output/_시험_261116_장부DB/_4단계3/7계정/step1.py | 16 | 0 | 1 |  |  |
 | output/_시험_261116_장부DB/_4단계3/7계정/step2.py | 23 | 0 | 1 |  |  |
-| output/_시험_261116_장부DB/_4단계3/7계정/step3.py | 28 | 0 | 1 |  |  |
-| output/_시험_261116_장부DB/_4단계3/7계정/wt_sep.py | 13 | 0 | 0 |  |  |
-| output/_시험_261116_장부DB/_4단계3/compare_account.py | 98 | 0 | 0 | 4단계 2차 대조 — 계정 단위 값(광고·밀크런·서비스이용료·기타) 장부 ↔ 현행 코드(master). | cur_line_share(c, k, since, rat_get) |
