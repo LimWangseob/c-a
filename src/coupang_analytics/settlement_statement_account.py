@@ -337,7 +337,7 @@ class AccountBase:
         c, aid = self.ctx, self.aid
         self.sc, self.vids, self.mnames, self.marks = scope(c, aid)
         self.scope_check = SCOPE.source_checks(c.ranked.get(aid) or {}) if issued(self.sc) else []   # 못 정한 상품(금액 밖·표시)
-        self.vid_name = SCOPE.vid_names((c.daily, c.periods), aid)
+        self.vid_name = SCOPE.vid_all_names((c.daily, c.periods), aid)   # {VID: 판매 기록 이름 전부}(D-490)
         self.files = c.files.get(aid, [])
         self.opt2pid = SCOPE.option_products(self.files)   # 판매 줄 짝 — 출처 판정 준비(prepare)와 같은 함수(T-53)
         self.mpids = {pid for o, pid in self.opt2pid.items() if self.is_mv(o)} | {p for p, k in self.marks.items() if k == "관리"}
@@ -371,7 +371,8 @@ class AccountBase:
         return self.ctx.extras.get(self.aid, [])
 
     def is_mv(self, v: str) -> bool:
-        return v in self.vids or self.vid_name.get(v) in self.mnames or self.marks.get(self.opt2pid.get(v, "")) == "관리"
+        return (v in self.vids or bool(self.vid_name.get(v, set()) & self.mnames)
+                or self.marks.get(self.opt2pid.get(v, "")) == "관리")
 
     # ── 배송비 줄(옛 303~319) ──
     def _ships(self) -> None:

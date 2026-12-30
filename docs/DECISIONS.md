@@ -540,3 +540,13 @@
 - 버린 대안: (R301) 상품 수 기간 = 이번 달 1일~어제 + 밖 매출 ≠ B − A 면 시트 전체 멈춤 — 4~9월 섞인 등록상품ID(웰빙곳간 3 · 달봉 1)로 4월~ 누적이 매일 멈춰 기간을 줄였던 것 → R302 에서 섞인 몫 줄로 대체 · 검산 실패 때 시트 전체 멈춤(매출 숫자가 맞는데 상품 수 하나로 시트가 안 바뀜 · 소유자 ② 아님).
 - 영향 범위: D-139 SUPERSEDED(① 상품 수) · D-128 계정 수 줄 글 '(관리대장 계정)' 덧붙임 · D-130 직접 관리 줄 5줄(계정 수·상품 등록 수·그중 관리대장 밖·관리 상품과 섞인 몫·누적) · D-131 누적 매출 그대로 · '등록상품ID 모르는 옵션 N개 제외' 글 없어짐(VID 1개 = 1 로 셈) · 화면 숫자 바뀜.
 - 상태: ACTIVE · 운영 확인 전
+
+### D-490 [SETTLEMENT_VID_ANY_NAME_MANAGED] 정산서 관리 판정 = VID 의 판매 기록 이름 중 하나라도 관리 상품명이면 관리(통합판매현황 D-488 과 같은 규칙) (2026-12-30, R303)
+- 범위: 프로젝트:coupang-analytics(위탁정산서·위탁자 정산서·셀독 정산서의 관리 VID 판정 `is_mv` · 셀독 상품군 대장 계열 판정 `ledger_pids`)
+- 기한: 없음
+- 결정: 같은 상품명 조건(D-107) = VID 하나의 판매분석 일별·기간 기록 이름 **전부** 중 하나라도 관리 상품명(`ctx.listings`)이면 관리 VID. 옛 = 마지막으로 읽힌 이름 하나만 봐서 쿠팡 상품명이 바뀐 VID 를 통째로 뺌. 관리대장 VID·판정표('관리') 조건은 그대로.
+- 강제: 코드 = `settlement_statement_scope.vid_all_names` · `settlement_statement_account.AccountBase.vid_name`(= {VID: 이름 전부})·`is_mv` · `settlement_seldoc_groups.ledger_pids` · 시험 `tools/verify_settlement_statements_part4.py` test_d490_vid_any_name_managed(옛 코드 = is_mv False·함수 없음으로 실패 재현 · `ledger_pids` 도 직접 부름) · 이식 시험 '셀독 정산서'(`tools/seldoc_statements.py` = 입력 폴더 하나로 make 단계 · `tests/port/seldoc/` · 검산 = 만든 장 수·실적/입금 칸 = 위탁정산서 값)
+- 근거: 소유자 2026-12-30 13:41(통제 세션 전달) "질문 6. 정산서에도 통합판매현황과 같은 관리 상품 판정 규칙을 넣을까요? 추천 수용"(추천 = 같은 규칙 적용 · 금액 0 · 근거 글만 바뀜) · 후보(12-15 운용 사본 전 계정 판매 기록 · `research\sales_scope_d488\probe_settle2_output1.json`) = robincohs 96090136493(판매분석 9월 119,200 · 11월 107,000) · rladygks0221 96224209533(0원) 2개뿐 · robincohs 다시 계산(`tools/settlement_sample.py ab` · 정산집계_261222_132036 · basis 12-22 · issued 12-25 · `research\sales_scope_d488\settle_ab\전후.txt`·`settle_ab_R303\전후.txt`) = 옛 엑셀 위탁정산서 전부 같음 · 새 위탁자 정산서 9~12월 금액 칸 변화 0 · 바뀐 것 = '등록 비중' 근거 글 '옵션 관리 판정 5/6 → 6/6'·옵션 관리 false → true(그 등록상품 16392491361 이 다른 옵션으로 이미 관리 상품이라 금액 그대로).
+- 버린 대안: 현행 유지(통합판매현황과 판정 근거가 다름).
+- 영향 범위: D-107·D-488 보충(정산 쪽) · 금액 변화 0(12-15 사본 기준 · 다른 계정은 후보 없음).
+- 상태: ACTIVE · 운영 확인 전

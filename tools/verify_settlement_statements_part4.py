@@ -222,3 +222,25 @@ def test_d471_rg_paid_column() -> None:
     f2 = SF.parse_rg_fee([h2, [val[h] for h in h2]], account="가", period_start=date(2026, 5, 18), period_end=date(2026, 5, 24))
     assert f2.rows[0].paid is None
     print("test_d471_rg_paid_column OK")
+
+
+def test_d490_vid_any_name_managed():
+    """D-490(소유자 2026-12-30 13:41 '질문 6 … 추천 수용'): 정산서 관리 판정 is_mv = VID 의 판매 기록 이름 중 하나라도 관리 상품명이면
+    관리(통합판매현황 D-488 과 같은 규칙) — 옛 = 마지막으로 읽힌 이름 하나만 봐서 이름이 바뀐 VID 를 통째로 뺌(실측 robincohs 96090136493)."""
+    from types import SimpleNamespace
+    from coupang_analytics import settlement_statement_scope as SCOPE
+    from coupang_analytics.settlement_statement_account import AccountBase
+    daily = {"a1": {"2026-09-22": {"옵션": {"v9": {"상품": "와사비잎 추출물  PLUS MAX"}, "x1": {"상품": "남의 상품"}}},
+                    "2026-11-16": {"옵션": {"v9": {"상품": "와사비잎추출물 새 이름"}}}}}
+    stores = (daily, {})
+    assert SCOPE.vid_all_names(stores, "a1") == {"v9": {"와사비잎 추출물 PLUS MAX", "와사비잎추출물 새 이름"}, "x1": {"남의 상품"}}
+    assert SCOPE.vid_names(stores, "a1")["v9"] == "와사비잎추출물 새 이름", "마지막 이름 = 관리 상품명 아님(옛 판정이 빼던 경우)"
+    base = SimpleNamespace(vids={"v1"}, mnames={"와사비잎 추출물 PLUS MAX"}, marks={}, opt2pid={}, vid_name=SCOPE.vid_all_names(stores, "a1"))
+    assert AccountBase.is_mv(base, "v9"), "이름 중 하나라도 관리 상품명 = 관리"
+    assert AccountBase.is_mv(base, "v1") and not AccountBase.is_mv(base, "x1") and not AccountBase.is_mv(base, "모름")
+    # 셀독 상품군 대장 계열 판정(ledger_pids)도 같은 규칙 — 이름 바뀐 VID 의 등록상품 = 대장 계열(옛 = 마지막 이름만 · 집합이면 TypeError)
+    from coupang_analytics import settlement_seldoc_groups as G
+    ctx = SimpleNamespace(ledger={"a1": {"v1"}}, listings={"a1": base.mnames}, ranked={}, periods={})
+    got = G.ledger_pids(ctx, SimpleNamespace(aid="a1", vid_name=base.vid_name), {}, {"v1": "P1", "v9": "P9", "x1": "PX"}, {"P1", "P9", "PX"})
+    assert got == {"P1", "P9"}, got
+    print("test_d490_vid_any_name_managed OK")

@@ -24,7 +24,7 @@ from verify_settlement_statements_part3 import (  # noqa: E402
     test_t198_fixed_fee_month_old)
 from verify_settlement_statements_part4 import (  # noqa: E402
     test_d471_contract_cut, test_d471_month_pay_check, test_d471_month_statements, test_d471_payout_lines, test_d471_rg_paid_column, test_d471_sources,
-    test_d486_pre_line_out_of_ratio)
+    test_d486_pre_line_out_of_ratio, test_d490_vid_any_name_managed)
 from verify_settlement_statements_part5 import (  # noqa: E402
     test_d472_cut_by_product, test_d472_month_rules, test_d472_sources, test_d473_batch_keys, test_d473_contract_account,
     test_d473_contract_plan, test_d473_fav_unknown_hold, test_d473_statements_run, test_d475_fav_unknown_share, test_d475_share)
@@ -68,6 +68,7 @@ def main() -> int:
     test_d471_contract_cut()
     test_d471_payout_lines()
     test_d486_pre_line_out_of_ratio()
+    test_d490_vid_any_name_managed()
     test_d471_month_statements()
     test_d471_month_pay_check()
     test_d471_rg_paid_column()

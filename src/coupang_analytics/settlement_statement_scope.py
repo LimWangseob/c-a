@@ -116,6 +116,16 @@ def vid_names(stores, aid: str) -> dict:
             for v, o in (rec.get("옵션") or {}).items()}
 
 
+def vid_all_names(stores, aid: str) -> dict:
+    """{VID: 판매 기록에 나온 상품명 전부} — 한 번이라도 관리 상품명이면 관리(D-490 · 통합판매현황 D-488 과 같은 규칙)."""
+    out: dict = {}
+    for store in stores:
+        for rec in (store.get(aid) or {}).values():
+            for v, o in (rec.get("옵션") or {}).items():
+                out.setdefault(str(v), set()).add(sales_summary._listing(o))
+    return out
+
+
 COST_ONLY = "비용만 있는 등록상품(판매 줄 없음 · 상품조회·판매분석에 없음) — 출처 판정 전 · 금액 밖(D-244)"
 
 

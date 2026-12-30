@@ -140,3 +140,21 @@ why = "회귀 게이트 실행기 — 저장소 전체 시험 46종을 그 자�
 checked = "12-30 11:31 노트북 전체 게이트 46종 통과 · 새 줄 통합 판매현황 2부(D-488·D-489) 통과 1.4s · 실행기 동작 그대로(CHECKS 한 줄 추가)"
 evidence = "tests/port/sales_sheet/run_checks_실행확인.md"
 evidence_sha = "b8be5d5f6f68"
+
+[[feature]]
+name = "셀독 정산서"
+app = ["src/coupang_analytics", "tools/seldoc_statements.py"]
+command = ["{python}", "tools/seldoc_statements.py", "--input", "{input}", "--output", "{output}"]
+
+[[feature.case]]
+name = "기본(계약 1건 계정 + 상품군 정산서 4계약 계정 · 판매 없는 계약)"
+input = "tests/port/seldoc/기본/input"
+
+[[feature.case]]
+name = "보상·보류가 있는 한 계정"
+input = "tests/port/seldoc/보상_보류_한_계정/input"
+
+[[feature.bad]]
+name = "판정표 없음"
+input = "tests/port/seldoc/판정표_없음/input"
+reason = "판정표"

@@ -334,7 +334,8 @@ def run_job(opts: dict, on_log=print) -> dict:
     if s is not None or "make" not in steps:
         return s or res.out()
     out = Path(opts["out"])
-    ready = _names(_read_all(opts, jobs, made, res, on_log), out, basis, datetime.now().strftime("%y%m%d_%H%M%S"), res)
+    stamp = opts.get("stamp") or datetime.now().strftime("%y%m%d_%H%M%S")      # 이식 시험 = 입력이 정한 값(같은 입력 = 같은 이름)
+    ready = _names(_read_all(opts, jobs, made, res, on_log), out, basis, stamp, res)
     if (s := stop()) is not None:                                     # 모두 읽고 맞는지 본 뒤에만 파일을 씀
         return s
     _write(ready, out, basis, issued, res, on_log)

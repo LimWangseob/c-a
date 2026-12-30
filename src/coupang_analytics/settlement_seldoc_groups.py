@@ -244,7 +244,7 @@ def ledger_pids(ctx, base: Account, inv: dict, vp: dict, managed: set) -> set:
     for v, p in vp.items():
         vids.setdefault(p, set()).add(v)
     return {p for p in managed
-            if p in fam or vids.get(p, set()) & (led | famv) or any(base.vid_name.get(v) in names for v in vids.get(p, ()))}
+            if p in fam or vids.get(p, set()) & (led | famv) or any(base.vid_name.get(v, set()) & names for v in vids.get(p, ()))}
 
 
 def no_basis(pid: str, judged: dict) -> bool:
