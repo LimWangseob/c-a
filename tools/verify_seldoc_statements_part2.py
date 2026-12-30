@@ -169,13 +169,18 @@ def _batch_opts(base: Path, opts: dict) -> dict:
     """배치 실행기(레인 A `statement_batch._job_opts`)가 셀독 단계에 넘기는 칸 그대로 — JSON 으로 건너가 경로 = 글자 · 위탁 단계 결과 = consignor."""
     from types import SimpleNamespace
     from coupang_analytics import statement_batch as SB
+    import shutil
     blog = SimpleNamespace(run_id="251125_000000", path=base / "배치.log")
     o = SB._job_opts("2026-11-25", base / "배치_251125_000000", blog, base / "정산" / "정산집계_x.xlsx", {"이다라-다라커머스-da1": "받기 실패"})
+    sel = opts["root"] / "output" / "정산서" / "입력_셀독"
+    pmap = Path(opts["statements"]) / "사업자_대응표.csv"                       # 위탁 단계가 이번에 쓴 대응표(T-231)
+    if not pmap.is_file():
+        shutil.copy2(sel / "사업자_대응표.csv", pmap)
     o.update({"managed_output": str(base / "output"), "settle_dir": str(base / "정산"), "inputs": str(base / "입력"),
-              "seldoc_inputs": str(opts["root"] / "output" / "정산서" / "입력_셀독"), "basis": opts["basis"], "issued": opts["issued"],
+              "seldoc_inputs": str(sel), "basis": opts["basis"], "issued": opts["issued"],
               "out": str(base / "배치_251125_000000" / "seldoc"),
               "consignor": {"ok": ["ga1", "da1"], "skipped": [], "files": [], "abort": None, "state": "정상", "out": str(base / "위탁"),
-                            "accounts_dir": str(opts["statements"])}})     # 계정별 엑셀 = 위탁 결과 안 내부 폴더(D-470)
+                            "accounts_dir": str(opts["statements"]), "people_map": str(pmap), "made_accounts": ["ga1", "da1"]}})   # D-470
     return json.loads(json.dumps(o, ensure_ascii=False))
 
 
@@ -213,6 +218,39 @@ def test_batch_contract() -> None:
             assert got["abort"] and "위탁정산서 단계 중단" in got["abort"] and got["files"] == [], got
         assert "계정별 엑셀 폴더 없음" in got["abort"], got
     print("test_batch_contract OK")
+
+
+def test_t231_batch_people_map() -> None:
+    """T-231 재현(12-29 배치 8계정 = 셀독 입력 폴더 옛 대응표에 없어 ok·skipped 어디에도 없음): 배치 셀독 = 같은 배치 위탁 단계가 쓴
+    대응표(consignor.people_map)를 읽음 → 옛 사본에 없는 계정도 대상(ok 또는 사유 줄) · 위탁정산서를 만든 계정(made_accounts)이 대응표에 없음 =
+    '확인 필요' 줄 · people_map 칸 없음 = abort(옛 사본으로 대신하지 않음)."""
+    import csv
+    from coupang_analytics import settlement_seldoc_source as SS
+    from coupang_analytics import statement_jobs_seldoc as JOB
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        opts = _batch_dir(base)
+        bo = _batch_opts(base, opts)
+        old = Path(bo["seldoc_inputs"]) / "사업자_대응표.csv"                  # 옛 사본 = da1 만(ga1 빠짐 · 12-29 8계정과 같은 꼴)
+        rows = list(csv.reader(old.open(encoding="utf-8-sig", newline="")))
+        with old.open("w", encoding="utf-8-sig", newline="") as f:
+            csv.writer(f).writerows([r for r in rows if "ga1" not in r])
+        bo["consignor"]["made_accounts"] = ["ga1", "da1", "zz9"]                 # zz9 = 위탁정산서는 만들었는데 대응표에 없음
+        res = JOB.run_job(bo, lambda _m: None)
+        no_map = JOB.run_job({**bo, "consignor": {k: v for k, v in bo["consignor"].items() if k != "people_map"},
+                              "out": str(base / "o4")}, lambda _m: None)
+        jf = Path(bo["seldoc_inputs"]) / SS.JUDGE                               # 12-29 꼴 = 판정표에도 계약 줄 없음(옛 코드 = ga1 줄 0개)
+        jf.write_text(json.dumps({**JUDGE, "계약": {k: v for k, v in JUDGE["계약"].items() if k != DOC_A}}, ensure_ascii=False), encoding="utf-8")
+        nojudge = JOB.run_job({**bo, "out": str(base / "o5")}, lambda _m: None)
+    got = {x["id"]: x for x in nojudge["skipped"]}
+    assert nojudge["ok"] == [] and f"ga1 대상 계약 {DOC_A}(2026-05-14 보냉백 OEM 생산공급) 판정 없음" in got[f"ga1:{DOC_A}"]["reason"], got
+    assert res["abort"] is None and res["ok"] == [f"ga1:{DOC_A}"] and len(res["files"]) == 1, res     # 옛 사본만 읽으면 ga1 줄 0개
+    why = {x["id"]: x for x in res["skipped"]}
+    assert "받기 실패" in why["da1"]["reason"], why                                                     # 실패 계정 = 사유 줄 그대로
+    assert why["zz9"]["kind"] == "확인 필요" and "zz9 가 사업자 대응표에 없음" in why["zz9"]["reason"], why
+    assert set(why) == {"da1", "zz9"}, why
+    assert no_map["abort"] and "people_map" in no_map["abort"] and no_map["files"] == [], no_map
+    print("test_t231_batch_people_map OK")
 
 
 def test_groups_judge_marks() -> None:

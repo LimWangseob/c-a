@@ -277,7 +277,9 @@ def test_run_job_abort() -> None:
     with tempfile.TemporaryDirectory() as d:
         logs: list[str] = []
         got = J.run_job({"output": d}, logs.append)
-        assert set(got) == {"ok", "skipped", "files", "abort", "sheet", "sheets", "accounts_dir", "contract_blocks"} and got["sheet"] is None, got
+        assert set(got) == {"ok", "skipped", "files", "abort", "sheet", "sheets", "accounts_dir", "contract_blocks", "people_map",
+                            "made_accounts"} and got["sheet"] is None, got
+        assert got["people_map"] is None and got["made_accounts"] == [], got                 # 엑셀 전 중단 = 대응표 안 씀(셀독도 중단)
         assert got["accounts_dir"] is None, got
         assert (got["ok"], got["skipped"], got["files"]) == ([], [], []), got
         assert all(n in got["abort"] for n in CTX.REQUIRED + (CM.ADDED_FILE, CM.NAMES_FILE)) and "정산집계" in got["abort"] and "정산 폴더" in got["abort"], got
@@ -404,6 +406,34 @@ def test_t189_contract_ended_consignor() -> None:
     assert "a1_202609.json" in names and not any(n.startswith("c3") for n in names), names
     assert "정산서 없음 상회c3 (c3)" in buf.getvalue() and "계약 종료(관리대장에 계정 없음)" in buf.getvalue(), buf.getvalue()
     print("test_t189_contract_ended_consignor OK")
+
+
+def test_t231_no_sale_month() -> None:
+    """T-231 재현(12-29 배치 dntjr2kr·gandsbwell = 위탁정산서 엑셀은 있는데 월 json 0개 · 사유 줄 없음): 판매 달 없는 장 = '확인 필요' 줄 1건
+    (실패 아님 = ok·json 그대로) · 결과 칸 people_map = 이번에 쓴 사업자 대응표 · made_accounts = 엑셀 만든 계정(셀독 단계가 읽음)."""
+    from coupang_analytics import statement_jobs_consignor as J
+    V = _vs()
+    accts = ["가-상회-a1", "나-상회-b2"]
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        _job_output(base, V)
+        out = base / "결과"
+        layer = V.fake_statement_layer(out, accts, bad=set())
+        cm = V._Patch((CTX, "read_settle_only_live", lambda: SO_HEAD), (CM, "account_source", lambda ctx, acct: {"aid": acct.rsplit("-", 1)[-1]}),
+                      (CM, "sale_months", lambda src: [] if src["aid"] == "b2" else ["2026-09"]),
+                      (CM, "build_month", lambda ctx, src, m, judge: {**synthetic(True, m), "account": src["aid"]}))
+        buf = io.StringIO()
+        with layer, cm, contextlib.redirect_stdout(buf):
+            got = J.run_job({"output": str(base), "out": str(out), "basis": "2026-12-29", "issued": "2026-12-29"}, print)
+        names = {Path(f).name for f in got["files"]}
+    assert got["abort"] is None and got["ok"] == ["a1", "b2"], got
+    rows = [x for x in got["skipped"] if x["id"] == "b2"]
+    assert len(rows) == 1 and rows[0]["reason"].startswith("위탁자정산서 판매 달 없음") and rows[0]["account"] == "나-상회-b2", rows
+    assert rows[0]["contract"] == "" and rows[0]["month"] == "" and not [x for x in got["skipped"] if x["id"] == "a1"], got["skipped"]
+    assert "a1_202609.json" in names and not any(n.startswith("b2_") for n in names), names
+    assert got["people_map"] == str(out / CTX.MAP_CSV) and got["made_accounts"] == ["a1", "b2"], got
+    assert "⚠ b2 위탁자정산서 판매 달 없음" in buf.getvalue(), buf.getvalue()
+    print("test_t231_no_sale_month OK")
 
 
 def test_d262_excluded_pending_listed() -> None:

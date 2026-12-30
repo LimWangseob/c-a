@@ -19,7 +19,8 @@ opts: root · seldoc_inputs · db · accounts(없으면 `SS.auto_accounts`) · s
       settle_only·supp·snap·only → 주면 상품군 정산서를 이번에 만듦) · steps(("groups", "make") 기본) · strict(False) ·
       skip_accounts({계정명 '대표자-사업자-계정ID': 사유} = 정산 받기 실패 → 그 계정은 안 만들고 skipped)
 배치 꼴(레인 A `statement_batch._job_opts` · 칸 consignor = 위탁 단계 결과): statements = consignor.out · groups = 배치 칸 managed_output·
-settle_dir·stats·inputs(원장 정산전용상품 = 사본 안 주면 상품군 계산 때 한 번 읽어 그 출력 폴더에 사본 · 못 읽음 = 멈춤 D-478) · 위탁이 중단이면 abort.
+settle_dir·stats·inputs(원장 정산전용상품 = 사본 안 주면 상품군 계산 때 한 번 읽어 그 출력 폴더에 사본 · 못 읽음 = 멈춤 D-478) · 위탁이 중단이면 abort ·
+사업자 대응표 = consignor.people_map(같은 배치 위탁 단계가 쓴 것 · 칸 없음 = abort · T-231) · consignor.made_accounts 중 대응표에 없는 계정 = '확인 필요' 줄.
 """
 from __future__ import annotations
 
@@ -120,12 +121,16 @@ def _batch(opts: dict) -> dict:
         raise SS.SeldocInputError(f"{PREFIX}위탁정산서 단계 중단 — {cons.get('abort') or '위탁 결과에 계정별 엑셀 폴더 없음'}")
     groups = {k: opts[k] for k in BATCH_GROUP_KEYS if opts.get(k)}             # 계약 종료 계정 가리기(_ended)에만 씀
     return {**opts, "statements": cons["accounts_dir"], "groups": groups, "steps": opts.get("steps") or ("make",),   # 계약 장 = 위탁 결과 안 내부 폴더(D-470 · D-473)
-            "contract_blocks": cons.get("contract_blocks") or {}}
+            "contract_blocks": cons.get("contract_blocks") or {},
+            "people_map": cons.get("people_map"),                              # 대응표 = 같은 배치 위탁 단계가 쓴 것(입력_셀독 옛 사본 안 읽음 · T-231)
+            "consignor_accounts": list(cons.get("made_accounts") or ())}       # 위탁정산서를 만든 계정(대응표에 없으면 '확인 필요' 줄)
 
 
 def _load(opts: dict):
     inp, db = resolve_inputs(opts)
-    judge, people, contracts = SS.load_judge(inp), SS.load_people(inp), SS.load_contracts(db)
+    if "people_map" in opts and not opts["people_map"]:                       # 배치 = 위탁 결과 대응표만(없으면 옛 사본으로 대신하지 않음)
+        raise SS.SeldocInputError(f"{PREFIX}위탁 결과에 사업자 대응표 칸(people_map) 없음 — 셀독 대상 계정을 못 정함(T-231)")
+    judge, people, contracts = SS.load_judge(inp), SS.load_people(inp, opts.get("people_map")), SS.load_contracts(db)
     judge["유형"] = SS.load_types(inp)
     basis = opts["basis"]
     date.fromisoformat(basis)
@@ -260,6 +265,7 @@ def _ended(opts: dict, aids: list, on_log) -> set:
 def _plan(opts: dict, people: dict, contracts: dict, judge: dict, res: _Result, on_log) -> tuple[list, dict]:
     bad = skip_ids(opts)
     aids = list(opts.get("accounts") or SS.auto_accounts(people, contracts, judge))
+    aids += [a for a in dict.fromkeys(opts.get("consignor_accounts") or ()) if a not in people and a not in aids]   # → '대응표에 없음' 확인 필요(T-231)
     for aid in [a for a in aids if a in bad]:
         res.skip(aid, "", f"{aid} 정산 받기 실패로 끝난 계정 — 정산서 안 만듦{' — ' + bad[aid] if bad[aid] else ''}")
     ended = _ended(opts, aids, on_log)

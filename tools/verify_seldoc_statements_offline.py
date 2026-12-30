@@ -24,7 +24,7 @@ from verify_seldoc_statements_part2 import (  # noqa: E402
     test_batch_contract, test_batch_inputs_install, test_decision_invest_left_check,
     test_decision_invest_note, test_decision_products_structured, test_decision_types,
     test_groups_judge_marks, test_t189_contract_ended_seldoc, test_t201_block_contract,
-    test_t201_group_pending_sum, test_t201_inherit_same_listing)
+    test_t201_group_pending_sum, test_t201_inherit_same_listing, test_t231_batch_people_map)
 
 
 def main() -> int:
@@ -52,12 +52,13 @@ def main() -> int:
     test_decision_products_structured()
     test_decision_invest_left_check()
     test_batch_contract()
+    test_t231_batch_people_map()
     test_groups_judge_marks()
     test_t189_contract_ended_seldoc()
     test_t201_inherit_same_listing()
     test_t201_group_pending_sum()
     test_t201_block_contract()
-    print("✅ 셀독 정산서 시험 25종 통과(규칙·읽기·대상 계약·관리대상 계약·상품군·양식 1장·목표수익금·입구·칸 이름"
+    print("✅ 셀독 정산서 시험 26종 통과(규칙·읽기·대상 계약·관리대상 계약·상품군·양식 1장·목표수익금·입구·칸 이름"
           "·배치 꼴·계약별 격리·상품군 격리·입력 없음 중단·이름 겹침·입력 준비·유형 판정·투자형 카드·비고·상품 단위 확인 필요"
           "·투자형 남은 지급 근거 없음 = 정산서 안 만듦·배치 꼴 그대로·판정 제외와 판정표 갱신 필요·계약 종료 계정 D-427"
           "·같은 노출상품 판정 이어받기 D-444·묶음 합 = 계정(정산 예정분 확인 필요 판정 = 계정 전체)·관리대장 블록 계약금 → 계약 D-447)")

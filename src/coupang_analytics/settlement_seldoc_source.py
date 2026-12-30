@@ -131,9 +131,9 @@ def load_contracts(db: Path) -> dict:
 
 
 # ── 셀독 입력 폴더 ──
-def load_people(inputs: Path) -> dict:
-    """사업자_대응표.csv → {계정ID: (사업자, 대표자)}."""
-    p = inputs / MAP_CSV
+def load_people(inputs: Path, path: Path | None = None) -> dict:
+    """사업자_대응표.csv → {계정ID: (사업자, 대표자)} · path = 그 파일(배치 = 같은 배치 위탁 단계가 쓴 대응표 · T-231) · 없음 = 셀독 입력 폴더 것(손 실행)."""
+    p = Path(path) if path is not None else inputs / MAP_CSV
     if not p.is_file():
         raise SeldocInputError(f"시작 전 중단 — {p} 없음")
     with open(p, encoding="utf-8-sig", newline="") as f:
@@ -254,7 +254,7 @@ def plan_isolated(people: dict, contracts: dict, judge: dict, aids: list) -> tup
     jobs, skips = [], []
     for aid in aids:
         if aid not in people:
-            skips.append(Skip(aid, "", f"{aid} 가 사업자 대응표에 없음"))
+            skips.append(Skip(aid, "", f"{aid} 가 사업자 대응표에 없음(셀독 대상 계약을 못 가림)", unsure=True))   # 사유 없이 안 빠지게(T-231)
             continue
         picked, sk = _account_plan(aid, people[aid], contracts, judge["계약"], judge.get("유형"))
         skips += sk
