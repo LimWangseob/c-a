@@ -602,7 +602,7 @@ def t11_charts_persist():
 
 
 def t12_managed_counts():
-    print("[T12] ① 요약 맨 위 — 상품 수·누적 매출 2가지(관리 상품만·계정별 전체) 둘 다 판매분석 기록만(D-139)")
+    print("[T12] ① 요약 맨 위 — A 관리대장(계정·계정목록 상품·판매 발생 묶음) · B 계정 전체(등록상품ID·관리대장 밖) · 누적 매출(D-489)")
     with tempfile.TemporaryDirectory() as d:
         _fixture(d)
         own = lambda vid, name, gmv, inv: OptionMetric(vid, name, "기본", "i", 0, 1, 0, registration_type="NORMAL",  # noqa: E731
@@ -621,24 +621,27 @@ def t12_managed_counts():
         wb.apply_style()
         WS.refresh_sales_sheet(wb, d, today=date(2026, 10, 15))
         cells = [list(r) for r in wb.wb[WS.SALES_SHEET].iter_rows(values_only=True)]
-        val = {r[0]: r[1] for r in cells if r[0] in ("셀독 관리 계정 수", "관리 상품 등록 수", "누적 매출금액")}
-        assert val.get("셀독 관리 계정 수") == "3개", val
-        assert val.get("관리 상품 등록 수") == ("1개 (04.01~10.14 판매분석에 나온 등록상품ID · 매출 발생 1 · 등록상품ID 모르는 옵션 "
-                                               "2개 제외 · 계정목록 3개: 판매 중 2 · 판매중지 1)"), val   # I1 만 · 모름 = 10월 v1·v3
+        val = {r[0]: r[1] for r in cells if r[0] in ("셀독 관리 계정 수", "관리 상품 수", "누적 매출금액")}
+        assert val.get("셀독 관리 계정 수") == "3개 (관리대장 계정)", val
+        # 상품 수 기간 = 이번 달 1일~어제(10.01~10.14) 일별 기록: a1 10-14 = v1·v2 캠핑테이블(30,000) · v3 허리보호대 · v4 안팔린상품(0)
+        # → 판매 발생 묶음 2 · 등록상품ID = I1(v1 · 4월 기간 기록) + 모름 VID:v2·v3·v4 = 4개 중 매출 3
+        assert val.get("관리 상품 수") == ("3개 (계정목록 · 판매 중 2 · 판매중지 1) · 판매 발생 2 (10.01~10.14 매출 > 0 · 같은 상품명이나 "
+                                          "같은 옵션으로 이어진 쿠팡 상품 = 1개) · 등록상품ID로 세면 4개 · 판매 발생 3"), val
         band = next(i for i, r in enumerate(cells) if str(r[0]).startswith("① 요약"))
-        assert [cells[band + k][0] for k in range(1, 8)] == [
-            "셀독 관리 상품", "셀독 관리 계정 수", "관리 상품 등록 수", "누적 매출금액",
-            "위탁자 직접 관리 상품(관리 상품 포함) — 쿠팡 판매분석 기준", "상품 등록 수", "누적 매출금액"],             [cells[band + k][0] for k in range(1, 8)]   # D-130: 소제목 2줄 + 직접 관리 2줄
-        o_cnt, o_amt = cells[band + 6][1], cells[band + 7][1]
-        assert o_cnt == ("3개 (04.01~10.14 판매분석에 나온 등록상품ID · 매출 발생 2 · "
-                         "등록상품ID 모르는 옵션 3개 제외)"), o_cnt   # I1·I9·I8(판매분석에 안 나온 관리 상품 = 안 셈) · 모름 = 10월 v1·v3 + x4
-        assert str(o_amt).startswith("150,500원 (04.01~10.14"), o_amt                     # 관리 40,000+100,000 + 밖 10,500
+        assert [cells[band + k][0] for k in range(1, 10)] == [
+            "셀독 관리 상품", "셀독 관리 계정 수", "관리 상품 수", "누적 매출금액",
+            "위탁자 직접 관리 상품(관리 상품 포함) — 쿠팡 판매분석 기준", "계정 수", "상품 등록 수", "그중 관리대장 밖", "누적 매출금액"], \
+            [cells[band + k][0] for k in range(1, 10)]   # D-489: 소제목 2줄 + 직접 관리 4줄
+        assert cells[band + 6][1] == "3개 (통합판매현황에 줄이 있는 계정 · 자료가 빠진 계정 포함)", cells[band + 6][1]
+        assert cells[band + 7][1] == "4개 (10.01~10.14 판매분석 일별 기록에 나온 등록상품ID · 판매 0 포함 · 판매 발생 3)", cells[band + 7][1]
+        assert cells[band + 8][1] == "0개 · 판매 발생 0 · 매출 0원 (10.01~10.14 · 관리 상품이 하나도 안 든 등록상품ID)", cells[band + 8][1]
+        assert str(cells[band + 9][1]).startswith("150,500원 (04.01~10.14"), cells[band + 9][1]   # 관리 40,000+100,000 + 밖 10,500
         months = [r for r in cells if r[0] and str(r[0])[:3].rstrip(" 0123456789.~").endswith("월")
                   and isinstance(r[1], int) and "월 " in str(r[0])]
         total = sum(r[1] for r in months)
         assert months and str(months[0][0]).startswith("4월"), [r[0] for r in months]
         assert str(cells[band + 4][1]).startswith(f"{total:,}원 (04.01~10.14"), (val, total)
-    ok("계정 3(상품 0개 계정 포함) · 상품 3(판매 중 2·판매중지 1) · 누적 = 4월~ 월별 누계 합 · 관리 상품 수 = 판매분석에 나온 등록상품ID 1·계정목록 3 따로 표시 · 계정별 전체 = 등록상품ID 3개(같은 ID 두 옵션 = 1)·매출 발생 2·ID 모르는 옵션 따로·150,500원 · 소제목 2줄")
+    ok("계정 3(상품 0개 계정 포함) · 상품 3(판매 중 2·판매중지 1) · 판매 발생 묶음 2 · ID로 세면 4/3 · 계정 전체 4개·밖 0 · 누적 = 4월~ 월별 누계 합 · 150,500원")
 
 
 def t13_cumulative_gaps():
@@ -667,7 +670,7 @@ def t13_cumulative_gaps():
         WS.refresh_sales_sheet(wb, d, today=date(2026, 5, 11))
         cells = [list(r) for r in wb.wb[WS.SALES_SHEET].iter_rows(values_only=True)]
         band = next(i for i, r in enumerate(cells) if str(r[0]).startswith("① 요약"))
-        m_amt, o_amt = cells[band + 4][1], cells[band + 7][1]
+        m_amt, o_amt = cells[band + 4][1], cells[band + 9][1]
         # 관리 = a1 30,000+10,000 · a2 20,000+16,000(5/1~5/8)+2,000(5/10) · a3 10,000+9,000+3,000 = 100,000
         assert m_amt == "100,000원 (04.01~05.10 · 계정별 받은 날 전부 합 · 빠진 날: 다라상사 1일)", m_amt
         assert o_amt == "100,900원 (04.01~05.10 · 계정별 받은 날 전부 합 · 빠진 날: 다라상사 1일)", o_amt   # 관리 + x9 900

@@ -173,11 +173,29 @@ def related_vids(managed: dict, inventory_of: dict, product_of: dict) -> dict:
     return out
 
 
+def ever_managed(stores, managed: dict, listings: dict, related: dict | None = None) -> dict:
+    """{계정ID: VID 집합} = 블록 VID + 일별·기간 기록 어디서든 **한 번이라도** 이름 조건(같은 상품명 D-107 · related 안 D-380)으로
+    관리 상품에 든 VID(D-488). scope 의 managed 자리에 넣으면 쿠팡 상품명이 잠깐 바뀐 날에도 그 VID 판매를 셈
+    (옛: 그날 이름이 다르면 빠짐 — oopean 10-12~13 1,670,900원). related 밖 VID 는 넓히지 않음(D-380 범위 그대로)."""
+    out = {aid: set(vids) for aid, vids in managed.items()}
+    for store in stores:
+        for aid, recs in store.items():
+            names = (listings or {}).get(aid)
+            if aid not in out or not names:
+                continue
+            kin = None if related is None else related.get(aid) or set()
+            for r in recs.values():
+                out[aid].update(v for v, o in (r.get("옵션") or {}).items()
+                                if _listing(o) in names and (kin is None or v in kin))
+    return out
+
+
 def scope(store: dict, managed: dict | None, listings: dict | None = None, related: dict | None = None) -> dict:
     """{계정: {키: 기록}} → 관리 상품만 남긴 사본. managed = {계정ID: VID 집합}(결과 사업자 시트 블록) ·
     listings = {계정ID: 관리 상품명 집합}(managed_listings — 있으면 같은 상품명의 다른 VID 도 포함·D-107) ·
     related = {계정ID: VID 집합}(related_vids — 있으면 같은 상품명 VID 는 여기 든 것만·D-380 · None = D-107 그대로) ·
-    managed None = 거르지 않음. managed 에 없는 계정(결과 파일에 없는 계정)은 뺀다."""
+    managed None = 거르지 않음. managed 에 없는 계정(결과 파일에 없는 계정)은 뺀다. 통합판매현황은 managed 에
+    ever_managed 를 넣음(D-488 — 이름 조건은 VID 단위로 한 번 통과하면 모든 날)."""
     if managed is None:
         return store
     out: dict = {}

@@ -85,8 +85,9 @@ def _related(out_dir, managed: dict, stores, log) -> dict:
     return sales_summary.related_vids(managed, inv, pids)
 
 
-def refresh_sales_sheet(owb, out_dir="output", log=None, today: date | None = None) -> str:
-    """저장된 판매분석 기록으로 첫 시트를 다시 그린다(저장은 호출부). 반환 = 로그 한 줄."""
+def refresh_sales_sheet(owb, out_dir="output", log=None, today: date | None = None, now: datetime | None = None) -> str:
+    """저장된 판매분석 기록으로 첫 시트를 다시 그린다(저장은 호출부). 반환 = 로그 한 줄. now = 머리말 갱신 시각(없으면 지금 ·
+    tools/sales_sheet.py 는 입력의 기준 시각)."""
     log = log or (lambda m: None)
     yesterday = (today or date.today()) - timedelta(days=1)
     try:
@@ -98,15 +99,22 @@ def refresh_sales_sheet(owb, out_dir="output", log=None, today: date | None = No
     managed, labels = managed_vids(owb), account_labels(owb)
     listings = sales_summary.managed_listings((daily, periods), managed)   # D-107: 관리 상품 전체(옵션·윙·재등록 VID)
     related = _related(out_dir, managed, (daily, periods), log)   # D-380: 같은 상품명이어도 등록상품·노출상품이 같은 VID 만
+    ids = sales_summary.inventory_ids((daily, periods))
+    seen = sales_summary.ever_managed((daily, periods), managed, listings, related)   # D-488: 이름 바뀐 날에도 셈
     all_d, all_p = ({a: r for a, r in raw.items() if a in managed} for raw in (daily, periods))   # 결과 계정 전체(D-130·D-132)
-    daily, periods = (sales_summary.scope(daily, managed, listings, related),
-                      sales_summary.scope(periods, managed, listings, related))
+    daily, periods = (sales_summary.scope(daily, seen, listings, related),
+                      sales_summary.scope(periods, seen, listings, related))
+    try:                                                                    # D-489: 이번 달 1일~어제 상품 수
+        scale = sales_dashboard.product_counts((daily, periods), all_d, ids, len(labels), yesterday.replace(day=1), yesterday)
+    except sales_dashboard.ScaleError as exc:                              # ⑥ 관리대장 밖 매출 ≠ B − A = 그리지 않음
+        msg = f"[통합판매현황] ❌ 상품 수 검산 실패 — 지난 시트 유지 · {exc}"
+        log(f"  {msg}")
+        return msg
     summary = sales_summary.build(daily, labels, yesterday)
     board = sales_dashboard.build(daily, periods, labels, yesterday)
-    board.managed = managed_counts(owb)
-    board.mine = sales_dashboard.sales_scale(periods, board)                # 관리 상품만(D-139)
-    board.own = sales_dashboard.sales_scale(all_p, sales_dashboard.build(all_d, all_p, labels, yesterday))   # 계정별 전체
-    write_sales_sheet(owb.wb, summary, _login_reasons(out_dir, log), board)
+    board.managed, board.scale = managed_counts(owb), scale
+    board.own_cum = sales_dashboard.cumulative(all_d, all_p, labels, yesterday)   # 위탁자 직접 관리 누적(D-130·D-131)
+    write_sales_sheet(owb.wb, summary, _login_reasons(out_dir, log), board, now)
     day = summary.sections[0]
     key = day.cols[0].key
     q, a = day.total[key]
@@ -127,7 +135,7 @@ def _login_reasons(out_dir, log) -> dict:
         return {}
 
 
-def write_sales_sheet(xwb, summary, reasons: dict | None = None, board=None) -> None:
+def write_sales_sheet(xwb, summary, reasons: dict | None = None, board=None, now: datetime | None = None) -> None:
     """openpyxl 워크북 맨 앞에 통합판매현황을 새로 그림(있으면 지우고 다시). reasons = {계정ID: 로그인 실패 사유} —
     미수집 칸이 있는 계정 소계 줄에 '소계 — ⚠ 로그인 비밀번호 오류'처럼 간단히 적음(소유자 2026-10-16).
     board = 대시보드(sales_dashboard) — 있으면 상세표 위에 그림·차트 자료는 상세표 오른쪽 숨긴 열."""
@@ -138,7 +146,7 @@ def write_sales_sheet(xwb, summary, reasons: dict | None = None, board=None) -> 
     ncol = 3 + max(len(s.cols) for s in summary.sections)
     _cell(ws, 1, 1, "통합 판매현황 — 위탁계정 계정·상품별 판매수량·판매금액(윙/로켓그로스 구분)",
           font=Font(name=_FN, size=14, bold=True))
-    _cell(ws, 2, 1, f"기준 전일 {summary.yesterday.isoformat()} · 갱신 {datetime.now():%Y-%m-%d %H:%M} · "
+    _cell(ws, 2, 1, f"기준 전일 {summary.yesterday.isoformat()} · 갱신 {now or datetime.now():%Y-%m-%d %H:%M} · "
                     "출처 쿠팡 판매분석(주문 기준·정산과 기준 다름) · 집계 = 관리 상품(결과 사업자 시트의 상품·판매중지 포함) · "
                     "'미수집' = 그 기간 자료를 아직 못 받음(0 과 다름)",
           font=Font(name=_FN, size=10, color="595959"))

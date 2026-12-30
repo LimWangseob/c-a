@@ -73,6 +73,7 @@ CHECKS = [
     ("위탁자 정산서 3차 형식(숫자 검산·시트 그리기·쪽·결정 문구·입구)", "tools/verify_consignor_statement_offline.py", True),
     ("판매분석 금액 날짜별 누적", "tools/verify_sales_history_offline.py", True),
     ("통합 판매현황(첫 시트·월·주 조회)", "tools/verify_sales_summary_offline.py", True),
+    ("통합 판매현황 2부(이름 바뀐 날 관리 상품 D-488·상품 수 새 기준·밖 매출 = B − A 멈춤 D-489)", "tools/verify_sales_summary_part2.py", True),
     ("쿠폰 목록·재고현황 날짜별 보관", "tools/verify_coupon_snapshot_offline.py", True),
     ("상품 정보 날짜별 보관(categoryId·반품배송비·조회 함수 T-100)", "tools/verify_product_info_offline.py", True),
     ("셀독 계약자별 상품 현황(10건 규칙·판정 3단·양식·칸 폭·구글 교체·06:00 실행·빈 날 공란 T-132 D-358·D-361)", "tools/verify_contractor_sheet_offline.py", True),

@@ -106,14 +106,14 @@ def _kpis(ws, r, d) -> int:
 
 
 def _scale_rows(ws, r, d) -> int:
-    """① 맨 위 — 상품 수·누적 매출 2가지(둘 다 판매분석 기준·D-139): [셀독 관리 상품] 셀독 관리 계정 수 · 관리 상품 등록 수
-    (계정목록 수·판매중지 따로 표시) · 누적 매출금액 → [위탁자 직접 관리 상품] 계정별 전체 상품 등록 수 · 누적 매출금액. 마지막 행 반환."""
+    """① 맨 위 — [셀독 관리 상품] 관리 계정 수 · 관리 상품 수(계정목록 · 판매 발생) · 누적 매출금액 → [위탁자 직접 관리 상품]
+    계정 수 · 상품 등록 수(등록상품ID) · 그중 관리대장 밖 · 누적 매출금액(D-489 · 상품 수 = 이번 달 1일~어제). 마지막 행 반환."""
     if not d.managed:
         return r
     r += 1
     _span(ws, r, 1, DASH_COLS, "셀독 관리 상품", bold=True, fill=_FILL_HEAD, box=True)
     r = _managed_lines(ws, r, d)
-    return _own_lines(ws, r, d) if d.own else r
+    return _own_lines(ws, r, d) if d.scale else r
 
 
 def _line(ws, r, label, value) -> int:
@@ -124,20 +124,22 @@ def _line(ws, r, label, value) -> int:
 
 
 def _managed_lines(ws, r, d) -> int:
+    """A = 관리대장 — 계정 수 · 상품 수(계정목록 · 판매중지 포함) · 판매 발생(쿠팡 상품 묶음) · 비교용 등록상품ID 수(D-489)."""
     accts, prods, stop = d.managed
-    ids, sold, amount, gaps, no_id = d.mine
-    roster = f" · 계정목록 {prods:,}개: 판매 중 {prods - stop:,} · 판매중지 {stop:,}"
-    for label, value in (("셀독 관리 계정 수", f"{accts:,}개"),
-                         ("관리 상품 등록 수", _count_text(d, ids, sold, no_id, roster)),
-                         ("누적 매출금액", _cum_text(d, amount, gaps))):
+    c = d.scale
+    count = f"{prods:,}개 (계정목록 · 판매 중 {prods - stop:,} · 판매중지 {stop:,})"
+    if c:
+        count += (f" · 판매 발생 {c.a_sold:,} ({_cspan(c)} 매출 > 0 · 같은 상품명이나 같은 옵션으로 이어진 쿠팡 상품 = 1개) · "
+                  f"등록상품ID로 세면 {c.a_ids:,}개 · 판매 발생 {c.a_ids_sold:,}")
+    for label, value in (("셀독 관리 계정 수", f"{accts:,}개 (관리대장 계정)"),
+                         ("관리 상품 수", count),
+                         ("누적 매출금액", _cum_text(d, *d.cum))):
         r = _line(ws, r, label, value)
     return r
 
 
-def _count_text(d, count, sold, no_id, tail="") -> str:
-    """상품 등록 수 값 칸 — 판매분석에 나온 등록상품ID 수·매출 발생(D-139)."""
-    no = f" · 등록상품ID 모르는 옵션 {no_id:,}개 제외" if no_id else ""
-    return f"{count:,}개 ({FIRST_SPAN}~{d.yesterday:%m.%d} 판매분석에 나온 등록상품ID · 매출 발생 {sold:,}{no}{tail})"
+def _cspan(c) -> str:
+    return f"{c.span[0]:%m.%d}~{c.span[1]:%m.%d}"
 
 
 def _cum_text(d, amount, gaps) -> str:
@@ -151,12 +153,17 @@ def _cum_text(d, amount, gaps) -> str:
 
 
 def _own_lines(ws, r, d) -> int:
-    """위탁자 직접 관리 상품(관리 상품 포함) 2줄 — 계정별 전체 상품·쿠팡 판매분석 기준(D-130·D-139)."""
-    ids, sold, amount, gaps, no_id = d.own
+    """위탁자 직접 관리 상품(관리 상품 포함) 4줄 — 결과 계정 전체 상품·등록상품ID 단위(D-130·D-489). 관리대장 밖 = 관리 상품이
+    하나도 안 든 등록상품ID(매출 = B − A 검산 통과 값). A 상품 수와 단위가 달라 서로 빼지 않음."""
+    c = d.scale
     r += 1
     _span(ws, r, 1, DASH_COLS, "위탁자 직접 관리 상품(관리 상품 포함) — 쿠팡 판매분석 기준", bold=True, fill=_FILL_HEAD, box=True)
-    r = _line(ws, r, "상품 등록 수", _count_text(d, ids, sold, no_id))
-    return _line(ws, r, "누적 매출금액", _cum_text(d, amount, gaps))
+    r = _line(ws, r, "계정 수", f"{c.b_accounts:,}개 (통합판매현황에 줄이 있는 계정 · 자료가 빠진 계정 포함)")
+    r = _line(ws, r, "상품 등록 수", f"{c.b_ids:,}개 ({_cspan(c)} 판매분석 일별 기록에 나온 등록상품ID · 판매 0 포함 · "
+                                     f"판매 발생 {c.b_sold:,})")
+    r = _line(ws, r, "그중 관리대장 밖", f"{c.out_ids:,}개 · 판매 발생 {c.out_sold:,} · 매출 {c.out_amount:,}원 ({_cspan(c)} · "
+                                         "관리 상품이 하나도 안 든 등록상품ID)")
+    return _line(ws, r, "누적 매출금액", _cum_text(d, *d.own_cum))
 
 
 def _kpi_head(ws, r) -> int:

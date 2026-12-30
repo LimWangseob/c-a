@@ -63,10 +63,30 @@ class Dashboard:
     missing_today_names: tuple = ()   # 전일 미수집 계정 이름
     month_kpis: tuple = ()    # ① 월별 누계(시작월~이번 달·전월 대비 — 진행 중 달은 지난달 같은 기간 대비·D-105)
     rank_span: tuple = ()     # ⑤ 최근 1개월 (시작, 끝)
-    own: tuple = ()           # ① 계정별 전체 상품 sales_scale (등록상품ID 수, 매출 발생 수, 누적 매출, 빠진 날, ID 모르는 옵션 수)·D-130·D-139
-    mine: tuple = ()          # ① 관리 상품만 sales_scale — own 과 같은 계산·범위만 다름(D-139)
+    scale: Scale | None = None   # ① 상품 수 — A 관리 상품·B 계정 전체·관리대장 밖(D-489 · product_counts)
     managed: tuple = ()       # ① 맨 위 (셀독 관리 계정 수, 계정목록 상품 수, 그중 판매중지) — 결과 파일 로스터(D-128)
     cum: tuple = ()           # ① 누적 매출금액 (금액, 빠진 날 ((사업자명, 일수), …)) — 받은 날 전부 합(D-131)
+    own_cum: tuple = ()       # ① 위탁자 직접 관리(결과 계정 전체 상품) 누적 매출금액 — cum 과 같은 계산(D-130·D-131)
+
+
+@dataclass
+class Scale:
+    """① 상품 수(D-489 · 소유자 2026-12-30) — 같은 기간 일별 기록(판매 0 포함). A = 관리 상품 · B = 결과 계정 전체 상품 ·
+    밖 = B 중 관리 상품이 하나도 안 든 등록상품ID. A(쿠팡 상품 묶음)와 B(등록상품ID)는 단위가 달라 서로 빼지 않음."""
+    span: tuple               # (시작, 끝)
+    a_sold: int               # A 판매 발생 = 매출 > 0 쿠팡 상품(같은 상품명이거나 같은 VID 로 이어진 것 = 1개)
+    a_ids: int                # 비교용 — A 를 등록상품ID 로 센 수 · 그중 매출 > 0
+    a_ids_sold: int
+    b_accounts: int           # 통합판매현황에 줄이 있는 계정(자료 빠진 계정 포함)
+    b_ids: int                # B 등록상품ID 수 · 그중 매출 > 0
+    b_sold: int
+    out_ids: int              # 관리대장 밖 등록상품ID 수 · 그중 매출 > 0 · 매출 합(= B − A)
+    out_sold: int
+    out_amount: int
+
+
+class ScaleError(ValueError):
+    """관리대장 밖 매출 합 ≠ B − A(D-489 ⑥) — 한 등록상품ID 에 관리·관리 밖 옵션이 섞임 → 시트를 새로 그리지 않음."""
 
 
 # ── 기간 ──────────────────────────────────────────────────────
@@ -219,24 +239,61 @@ def _month_received(day_recs: dict, per: dict | None, s: date, e: date) -> tuple
     return best
 
 
-def sales_scale(period_recs: dict, board: Dashboard, first: date = FIRST_DAY) -> tuple:
-    """① 상품 수·누적 매출 — 순수 쿠팡 판매분석 기준(D-130·D-139·9월 판매현황과 같은 단위). 입력 = 기간 저장 + 그 저장으로
-    만든 대시보드(같은 범위 — 관리 상품만이면 거른 저장, 계정별 전체면 결과 계정 저장 전체). 상품 수 = first~어제 달 기록(M:)에
-    나온 등록상품ID 수(그로스·판매자배송 같은 ID = 1개) · 매출 발생 = 그 ID 의 기간 매출 > 0 · 누적 매출 = 받은 날 전부 합(D-131) ·
-    등록상품ID 모르는 옵션(D-129 전 기록 등)은 세지 않고 개수만 돌려줌."""
-    keys = {k for k, *_ in _month_spans(board.yesterday, first)}
-    amt: dict = {}
-    no_id = 0
-    for aid, recs in period_recs.items():
-        for key in keys & set(recs):
-            for o in (recs[key].get("옵션") or {}).values():
-                inv = o.get("등록상품ID")
-                if not inv:
-                    no_id += 1
-                    continue
-                amt[(aid, inv)] = amt.get((aid, inv), 0) + int(o.get("판매금액") or 0)
-    amount, gaps = board.cum
-    return len(amt), sum(a > 0 for a in amt.values()), amount, gaps, no_id
+def product_counts(mine: tuple, every: dict, ids: dict, accounts: int, s: date, e: date) -> Scale:
+    """① 상품 수(D-489 · D-139 대체) — s~e 일별 기록(판매 0 포함). mine = (관리 상품 일별, 관리 상품 기간 저장)(scope 로 거른 것) ·
+    every = 결과 계정 전체 일별 · ids = {계정ID: {VID: 등록상품ID}}(sales_summary.inventory_ids · 모르면 'VID:번호') ·
+    accounts = 통합판매현황에 줄이 있는 계정 수. 관리대장 밖 매출 합 ≠ B − A 면 ScaleError(그리지 않음 · 소유자 ⑥)."""
+    a, b = _id_sums(mine[0], ids, s, e), _id_sums(every, ids, s, e)
+    out = {k: w for k, w in b.items() if k not in a}
+    if sum(out.values()) != sum(b.values()) - sum(a.values()):
+        mixed = [f"{aid} {pid} 관리 {a[(aid, pid)]:,} · 전체 {b.get((aid, pid), 0):,}"
+                 for aid, pid in sorted(a) if a[(aid, pid)] != b.get((aid, pid), 0)]
+        raise ScaleError(f"관리대장 밖 매출 합 {sum(out.values()):,} ≠ B − A {sum(b.values()) - sum(a.values()):,} "
+                         f"({s:%m.%d}~{e:%m.%d} · 관리·관리 밖 옵션이 섞인 등록상품ID {len(mixed)}개: {'; '.join(mixed[:3])})")
+    return Scale((s, e), sold_groups(mine[0], mine[1], s, e), len(a), sum(w > 0 for w in a.values()), accounts,
+                 len(b), sum(w > 0 for w in b.values()), len(out), sum(w > 0 for w in out.values()), sum(out.values()))
+
+
+def _id_sums(daily: dict, ids: dict, s: date, e: date) -> dict:
+    """{(계정, 등록상품ID): s~e 일별 판매금액 합} — 기록에 나온 옵션 전부(판매 0 포함 · 같은 ID 의 그로스·판매자배송 = 1개)."""
+    out: dict = {}
+    lo, hi = s.isoformat(), e.isoformat()
+    for aid, recs in daily.items():
+        known = ids.get(aid) or {}
+        for day, r in recs.items():
+            if lo <= day <= hi:
+                for v, o in (r.get("옵션") or {}).items():
+                    k = (aid, known.get(v) or f"VID:{v}")
+                    out[k] = out.get(k, 0) + int(o.get("판매금액") or 0)
+    return out
+
+
+def sold_groups(daily: dict, periods: dict, s: date, e: date) -> int:
+    """A 판매 발생 = s~e 매출 > 0 인 쿠팡 상품 수 — 묶음 = 같은 계정에서 상품명이 같거나 같은 VID 로 이어진 옵션(색상·크기 옵션·
+    달 중간에 이름이 바뀐 상품을 두 번 세지 않음 · D-489 ③). 이음 = s~e 일별 기록 + 그 달들의 쿠팡 월 합계(M:) 기록의 이름."""
+    up: dict = {}
+
+    def root(x: tuple) -> tuple:
+        up.setdefault(x, x)
+        while up[x] != x:
+            x = up[x]
+        return x
+    lo, hi = s.isoformat(), e.isoformat()
+    months = {month_key(d) for d in (s + timedelta(days=i) for i in range((e - s).days + 1))}
+    won: dict = {}
+    for aid, recs in daily.items():
+        per = periods.get(aid) or {}
+        for key, r, count in ([(d, r, True) for d, r in recs.items() if lo <= d <= hi]
+                              + [(k, per[k], False) for k in sorted(months & set(per))]):
+            for v, o in (r.get("옵션") or {}).items():
+                up[root((aid, "옵션", v))] = root((aid, "이름", " ".join(str(o.get("상품") or "").split())))
+                if count:
+                    won[(aid, v)] = won.get((aid, v), 0) + int(o.get("판매금액") or 0)
+    g: dict = {}
+    for (aid, v), w in won.items():
+        r = root((aid, "옵션", v))
+        g[r] = g.get(r, 0) + w
+    return sum(w > 0 for w in g.values())
 
 
 def _month_kpis(spans, vals, mo_v, pm_v, pm_span, kpi):
