@@ -40,8 +40,8 @@ def build(run: runlog.Run, docs: Path) -> tuple[str, bool]:
     rules = read(docs / 'CURRENT_RULES.md').splitlines()
     ledger = '\n'.join(read(p) for p in [*sorted((docs / 'decisions').glob('DECISIONS_*.md')), docs / 'DECISIONS.md'])  # 옛 부분 + 최근(D-069)
     heads = [(i, s[3:]) for i, s in enumerate(rules, 1) if s.startswith('## ')]
-    last = max((int(n) for n in re.findall(r'^### D-(\d+) ', ledger, re.M)), default=0)
-    recent = range(max(1, last - text['recent'] + 1), last + 1)
+    numbers = sorted({int(n) for n in re.findall(r'^### D-(\d+) ', ledger, re.M)})
+    recent = numbers[-text['recent']:]  # 원장에 있는 번호만(비워 둔 후보 번호 건너뜀 · 12-31 D-505)
     run.received(len(heads) + len(recent))
 
     index = []
