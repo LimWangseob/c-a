@@ -3,7 +3,7 @@
 
     python research/t234/source_ab.py <저장 이름> <ctx pkl> <결과.txt>
 근거 = 원장 상품이력만(옛 대장 = 확정만 · 소유자 12-31 14:53 현행 유지 · 옛 대장 포함 결과 = 전후_옛대장포함.txt 는 그 전 실행 기록).
-후 = `settlement_statement_context._managed` 240~242줄과 같은 식으로 c.sources·c.ranked·c.src_vids 만 다시 계산(load 의 나머지는 출처를 안 씀).
+후 = `settlement_statement_context.apply_sources`(`_managed`·⑥ 판정 뒤와 같은 함수)로 c.sources·c.ranked·c.src_vids 만 다시 계산(load 의 나머지는 출처를 안 씀).
 """
 from __future__ import annotations
 
@@ -54,12 +54,7 @@ for aid in sorted(after.current):
             store.put(JS.key(aid, pid), JC.Verdict(JC.RULE, r[0], r[1]))
             hits.setdefault(aid, []).append((pid, r[0], r[1], sorted(ns)[:2]))
 store.save()
-after.source_store = JS.store_for(tmp, confirmed)
-after.sources = JS.merged(confirmed, after.source_store)
-after.ranked = {aid: SCOPE.ranked(after.settle_only.get(aid) or {}, after.sources.get(aid) or {})
-                for aid in set(after.settle_only) | set(after.sources)}
-after.src_vids = {aid: SCOPE.source_vids(rk, after.inv.get(aid) or {}, SCOPE.sales_groups(after.periods.get(aid) or {}))
-                  for aid, rk in after.ranked.items()}
+CTX.apply_sources(after, confirmed, JS.store_for(tmp, confirmed))
 say(f"저장 자료 {name}/{pkl} · 근거 = 원장 상품이력만 · 규칙 '관리' {sum(map(len, hits.values()))}건")
 for aid, hs in hits.items():
     for pid, src, why, ns in hs:

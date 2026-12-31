@@ -177,7 +177,7 @@ def _batch_opts(base: Path, opts: dict) -> dict:
     if not pmap.is_file():
         shutil.copy2(sel / "사업자_대응표.csv", pmap)
     o.update({"managed_output": str(base / "output"), "settle_dir": str(base / "정산"), "inputs": str(base / "입력"),
-              "seldoc_inputs": str(sel), "basis": opts["basis"], "issued": opts["issued"],
+              "seldoc_inputs": str(sel), "basis": opts["basis"], "issued": opts["issued"], "judge_ai": False,   # 실 키·API 안 건드림
               "out": str(base / "배치_251125_000000" / "seldoc"),
               "consignor": {"ok": ["ga1", "da1"], "skipped": [], "files": [], "abort": None, "state": "정상", "out": str(base / "위탁"),
                             "accounts_dir": str(opts["statements"]), "people_map": str(pmap), "made_accounts": ["ga1", "da1"]}})   # D-470

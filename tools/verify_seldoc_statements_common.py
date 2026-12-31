@@ -207,7 +207,7 @@ def _batch_dir(base: Path, judge: dict | None = JUDGE, contracts=CONTRACTS) -> d
     make_inputs(inp.parent, judge)                                        # → base\output\정산서\입력_셀독
     make_db(inp / "계약서_정밀분석_DB_전수_v6.xlsx", contracts)
     return {"root": base, "statements": st, "group_statements": gs, "out": base / "out", "basis": "2026-11-03", "issued": "2026-11-12",
-            "accounts": ["ga1", "da1"]}
+            "accounts": ["ga1", "da1"], "judge_ai": False}                     # 판정 AI 끔 = 실 키·API 안 건드림(AI 길 = verify_judge_part2·7)
 
 
 def _reasons(res: dict) -> dict:

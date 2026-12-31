@@ -3,7 +3,7 @@
 기대(원장 D-501 ①②④ · D-161 · D-309 ③ · 통제 시작문 T-234 ⓐⓑⓒ):
   층 = 확정 `svc_digital_judge.json`(읽기만 · 해시 그대로 · 확정 우선) → 규칙 = 요율 거름(가전 요율 밖 = 일반 · 지금 코드) →
   AI = 가전 요율인데 판정 빈 등록상품만 · 2번 같음만 보관소(`판정_자동\\가전.json`) · 다름 = 기록 안 함(그 상품 = 구분 모름 그대로)
-  보관소 없음 = 합친 판정이 확정과 똑같음(지금 결과 그대로) · 배치 꼴(cycle 칸) = AI 켬 · 손 실행 = 안 부름 · 키는 물을 상품 있을 때만
+  보관소 없음 = 합친 판정이 확정과 똑같음(지금 결과 그대로) · AI = 배치·손 실행 모두 켬(D-504) · opts judge_ai False = 끔(소유자 검증 지시) · 키는 물을 상품 있을 때만
 실 API 호출 없음(가짜 ask).
 
     python tools/verify_judge_part3.py
@@ -144,9 +144,10 @@ def test_ai_stage_then_load_merges() -> None:
 
 
 def test_batch_switch() -> None:
-    assert JOB.judge_ask_maker({}, print) is None
+    assert JOB.judge_ask_maker({}, print) is not None                          # 손 실행 꼴(cycle 없음)도 켬(D-504)
     assert JOB.judge_ask_maker({"cycle": "2026-12-01 00:10"}, print) is not None
     assert JOB.judge_ask_maker({"cycle": "c", "judge_ai": False}, print) is None
+    assert JOB.judge_ask_maker({"judge_ai": False}, print) is None
     fake = _ask(lambda n, k: "일반")
     assert JOB.judge_ask_maker({"judge_ask": fake}, print)() is fake
     d = _inputs()
@@ -155,7 +156,7 @@ def test_batch_switch() -> None:
         CTX.SRC.read_stats = lambda _p: (_ for _ in ()).throw(OSError("정산집계 잠김"))
         JOB.judge_digital(_args(d), {"judge_ask": fake}, logs.append)
     assert any("가전 AI 판정 못 함" in x for x in logs) and not (d / JC.AUTO_DIR / "가전.json").exists()
-    ok("배치 꼴(cycle) = AI 켬 · 손 실행 = 끔 · 판정 단계 장애 = 사유 로그 · 기록 없음(정산서는 구분 모름 그대로)")
+    ok("배치·손 실행 꼴 = AI 켬(D-504) · judge_ai False = 끔 · 판정 단계 장애 = 사유 로그 · 기록 없음(정산서는 구분 모름 그대로)")
 
 
 def main() -> int:

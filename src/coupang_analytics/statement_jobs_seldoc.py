@@ -128,15 +128,14 @@ def _batch(opts: dict) -> dict:
     return {**opts, "statements": cons["accounts_dir"], "groups": groups, "steps": opts.get("steps") or ("make",),   # 계약 장 = 위탁 결과 안 내부 폴더(D-470 · D-473)
             "contract_blocks": cons.get("contract_blocks") or {},
             "people_map": cons.get("people_map"),                              # 대응표 = 같은 배치 위탁 단계가 쓴 것(입력_셀독 옛 사본 안 읽음 · T-231)
-            "consignor_accounts": list(cons.get("made_accounts") or ()),       # 위탁정산서를 만든 계정(대응표에 없으면 '확인 필요' 줄)
-            "judge_ai": opts.get("judge_ai", True)}                            # 판정표 빈 곳 = 앱 OpenAI 키로 AI(D-501 · 배치만)
+            "consignor_accounts": list(cons.get("made_accounts") or ())}       # 위탁정산서를 만든 계정(대응표에 없으면 '확인 필요' 줄)
 
 
-def judge_types_for(inp: Path, judge: dict, people: dict, contracts: dict, ask=None, on_log=print, ai: bool = False) -> dict:
-    """계약유형 판정 합침(D-501 ② · `judge_seldoc.judge_types`) — ai = 배치 꼴(앱 OpenAI 키로 AI · 물을 유형이 있을 때만 키 읽음) ·
-    손 실행 = ask 를 줄 때만 AI."""
+def judge_types_for(inp: Path, judge: dict, people: dict, contracts: dict, ask=None, on_log=print, ai: bool = True) -> dict:
+    """계약유형 판정 합침(D-501 ② · `judge_seldoc.judge_types`) — ai = 앱 OpenAI 키로 AI(물을 유형이 있을 때만 키 읽음 · 배치·손 실행 같음 D-504) ·
+    ai False = 끔(opts judge_ai False · 소유자 검증 지시 때만) · ask = 시험용 가짜."""
     make = (lambda: JC.openai_ask_from_store(on_log, JS.TYPE_TAG)) if ai else None
-    off = "" if ai else "배치가 아닌 실행(손 실행 — AI 는 배치에서만)"
+    off = "" if ai else "판정 AI 끔(opts judge_ai False · 소유자 검증 지시 때만)"
     return JS.judge_types(inp, judge["유형"], contracts, people, judge["계약"], ask, on_log, off, make)
 
 
@@ -146,7 +145,7 @@ def _load(opts: dict, on_log=print):
         raise SS.SeldocInputError(f"{PREFIX}위탁 결과에 사업자 대응표 칸(people_map) 없음 — 셀독 대상 계정을 못 정함(T-231)")
     judge, people, contracts = SS.load_judge(inp), SS.load_people(inp, opts.get("people_map")), SS.load_contracts(db)
     judge["유형"] = SS.load_types(inp)
-    judge["유형"] = judge_types_for(inp, judge, people, contracts, opts.get("judge_ask"), on_log, bool(opts.get("judge_ai")))
+    judge["유형"] = judge_types_for(inp, judge, people, contracts, opts.get("judge_ask"), on_log, bool(opts.get("judge_ai", True)))
     basis = opts["basis"]
     date.fromisoformat(basis)
     issued = opts.get("issued") or f"{date.today():%Y-%m-%d}"

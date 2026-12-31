@@ -4,7 +4,7 @@
   층 순서 = 관리대상(D-398) → 낱말 규칙(contract_kind) → 확정 유형 판정표 → DB 분류 규칙(문서종류·계약유형(대)) → AI 판정 → '규칙 밖'
   규칙 = 계약서가 아닌 문서·판매 정산 아닌 대분류만 '제외' · 계정·상품·금액 조건 없음 · 그 밖은 못 정함
   AI = 확정·규칙으로 못 정한 유형만 · 2번 같음만 보관소(`판정_자동\\셀독_계약유형.json`)에 · 다름 = 기록 안 함(다음 실행에서 다시)
-  배치 꼴(consignor 칸) = AI 켬 · 키는 물을 유형이 있을 때만 읽음 · 손 실행 = AI 안 부름(로그 한 줄) · 확정 유형 json 해시 그대로 · 규칙 판정은 보관소에 안 씀
+  AI = 배치·손 실행 꼴 모두 켬(D-504) · 키는 물을 유형이 있을 때만 읽음 · opts judge_ai False = 끔(로그 한 줄) · 확정 유형 json 해시 그대로 · 규칙 판정은 보관소에 안 씀
 실 API 호출 없음(가짜 ask).
 
     python tools/verify_judge_part2.py
@@ -110,12 +110,12 @@ def test_judge_types() -> None:
         merged2 = JS.judge_types(d, fixed, contracts, people, judged, _ask_seq(a3, a3, calls=calls2), logs.append)
         assert len(calls2) == 2 and "새 유형 나" in calls2[0] and "새 유형 가" not in calls2[0], calls2
         assert merged2["새 유형 가"]["판정"] == "대상" and merged2["새 유형 나"]["판정"] == "제외"
-        # 손 실행·시험 = AI 안 부름(로그)
+        # judge_ai False(소유자 검증 지시 · 시험) = AI 안 부름(로그 · D-504)
         logs.clear()
         judge = {"계약": judged, "유형": SS.load_types(d)}
         (d / JC.AUTO_DIR / f"{JS.TYPE_TABLE}.json").unlink()
         m3 = JOB.judge_types_for(d, judge, people, contracts, None, logs.append, ai=False)
-        assert set(m3) == {"확정 유형"} and any("AI 판정 안 함 — 배치가 아닌 실행" in m for m in logs), logs
+        assert set(m3) == {"확정 유형"} and any("AI 판정 안 함 — 판정 AI 끔" in m for m in logs), logs
         assert not (d / JC.AUTO_DIR / f"{JS.TYPE_TABLE}.json").exists()
     ok("계약유형 AI = 남는 유형만 · 2번 같음만 보관소 · 다름 = 다음 실행에서 다시 · 확정 json 해시 그대로 · 배치 아님 = AI 안 부름")
 
@@ -153,8 +153,24 @@ def test_batch_ai_lazy_key() -> None:
         m = JS.judge_types(d, fixed, contracts, people, judged, None, lambda s: None, "", make)
         assert made == [1] and m["새 유형 가"]["단계"] == JC.AI
     opts = JOB._batch({"consignor": {"accounts_dir": "x", "people_map": "p"}, "basis": "2026-12-01"})
-    assert opts["judge_ai"] is True and "judge_ai" not in JOB._batch({"basis": "2026-12-01"})
-    ok("배치 꼴 = AI 켬 · 키는 물을 유형이 있을 때만 읽음 · 손 실행 꼴 = 끔")
+    assert "judge_ai" not in opts and "judge_ai" not in JOB._batch({"basis": "2026-12-01"})   # 배치 꼴만 켜는 칸 없음(D-504)
+    a = {"items": [{"id": "T1", "verdict": "제외", "reason": "r"}, {"id": "T2", "verdict": "제외", "reason": "r"}]}
+    made: list = []
+    real = JC.openai_ask_from_store
+    JC.openai_ask_from_store = lambda log=print, tag="": (made.append(tag), _ask_seq(a, a))[1]   # 앱 키 ask 자리 = 가짜(실 API 없음)
+    try:
+        for ai, want in ((None, 1), (False, 0)):
+            made.clear()
+            logs: list = []
+            with tempfile.TemporaryDirectory() as td:
+                contracts, people, fixed, judged = _setup(Path(td))
+                kw = {} if ai is None else {"ai": ai}
+                JOB.judge_types_for(Path(td), {"유형": fixed, "계약": judged}, people, contracts, None, logs.append, **kw)   # 손 실행 꼴(ask 없음)
+            assert len(made) == want, (ai, made, logs)
+            assert want or any("판정 AI 끔" in x for x in logs), logs
+    finally:
+        JC.openai_ask_from_store = real
+    ok("배치·손 실행 꼴 = AI 켬(D-504 · 손 실행 꼴에서 앱 키 ask 만들어짐) · judge_ai False = 끔(로그) · 키는 물을 유형이 있을 때만 읽음")
 
 
 def main() -> int:

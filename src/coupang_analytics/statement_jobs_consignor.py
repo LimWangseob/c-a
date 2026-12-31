@@ -227,11 +227,11 @@ def pick_inputs(opts: dict, read=None) -> tuple[CTX.StatementArgs | None, list[s
 
 
 def judge_ask_maker(opts: dict, on_log) -> Callable | None:
-    """가전 판정 AI 켬(D-501 ③) = 배치 꼴(칸 cycle · `statement_batch._job_opts`) 또는 opts judge_ai → 앱 OpenAI 키 ask 를 만드는 함수 ·
-    opts judge_ask = 시험용 가짜 ask · 손 실행 = None(AI 안 부름 · 판정 빈 상품 = 지금처럼 '구분 모름')."""
+    """판정 AI(D-501 ③~⑥) = 배치·앱·손·개발 실행 모두 켬(D-504 실행 방법 같음) → 앱 OpenAI 키 ask 를 만드는 함수(물을 것이 있을 때만 부름) ·
+    opts judge_ai False = 끔(소유자 검증 지시 때만 · 오프라인 시험) · opts judge_ask = 시험용 가짜 ask."""
     if opts.get("judge_ask") is not None:
         return lambda: opts["judge_ask"]
-    if opts.get("judge_ai", "cycle" in opts):
+    if opts.get("judge_ai", True):
         return lambda: JC.openai_ask_from_store(on_log, JD.TAG)
     return None
 
@@ -259,16 +259,28 @@ def judge_newcontract(args: CTX.StatementArgs, opts: dict, on_log) -> None:
         on_log(f"  {JN.TAG} ⚠ 신규계약자 짝 AI 판정 못 함 — {_why(exc)} · 짝 못 정한 행 = 계약일 안 씀(다음 실행에서 다시)")
 
 
-def judge_source(args: CTX.StatementArgs, opts: dict, on_log) -> None:
-    """정산서 읽기 전 관리상품 출처 판정 빈 곳(돈이 걸린 대장 밖 상품) 규칙·AI 1번(D-501 ⑥ · 켜는 조건 = 가전과 같음) ·
-    실패 = 그날 판정 없음(그 상품 = 금액 밖 · 다음 실행에서 다시) · opts judge_history_read = 시험용 원장 상품이력 읽기 가짜."""
+def judge_source(args: CTX.StatementArgs, opts: dict, on_log):
+    """정산서 읽기 전 관리상품 출처 판정 빈 곳(돈이 걸린 대장 밖 상품) 규칙·AI 1번(D-501 ⑥ · 켜는 조건 = 가전과 같음) →
+    판정 뒤 공통 자료 ctx(새 형식 단계가 다시 읽지 않고 씀) · AI 끔·실패 = None(그날 판정 없음 · 그 상품 = 금액 밖 · 다음 실행에서 다시) ·
+    opts judge_history_read = 시험용 원장 상품이력 읽기 가짜."""
     make = judge_ask_maker(opts, on_log)
     if make is None:
-        return
+        return None
     try:
-        CTX.judge_source_ai(args, make, on_log, opts.get("judge_history_read"))
+        return CTX.judge_source_ai(args, make, on_log, opts.get("judge_history_read"))
     except Exception as exc:  # noqa: BLE001 — 판정 단계 장애 = 정산서는 확정·보관소 판정만으로 · 사유 로그(조용히 넘기지 않음)
         on_log(f"  {JS.TAG} ⚠ 관리상품 출처 판정 못 함 — {_why(exc)} · 판정 빈 대장 밖 상품 = 금액 밖(다음 실행에서 다시)")
+        return None
+
+
+def judge_before(args: CTX.StatementArgs, opts: dict, on_log):
+    """정산서 읽기 전 판정 단계 ③ 가전 → ④ 신규계약자 짝 → ⑥ 출처(배치·손 실행 같은 순서 · D-504) → ⑥ 뒤 공통 자료 ctx 또는 None.
+    ③④ 보관소는 ⑥ 의 `load` 가 읽으므로 ctx 에 셋 다 들어 있음(새 형식 단계가 이 ctx 를 씀 = 다시 안 읽음)."""
+    if judge_ask_maker(opts, on_log) is None:
+        on_log("  [판정 AI] 끔(opts judge_ai False · 소유자 검증 지시 때만) — 판정 빈 곳 = 확정·규칙 판정만 · 출처 판정 단계 안 함")
+    judge_digital(args, opts, on_log)
+    judge_newcontract(args, opts, on_log)
+    return judge_source(args, opts, on_log)
 
 
 def names_hook(args: CTX.StatementArgs, opts: dict, on_log) -> Callable | None:
@@ -360,11 +372,12 @@ def _xlsx(args: CTX.StatementArgs, skip: tuple, on_log) -> tuple[dict | None, st
 
 
 def _consignor(args: CTX.StatementArgs, skip: tuple, on_log, empty: list,
-               names_ai: Callable | None = None) -> tuple[list, list, dict, str | None]:
+               names_ai: Callable | None = None, ctx=None) -> tuple[list, list, dict, str | None]:
     """(결과, 실패, {계정ID: 정산집계 계정 이름}, abort) — skip = 정산 받기 실패 계정 + 계약 종료 계정(옛 형식 '정산서 없음' · D-427) ·
-    empty = 판매 달 없는 장(build_all) · names_ai = 상품이름 AI 판정(`names_hook` · D-501 ⑤)."""
+    empty = 판매 달 없는 장(build_all) · names_ai = 상품이름 AI 판정(`names_hook` · D-501 ⑤) ·
+    ctx = 판정 단계(`judge_before`)가 판정 뒤 돌려준 공통 자료(있으면 다시 안 읽음 · 없음 = 여기서 `CTX.load`)."""
     try:
-        ctx = CTX.load(args)
+        ctx = ctx if ctx is not None else CTX.load(args)
         judge = CM.load_judge(inputs=args.inputs)
     except Exception as exc:  # noqa: BLE001 — 공통 자료·판정표를 못 읽음 = 새 형식 전체 중단(사유 보고)
         return [], [], {}, f"위탁자정산서 공통 자료 못 읽음 — {_why(exc)}"
@@ -458,9 +471,7 @@ def run_job(opts: dict, on_log: Callable[[str], None], *, client_for=None, read=
     assert args is not None
     for n in notes:
         on_log(n)
-    judge_digital(args, opts, on_log)
-    judge_newcontract(args, opts, on_log)
-    judge_source(args, opts, on_log)
+    judged = judge_before(args, opts, on_log)        # ⑥ 뒤 ctx = 새 형식 단계가 씀(공통 자료 읽기 = ⑥ · 옛 형식 2번)
     st, abort = _xlsx(args, tuple(skip), on_log)
     if abort:
         return _result([], [], [], abort)
@@ -469,7 +480,7 @@ def run_job(opts: dict, on_log: Callable[[str], None], *, client_for=None, read=
     ended = tuple(aid for aid, _why in st["none"])     # 계약 종료(D-427) = 옛 형식과 같은 판정 · 새 형식도 안 만듦(확인 필요 아님)
     pmap, made = str(args.out / CTX.MAP_CSV), list(st["made_ids"])       # 셀독 단계가 읽음(T-231)
     empty: list = []
-    results, failed, names, abort = _consignor(args, tuple(skip) + ended, on_log, empty, names_hook(args, opts, on_log))
+    results, failed, names, abort = _consignor(args, tuple(skip) + ended, on_log, empty, names_hook(args, opts, on_log), judged)
     if abort:
         return _result([], [], st["files"], abort, accounts_dir=acc, people_map=pmap, made_accounts=made)
     folder = save(results, args.out, input_record(args))

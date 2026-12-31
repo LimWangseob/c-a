@@ -187,9 +187,10 @@ def source_targets(c: SimpleNamespace, aid: str) -> dict:
     return {pid: {n for n in ns if n} for pid, ns in out.items()}
 
 
-def judge_source_ai(a: StatementArgs, make_ask: Callable, log: Callable[[str], None] = print, read_history=None) -> dict:
+def judge_source_ai(a: StatementArgs, make_ask: Callable, log: Callable[[str], None] = print, read_history=None) -> SimpleNamespace:
     """정산서 읽기 전에 1번 — 대장 계정마다 돈이 걸린 대장 밖 상품을 근거 줄(원장 상품이력 사본)과 이름 같음 규칙 →
-    남는 것만 AI(`judge_source.judge_account`) → 보관소(뒤 `load` 가 '관리'로 합쳐 읽음) → {계정ID|등록상품ID: 출처}."""
+    남는 것만 AI(`judge_source.judge_account`) → 보관소(뒤 `load` 가 '관리'로 합쳐 읽음) → 공통 자료 ctx(보관소 저장 뒤 출처 순위만
+    `apply_sources` 로 다시 계산 = 그 뒤 `load` 와 같은 값 · 새 형식 단계가 다시 읽지 않고 씀 = 배치 공통 자료 읽기 3→2번)."""
     c = load(a)
     hist = JS.history_rows(a.out, read_history)
     held: list = []
@@ -206,7 +207,9 @@ def judge_source_ai(a: StatementArgs, make_ask: Callable, log: Callable[[str], N
         if ev and tg:
             got.update({JS.key(aid, p): s for p, s in JS.judge_account(c.source_store, aid, tg, ev, ask_once, log).items()})
     log(f"  {JS.TAG} 대장 밖 상품 출처 새 '관리' {len(got)}건(규칙·AI · 보관소 {JS.TABLE})")
-    return got
+    confirmed = SCOPE.load_sources(a.inputs / SCOPE.SOURCE)
+    apply_sources(c, confirmed, JS.store_for(a.inputs, confirmed))     # 저장된 보관소를 다시 읽음 = 새 `load` 의 출처 순위와 같은 값
+    return c
 
 
 def _accounts(a: StatementArgs, c: SimpleNamespace) -> None:
@@ -231,13 +234,20 @@ def _managed(a: StatementArgs, c: SimpleNamespace) -> None:
     c.daily, c.periods = sales_history.load_daily(a.managed_output), sales_history.load_periods(a.managed_output)
     c.listings = sales_summary.managed_listings((c.daily, c.periods), c.ledger)
     c.settle_only = settle_only_sheet(a.settle_only)
+    c.inv = SCOPE.inventory(a.managed_output)
     confirmed = SCOPE.load_sources(a.inputs / SCOPE.SOURCE)
-    c.source_store = JS.store_for(a.inputs, confirmed)
-    c.sources = JS.merged(confirmed, c.source_store)    # 확정 + 보관소 규칙·AI '관리'(D-501 ⑥ · AI 호출 = `judge_source_ai`)
-    c.ranked = {aid: SCOPE.ranked(c.settle_only.get(aid) or {}, c.sources.get(aid) or {}) for aid in set(c.settle_only) | set(c.sources)}
-    inv = c.inv = SCOPE.inventory(a.managed_output)
-    c.src_vids = {aid: SCOPE.source_vids(rk, inv.get(aid) or {}, SCOPE.sales_groups(c.periods.get(aid) or {})) for aid, rk in c.ranked.items()}
+    apply_sources(c, confirmed, JS.store_for(a.inputs, confirmed))
     c.xrows = XP.load(a.out, None, a.inputs / "체험단_보충.json")
+
+
+def apply_sources(c: SimpleNamespace, confirmed: dict, store) -> None:
+    """출처 순위(D-230) = 확정 + 보관소 규칙·AI '관리'(D-501 ⑥ · AI 호출 = `judge_source_ai`) → c.source_store·sources·ranked·src_vids
+    (c.settle_only·inv·periods 를 씀 · `_managed`·⑥ 판정 뒤·research 전후 대조가 같은 식)."""
+    c.source_store = store
+    c.sources = JS.merged(confirmed, store)
+    c.ranked = {aid: SCOPE.ranked(c.settle_only.get(aid) or {}, c.sources.get(aid) or {}) for aid in set(c.settle_only) | set(c.sources)}
+    c.src_vids = {aid: SCOPE.source_vids(rk, c.inv.get(aid) or {}, SCOPE.sales_groups(c.periods.get(aid) or {}))
+                  for aid, rk in c.ranked.items()}
 
 
 def load(a: StatementArgs) -> SimpleNamespace:

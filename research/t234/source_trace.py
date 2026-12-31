@@ -16,6 +16,7 @@ import settlement_sample as SS  # noqa: E402
 kit = SS.real_kit(ROOT / "src")
 from coupang_analytics import judge_core as JC  # noqa: E402
 from coupang_analytics import judge_source as JS  # noqa: E402
+from coupang_analytics import settlement_statement_context as CTX  # noqa: E402
 from coupang_analytics import settlement_statement_scope as SCOPE  # noqa: E402
 
 AID, PID, MON = "ljung0622", "16401394459", "2026-10"
@@ -28,9 +29,7 @@ conf = SCOPE.load_sources(a.args.inputs / SCOPE.SOURCE)
 st = JS.store_for(tmp, conf)
 st.put(JS.key(AID, PID), JC.Verdict(JC.RULE, SCOPE.HIST, "H193"))
 st.save()
-a.sources = JS.merged(conf, JS.store_for(tmp, conf))
-a.ranked = {k: SCOPE.ranked(a.settle_only.get(k) or {}, a.sources.get(k) or {}) for k in set(a.settle_only) | set(a.sources)}
-a.src_vids = {k: SCOPE.source_vids(rk, a.inv.get(k) or {}, SCOPE.sales_groups(a.periods.get(k) or {})) for k, rk in a.ranked.items()}
+CTX.apply_sources(a, conf, JS.store_for(tmp, conf))     # `_managed`·⑥ 판정 뒤와 같은 함수
 print("src_vids 늘어난 VID", sorted(set(a.src_vids.get(AID) or ()) - set(b.src_vids.get(AID) or ())))
 print("비용 짝(cost_opts) 이 상품 VID", {v: x for v, x in (b.cost_opts.get(AID) or {}).items() if x[0] == PID})
 for f in b.files.get(AID, []):

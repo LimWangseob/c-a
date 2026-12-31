@@ -340,7 +340,7 @@ def test_run_job_isolation_and_sheets() -> None:
         with layer, cm, contextlib.redirect_stdout(buf):
             got = J.run_job({"output": str(base), "out": str(out), "basis": "2026-11-24", "issued": "2026-11-24", "sheet": True,
                              "skip_accounts": {"라-상회-d4": "로그인 막힘"}, "cycle": "x", "run_id": "y",
-                             "judge_ai": False}, print, client_for=client_for)    # 배치 꼴이지만 가전 AI 끔(실 키·API 안 건드림 · AI = verify_judge_part3)
+                             "judge_ai": False}, print, client_for=client_for)    # 판정 AI 끔(실 키·API 안 건드림 · AI 길 = verify_judge_part3~6)
         log = buf.getvalue()
         assert got["abort"] is None and got["ok"] == ["a1"], got                      # 성공 계정만
         assert all(set(x) == {"id", "account", "contract", "month", "product", "amount", "reason"} for x in got["skipped"]), got["skipped"]
@@ -371,10 +371,10 @@ def test_run_job_isolation_and_sheets() -> None:
         assert [t for t in titles if "(" in t] == ["9월 합성 위탁자 (a1)", "9월 합성 위탁자 (e5)"], titles   # b2·c3·d4 = 안 씀
         layer, cm = _job_fakes(V, out, accts)
         with layer, cm, contextlib.redirect_stdout(io.StringIO()):
-            off = J.run_job({"output": str(base), "out": str(out), "basis": "2026-11-24", "issued": "2026-11-24", "skip": ["d4"]}, print,
+            off = J.run_job({"output": str(base), "out": str(out), "basis": "2026-11-24", "issued": "2026-11-24", "skip": ["d4"], "judge_ai": False}, print,
                             client_for=client_for)
             bad = J.run_job({"output": str(base), "out": str(out), "basis": "2026-11-24", "issued": "2026-11-24", "write_sheet": True,
-                             "sheets": {"2026-09": "X", "2026-10": "Y"}}, print, client_for=lambda s: BrokenClient())
+                             "sheets": {"2026-09": "X", "2026-10": "Y"}, "judge_ai": False}, print, client_for=lambda s: BrokenClient())
         assert off["ok"] == ["a1"] and not any(x["id"].startswith("시트") for x in off["skipped"]) and off["sheet"] is None, off  # 시트 쓰기 끔
         assert {x["id"]: x["reason"][:10] for x in bad["skipped"] if x["id"].startswith("시트")} == \
             {"시트 2026-09": "시트 쓰기 실패 —", "시트 2026-10": "시트 쓰기 실패 —"}, bad["skipped"]
@@ -400,7 +400,7 @@ def test_t189_contract_ended_consignor() -> None:
                       (CM, "sale_months", lambda src: ["2026-09"]), (CM, "build_month", build))
         buf = io.StringIO()
         with layer, cm, contextlib.redirect_stdout(buf):
-            got = J.run_job({"output": str(base), "out": str(out), "basis": "2026-11-26", "issued": "2026-11-26"}, print)
+            got = J.run_job({"output": str(base), "out": str(out), "basis": "2026-11-26", "issued": "2026-11-26", "judge_ai": False}, print)
         names = {Path(f).name for f in got["files"]}
     assert got["abort"] is None and got["ok"] == ["a1"] and built == ["a1"], (got, built)
     assert not [x for x in got["skipped"] if x["id"] == "c3"], got["skipped"]                 # 계약 종료 = 확인 필요 아님
@@ -425,7 +425,7 @@ def test_t231_no_sale_month() -> None:
                       (CM, "build_month", lambda ctx, src, m, judge: {**synthetic(True, m), "account": src["aid"]}))
         buf = io.StringIO()
         with layer, cm, contextlib.redirect_stdout(buf):
-            got = J.run_job({"output": str(base), "out": str(out), "basis": "2026-12-29", "issued": "2026-12-29"}, print)
+            got = J.run_job({"output": str(base), "out": str(out), "basis": "2026-12-29", "issued": "2026-12-29", "judge_ai": False}, print)
         names = {Path(f).name for f in got["files"]}
     assert got["abort"] is None and got["ok"] == ["a1", "b2"], got
     rows = [x for x in got["skipped"] if x["id"] == "b2"]
@@ -435,6 +435,48 @@ def test_t231_no_sale_month() -> None:
     assert got["people_map"] == str(out / CTX.MAP_CSV) and got["made_accounts"] == ["a1", "b2"], got
     assert "⚠ b2 위탁자정산서 판매 달 없음" in buf.getvalue(), buf.getvalue()
     print("test_t231_no_sale_month OK")
+
+
+def test_batch_common_load_twice() -> None:
+    """T-234 ⑥ 보완 재현 — 배치 꼴(cycle 칸 · 판정 AI 켬 = 가짜 ask) run_job 의 공통 자료 읽기(`CTX.load`) = 2번(옛 형식 ST.run 1 + ⑥ 출처 판정 1 ·
+    새 형식은 ⑥ 이 판정 뒤 돌려준 ctx 를 씀 · 옛 = 3번) · AI 끔(judge_ai False) = ⑥ 안 함 → 새 형식이 읽음(2번) · 결과 같음."""
+    from coupang_analytics import statement_jobs_consignor as J
+    V = _vs()
+    accts = ["가-상회-a1"]
+    seen: dict = {}
+    for name, extra in (("켬", {"cycle": "2026-12-31", "judge_ask": lambda s, u: {"items": []}, "judge_history_read": lambda: [["번호"]]}),
+                        ("끔", {"cycle": "2026-12-31", "judge_ai": False})):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            _job_output(base, V)
+            (base / "정산서" / "입력" / "관리상품_출처판정.json").write_text('{"계정": {}}', encoding="utf-8")
+            out = base / "결과"
+            layer = V.fake_statement_layer(out, accts, bad=set())
+            cm = V._Patch((CTX, "read_settle_only_live", lambda: SO_HEAD), (CM, "account_source", lambda ctx, acct: {"aid": acct.rsplit("-", 1)[-1]}),
+                          (CM, "sale_months", lambda src: ["2026-09"]),
+                          (CM, "build_month", lambda ctx, src, m, judge: {**synthetic(True, m), "account": src["aid"]}),
+                          (CTX, "judge_digital_ai", lambda *a, **k: {}), (CTX, "judge_newcontract_ai", lambda *a, **k: {}))
+            n: list = []
+            buf = io.StringIO()
+            with layer, cm, contextlib.redirect_stdout(buf):
+                fake = CTX.load
+
+                def counted(a, *rest):
+                    n.append(1)
+                    c = fake(a, *rest)
+                    c.current, c.settle_only, c.inv, c.periods = set(), {}, {}, {}
+                    return c
+                CTX.load = counted
+                try:
+                    got = J.run_job({"output": str(base), "out": str(out), "basis": "2026-12-29", "issued": "2026-12-29", **extra}, print)
+                finally:
+                    CTX.load = fake
+            assert got["abort"] is None and got["ok"] == ["a1"], (name, got, buf.getvalue())
+            assert "출처 판정 못 함" not in buf.getvalue(), buf.getvalue()
+            seen[name] = (len(n), sorted(Path(f).name for f in got["files"]))
+    assert seen["켬"][0] == 2 and seen["끔"][0] == 2, seen
+    assert seen["켬"][1] == seen["끔"][1], seen
+    print("test_batch_common_load_twice OK")
 
 
 def test_d262_excluded_pending_listed() -> None:

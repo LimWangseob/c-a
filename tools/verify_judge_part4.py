@@ -3,7 +3,7 @@
 기대(원장 D-501 ①②④ · D-500 · D-471 ② · 통제 시작문 T-234 ⓐⓑⓒ):
   층 = 확정 `신규계약자_계약일.json`(읽기만 · 해시 그대로 · 계정 단위 확정 우선) → 규칙 = 계약자 = 대표자 AND 사업자 같음(법인 표시·띄어쓰기·
   하이픈 무시)인 계정이 딱 하나 → AI = 남는 행만 · 2번 같음만 보관소(`판정_자동\\신규계약자_짝.json`) · 다름 = 기록 안 함 · 규칙 판정 = 보관소에 안 씀
-  엑셀 없음 = 계약일 ② 지금과 같음 · 계정마다 가장 이른 계약일 · '없음' 답 = 짝 없음 · 배치 꼴(cycle 칸) = AI 켬 · 손 실행 = 안 부름
+  엑셀 없음 = 계약일 ② 지금과 같음 · 계정마다 가장 이른 계약일 · '없음' 답 = 짝 없음 · AI = 배치·손 실행 모두 켬(D-504) · judge_ai False = 끔
 실 API 호출 없음(가짜 ask).
 
     python tools/verify_judge_part4.py
@@ -175,8 +175,9 @@ def test_batch_switch() -> None:
         raise OSError("연결 끊김")
     JOB.judge_newcontract(_args(d2), {"judge_ask": boom}, logs.append)
     assert any("그날 판정 없음" in x for x in logs) and not (d2 / JC.AUTO_DIR).exists(), logs
-    assert JOB.judge_ask_maker({"cycle": "1"}, print) is not None and JOB.judge_ask_maker({}, print) is None
-    ok("배치 꼴(cycle) = AI 켬 · 손 실행 = 끔 · 호출 실패 = 사유 로그 · 기록 없음")
+    assert JOB.judge_ask_maker({"cycle": "1"}, print) is not None and JOB.judge_ask_maker({}, print) is not None
+    assert JOB.judge_ask_maker({"judge_ai": False}, print) is None
+    ok("배치·손 실행 꼴 = AI 켬(D-504) · judge_ai False = 끔 · 호출 실패 = 사유 로그 · 기록 없음")
 
 
 def main() -> int:
