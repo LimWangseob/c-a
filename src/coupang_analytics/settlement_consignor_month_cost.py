@@ -12,6 +12,7 @@ import re
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 
+from coupang_analytics import judge_rules as JR
 from coupang_analytics import settlement_fee_rules as FR
 from coupang_analytics import settlement_forecast as FC
 from coupang_analytics import settlement_files as SF
@@ -340,9 +341,8 @@ def other_common(st: MonthState) -> None:
         if in_m:
             watch.update(AC.watched(r))
         _old_record(st, key, r)
-    judged = st.d["own_judge"]
-    st.j += [f"확인 필요 — 처리 판정표에 없는 {k} {x:,.0f}원(이 달 판매 기간 지급 줄 · D-305)" for k, x in sorted(watch.items())
-             if round(x) and k not in judged]
+    check, notes = JR.own_lines(st.d["own_judge"], watch, "(이 달 판매 기간 지급 줄)")   # 확정 → 규칙(D-501)
+    st.j += check + notes
     _svc_reference(st)
 
 

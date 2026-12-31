@@ -13,6 +13,7 @@ import json
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 
+from coupang_analytics import judge_rules as JR
 from coupang_analytics import settlement_additional_pay as AP
 from coupang_analytics import settlement_contract_start as CS
 from coupang_analytics import settlement_ledger as SL
@@ -394,8 +395,7 @@ class Account(AccountBase):
         if self.old_fc:
             why.append(f"확인 필요 — 정산 예정 기록 {len(self.old_fc)}줄(T-175 전 저장 · 비즈니스 인사이트·세이버·라이브·리뷰 칸 없음)의 "
                        f"기타 공제 {sum(self.old_fc):,.0f}원에 계정 정액(D-271)이 섞였을 수 있음 — 관리 몫 = 줄 비율(D-162) · 다음 정산 수집부터 나눔")
-        judged = self.ctx.own_judge.get(self.aid, {})
-        why += [f"확인 필요 — 처리 판정표에 없는 {k} {x:,.0f}원(D-305)" for k, x in sorted(self.watch.items()) if round(x) and k not in judged]
+        why += JR.own_lines(self.ctx.own_judge.get(self.aid, {}), self.watch)[0]   # 규칙 판정 = 경고 아님(D-501)
         return why + (self.cut.notes() if self.cut else [])
 
     def run(self) -> dict:

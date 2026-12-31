@@ -398,7 +398,9 @@ def test_d308_additional_round() -> None:
 
 def test_d305_watch_warning() -> None:
     """D-305: 감지 목록(윙 사유 채권추심·빠른정산 사용액·쿠팡 판매자 성장 대출 + 로켓그로스 MCA·체크카드 칸) 중 처리 판정표(파일)에 없는
-    계정×항목 = '확인 필요' 불일치 사유 · 판정표에 있는 항목은 경고 없음."""
+    계정×항목 = '확인 필요' 불일치 사유 · 판정표에 있는 항목은 경고 없음.
+    D-501(12-31 · T-234): 감지 항목 5종은 처리가 코드로 정해져 있어 판정표에 없으면 '규칙' 판정 → 경고 없음
+    (규칙 근거 줄은 월 정산서 판단 줄 · verify_judge_part1 test_own_deduct)."""
     wing = _wing(1_000_000, [("채권추심", 10_000), ("쿠팡 판매자 성장 대출", 798_784), ("상품광고비", 1_000)])
     rg = {**_rg_line(totalPayableAmount=10_000_000, totalMerchantCashAdvanceDeductionAmount=8_121_756,
                      totalAdditionalDeductionAmount=8_121_756),
@@ -406,8 +408,7 @@ def test_d305_watch_warning() -> None:
     a = _acct([wing], [rg], judge={"x1": {"채권추심": "시험 근거"}})
     a.ucheck = []
     assert a.bad == 0, a.bad
-    assert a._why() == ["확인 필요 — 처리 판정표에 없는 MCA 상환 8,121,756원(D-305)",
-                        "확인 필요 — 처리 판정표에 없는 쿠팡 판매자 성장 대출 798,784원(D-305)"], a._why()
+    assert a._why() == [], a._why()
     print("test_d305_watch_warning OK")
 
 
