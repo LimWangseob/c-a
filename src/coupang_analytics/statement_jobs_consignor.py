@@ -29,6 +29,7 @@ from coupang_analytics import judge_core as JC
 from coupang_analytics import judge_digital as JD
 from coupang_analytics import judge_names as JNM
 from coupang_analytics import judge_newcontract as JN
+from coupang_analytics import judge_seldoc_products as JSP
 from coupang_analytics import judge_source as JS
 from coupang_analytics import settlement_consignor_gsheet as GS
 from coupang_analytics import settlement_consignor_month as CM
@@ -273,18 +274,33 @@ def judge_source(args: CTX.StatementArgs, opts: dict, on_log):
         return None
 
 
+def judge_products(args: CTX.StatementArgs, opts: dict, on_log, ctx):
+    """정산서 읽기 전 셀독 상품 → 계약 판정 빈 곳(대상 계약 2건 이상 계정의 판정 없는 관리 상품) 규칙·AI 1번(D-501 ⑦ · 켜는 조건 = 가전과 같음) →
+    계약일을 다시 읽은 ctx(⑥ ctx 없음 = 여기서 `CTX.load` · 새 형식 단계가 그대로 씀) · AI 끔 = ctx 그대로 ·
+    실패 = ctx 그대로(그날 판정 없음 · 그 상품 = 지금처럼 미배정 장 + 그 계정 셀독 정산서 막음 · 다음 실행에서 다시)."""
+    make = judge_ask_maker(opts, on_log)
+    if make is None:
+        return ctx
+    try:
+        return JSP.judge_products_ai(ctx if ctx is not None else CTX.load(args), make, on_log)
+    except Exception as exc:  # noqa: BLE001 — 판정 단계 장애 = 정산서는 확정·보관소 판정만으로 · 사유 로그(조용히 넘기지 않음)
+        on_log(f"  {JSP.TAG} ⚠ 셀독 상품군 판정 못 함 — {_why(exc)} · 판정 없는 관리 상품 = 미배정 장(셀독 정산서 막음 · 다음 실행에서 다시)")
+        return ctx
+
+
 def judge_before(args: CTX.StatementArgs, opts: dict, on_log):
-    """정산서 읽기 전 판정 단계 ③ 가전 → ④ 신규계약자 짝 → ⑥ 출처(배치·손 실행 같은 순서 · D-504) → ⑥ 뒤 공통 자료 ctx 또는 None.
-    ③④ 보관소는 ⑥ 의 `load` 가 읽으므로 ctx 에 셋 다 들어 있음(새 형식 단계가 이 ctx 를 씀 = 다시 안 읽음)."""
+    """정산서 읽기 전 판정 단계 ③ 가전 → ④ 신규계약자 짝 → ⑥ 출처 → ⑦ 셀독 상품군(배치·손 실행 같은 순서 · D-504) → 공통 자료 ctx 또는 None.
+    ③④ 보관소는 ⑥ 의 `load` 가 읽고 ⑦ 은 그 ctx 의 계약일을 다시 읽으므로 ctx 에 넷 다 들어 있음(새 형식 단계가 이 ctx 를 씀 = 다시 안 읽음) ·
+    옛 형식(`_xlsx`)은 스스로 읽으므로 ⑦ 보관소도 읽음."""
     if judge_ask_maker(opts, on_log) is None:
-        on_log("  [판정 AI] 끔(opts judge_ai False · 소유자 검증 지시 때만) — 판정 빈 곳 = 확정·규칙 판정만 · 출처 판정 단계 안 함")
+        on_log("  [판정 AI] 끔(opts judge_ai False · 소유자 검증 지시 때만) — 판정 빈 곳 = 확정·규칙 판정만 · 출처·상품군 판정 단계 안 함")
     judge_digital(args, opts, on_log)
     judge_newcontract(args, opts, on_log)
-    return judge_source(args, opts, on_log)
+    return judge_products(args, opts, on_log, judge_source(args, opts, on_log))
 
 
 def names_hook(args: CTX.StatementArgs, opts: dict, on_log) -> Callable | None:
-    """상품이름 판정 AI(D-501 ⑤ · 켜는 조건 = 가전과 같음 · 손 실행 = None) → build_all 의 names_ai.
+    """상품이름 판정 AI(D-501 ⑤ · 켜는 조건 = 가전과 같음 · 끔(opts judge_ai False) = None · D-504) → build_all 의 names_ai.
     계정마다 월 자료 '상품명 판정 후보'(판정 없는 등록상품)만 물음 · 키 = 물을 상품이 처음 나올 때 1번 읽음 ·
     새 판정 기록 = 새 판정표(확정 + 보관소) 돌려줌 · 없음·실패 = None(그 상품 = 지금처럼 혼자 한 줄 · 다음 실행에서 다시)."""
     make = judge_ask_maker(opts, on_log)

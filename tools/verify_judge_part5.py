@@ -4,7 +4,7 @@
   층 = 확정 `상품이름_판정.json`(읽기만 · 해시 그대로 · 확정 등록상품은 묻지 않음) → 규칙 없음(D-501 ③ 상품이름 = AI만) →
   AI = 월 정산서 '상품명 판정 후보'(판정 없는 등록상품)만 계정마다 · 답 = 기존 줄 이름 / 자기 지금 표시(혼자) / 다른 후보의 지금 표시(같이 묶음) ·
   2번 같음만 보관소(`판정_자동\\상품이름.json`) · 다름 = 기록 안 함 · 짝이 판정 못 받음 = 그 묶음 전체 기록 안 함(다음 실행에서 같이)
-  보관소 없음 = 판정표가 확정과 똑같음 · 기록되면 그 계정만 다시 만듦(월 자료 중복 없음) · 배치 꼴만 AI · 손 실행 = 안 부름
+  보관소 없음 = 판정표가 확정과 똑같음 · 기록되면 그 계정만 다시 만듦(월 자료 중복 없음) · 배치·손 실행 모두 AI(D-504) · 끔 = opts judge_ai False
 실 API 호출 없음(가짜 ask).
 
     python tools/verify_judge_part5.py
@@ -131,7 +131,7 @@ def test_merged_and_lines() -> None:
 
 
 def test_hook_and_rebuild() -> None:
-    assert JOB.names_hook(SimpleNamespace(inputs=Path(".")), {}, print) is None, "손 실행 = AI 안 부름"
+    assert JOB.names_hook(SimpleNamespace(inputs=Path(".")), {"judge_ai": False}, print) is None, "끔(judge_ai False) = AI 안 부름(D-504)"
     d = _inputs()
     calls: list = []
     hook = JOB.names_hook(SimpleNamespace(inputs=d), {"judge_ask": _ask(_pick, calls)}, print)
@@ -154,7 +154,7 @@ def test_hook_and_rebuild() -> None:
     assert seen == [("2026-11", 2), ("2026-12", 2), ("2026-11", 0), ("2026-12", 0)] and not failed and len(calls) == 2
     assert any("다시 만듦" in x for x in logs)
     assert json.loads((d / JC.AUTO_DIR / f"{JNM.TABLE}.json").read_text(encoding="utf-8"))["판정"][f"{AID}|103"]["값"] == "보냉백 BG001"
-    ok("배치 꼴 = 후보 있는 계정만 물음(2번) → 기록되면 그 계정만 새 판정표로 다시 만듦(월 자료 중복 없음) · 손 실행 = 안 부름")
+    ok("배치 꼴 = 후보 있는 계정만 물음(2번) → 기록되면 그 계정만 새 판정표로 다시 만듦(월 자료 중복 없음) · 끔 = 안 부름(D-504)")
 
 
 def test_hook_failure_keeps() -> None:

@@ -157,13 +157,42 @@ def load_people(inputs: Path, path: Path | None = None) -> dict:
 
 
 def load_judge(inputs: Path) -> dict:
+    """판정표 → '상품' = 확정 + 보관소 규칙·AI 판정(`with_products` · D-501 ⑦)."""
     p = inputs / JUDGE
     if not p.is_file():
         raise SeldocInputError(f"시작 전 중단 — 판정표 {p} 없음")
     j = json.loads(p.read_text(encoding="utf-8"))
     if not isinstance(j.get("계약"), dict):
         raise SeldocInputError(f"시작 전 중단 — 판정표 {p} 에 '계약' 없음")
-    return j
+    return with_products(inputs, j)
+
+
+# ── ⑦ 상품 → 계약 판정 보관소(D-501 · 확정 = 판정표 '상품' · 규칙·AI = `판정_자동\\셀독_상품군.json` · 판정 = `judge_seldoc_products`) ──
+PRODUCT_TABLE = "셀독_상품군"
+
+
+def product_key(aid: str, pid: str) -> str:
+    return f"{aid}|{pid}"
+
+
+def product_store(inputs: Path, products: dict) -> JC.JudgeStore:
+    """보관소 — 확정 판정표 '상품' 키(계정ID|등록상품ID · 판정 '확인 필요'·'제외' 포함)는 잠금(확정 값 안 바뀜 · 전역 D-088)."""
+    fixed = {product_key(aid, pid): (e.get("문서ID") or e.get("판정") or "") for aid, ps in products.items() for pid, e in ps.items()}
+    return JC.JudgeStore(inputs, PRODUCT_TABLE, fixed)
+
+
+def with_products(inputs: Path, judge: dict) -> dict:
+    """판정표 복사본 — '상품' = 확정 + 보관소 계약 배정(줄마다 '단계' · 근거 머리에 [단계 · D-501]) · 보관소 없음 = 판정표 그대로."""
+    products = judge.get("상품") or {}
+    store = product_store(inputs, products)
+    if not store.auto:
+        return judge
+    out = {aid: dict(ps) for aid, ps in products.items()}
+    for k, rec in store.auto.items():
+        aid, pid = k.split("|", 1)
+        out.setdefault(aid, {})[pid] = {"문서ID": rec["값"], "상품명": None, "단계": rec["단계"],
+                                        "근거": f"[{rec['단계']} · D-501] {rec.get('근거', '')}"}
+    return {**judge, "상품": out}
 
 
 def load_types(inputs: Path) -> dict:
