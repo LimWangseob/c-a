@@ -1,12 +1,13 @@
 """⑥ 관리상품 출처 판정(D-501 · T-234 단계 2) — 확정 `관리상품_출처판정.json` → 이름 같음 규칙 → 남는 것만 AI → 보관소 `판정_자동\\출처.json`.
 
-판정 = 지금 관리대장(VID·같은 상품명)에 없는 등록상품이 옛 대장·이력원장 근거 줄의 '같은 상품'인지(D-230 · D-427 · 같은 상품 = '관리').
-- 근거 줄 = ① 옛 PC 관리대장(선택 입력 `옛대장_상품.json` = `settlement_scope_judge.old_ledger_rows` 꼴 · 없으면 안 씀)
-  ② 원장 '상품이력'(배치 때 한 번 읽어 출력 폴더 사본 · D-495 · D-478).
+판정 = 지금 관리대장(VID·같은 상품명)에 없는 등록상품이 원장 '상품이력' 근거 줄의 '같은 상품'인지(D-230 · D-427 · 같은 상품 = '관리').
+- 근거 줄 = 원장 '상품이력'(배치 때 한 번 읽어 출력 폴더 사본 · D-495 · D-478)만.
+  옛 PC 관리대장 = 확정 판정(108건)으로 끝 · 앱 안 규칙·AI 근거로 안 씀(D-505 후보: 옛 대장 = 확정만 · 소유자 12-31 14:53 현행 유지) ·
+  확정 판정 출처 '옛 대장'(`SCOPE.OLD`)은 그대로 읽음.
 - 묻는 상품 = 돈이 걸린 것만 = 정산 파일 주문 줄·비용만 있는 등록상품(정산서 금액은 이 둘로만 정해짐) 중 대장 관리·확정·보관소에 없는 것.
 - 규칙 = 근거 줄 이름이 등록명·노출명과 띄어쓰기·대소문자·하이픈만 다름(옛 PROMPT 기준 1 · 재현율 12-31 = 확정 108 중 같음 7·다름 0
-  `research/t234/recall_source.py`) · 옛 대장 줄 먼저(출처 순위 D-230).
-- AI = 계정마다 근거 줄 목록 + 남는 상품 · 2번 같을 때만 기록 · '관리' 답은 근거 줄 표시(O1·H3)가 그 출처에 있어야 함 ·
+  `research/t234/recall_source.py`).
+- AI = 계정마다 근거 줄 목록 + 남는 상품 · 2번 같을 때만 기록 · '관리' 답은 근거 줄 표시(H3)가 있어야 함 ·
   '없음' 도 기록(근거 지문과 함께 — 근거 줄이 바뀌면 다시 물음) · '확인 필요'·다름·실패 = 기록 안 함(그 상품 = 금액 밖 · 다음 실행에서 다시).
 """
 from __future__ import annotations
@@ -23,20 +24,19 @@ from coupang_analytics import settlement_statement_scope as SCOPE
 
 TABLE = "출처"
 TAG = "[판정 출처]"
-OLD_FILE = "옛대장_상품.json"            # 선택 입력 {계정ID: [옛 대장 줄]}
 HIST_COPY = "원장_상품이력_사본.json"    # 출력 폴더 · 실행 때 1번 읽은 원장 '상품이력'(머리 줄 포함 격자)
 NONE = "없음"
-ALLOWED = {SCOPE.OLD, SCOPE.HIST, NONE, SCOPE.CHECK}
+ALLOWED = {SCOPE.HIST, NONE, SCOPE.CHECK}
 CHUNK = 120
 SYSTEM = (
     "너는 위탁 판매 정산에서 '정산 대상 상품'을 판정한다. 결과는 정산서 금액이 되므로 추측하지 않는다. "
-    "아래 [근거 줄]은 한 계정의 옛 관리대장(O 번호)·원장 상품이력(H 번호) 줄이다. 줄마다 들어오는 쿠팡 등록상품(등록명·노출명)이 "
+    "아래 [근거 줄]은 한 계정의 원장 상품이력(H 번호) 줄이다. 줄마다 들어오는 쿠팡 등록상품(등록명·노출명)이 "
     "근거 줄 중 '같은 상품'을 가리키는지 정한다. 같은 상품 = 용도·대상·형태가 같은 상품(근거 이름은 담당자가 쓴 약칭 · 쿠팡 이름은 길고 꾸밈말이 많음 · "
     "오타·띄어쓰기·브랜드·색상·사이즈·수량은 의미에 영향 없음 · 둘 다 모델 코드가 있고 서로 다르면 다른 상품 · 묶음에 없는 지식은 근거로 쓰지 않음). "
-    "verdict = '옛 대장'(O 줄에서 찾음 · O 줄을 H 줄보다 먼저 봄) | '이력원장'(H 줄에서만 찾음) | '없음'(어느 줄과도 다른 상품) | "
+    "verdict = '이력원장'(H 줄에서 찾음) | '없음'(어느 줄과도 다른 상품) | "
     "'확인 필요'(근거 이름이 '전자제품'처럼 종류를 알 수 없어 정할 수 없음). "
-    "'옛 대장'·'이력원장'이면 reason 을 그 근거 줄 번호(예: O2, H15)로 시작하고 왜 같은 상품인지 적는다. "
-    'JSON 으로만 답한다: {"items":[{"id":"P1","verdict":"옛 대장|이력원장|없음|확인 필요","reason":"근거 한 줄"}]}'
+    "'이력원장'이면 reason 을 그 근거 줄 번호(예: H15)로 시작하고 왜 같은 상품인지 적는다. "
+    'JSON 으로만 답한다: {"items":[{"id":"P1","verdict":"이력원장|없음|확인 필요","reason":"근거 한 줄"}]}'
 )
 
 
@@ -44,10 +44,9 @@ def norm(s) -> str:
     return re.sub(r"[\s\-]", "", str(s or "")).lower()
 
 
-def evidence(old: list, hist: list) -> list[tuple[str, str, str]]:
-    """[(표시, 출처, 이름)] — 옛 대장 줄 O1.. · 이력원장 줄 H1..(원장 번호가 있으면 그 번호)."""
-    out = [(f"O{n}", SCOPE.OLD, str(r.get("상품") or "")) for n, r in enumerate(old, 1)]
-    out += [(f"H{r.get('번호') or n}", SCOPE.HIST, str(r.get("상품명") or "")) for n, r in enumerate(hist, 1)]
+def evidence(hist: list) -> list[tuple[str, str, str]]:
+    """[(표시, 출처, 이름)] — 이력원장 줄 H1..(원장 번호가 있으면 그 번호)."""
+    out = [(f"H{r.get('번호') or n}", SCOPE.HIST, str(r.get("상품명") or "")) for n, r in enumerate(hist, 1)]
     return [e for e in out if e[2].strip()]
 
 
@@ -56,12 +55,11 @@ def fingerprint(ev: list) -> str:
 
 
 def rule(names: set, ev: list) -> tuple[str, str] | None:
-    """(출처, 근거) — 근거 줄 이름이 상품 이름(등록명·노출명) 중 하나와 띄어쓰기·대소문자·하이픈만 다르면 그 출처(옛 대장 먼저)."""
+    """(출처, 근거) — 근거 줄 이름이 상품 이름(등록명·노출명) 중 하나와 띄어쓰기·대소문자·하이픈만 다르면 그 출처."""
     want = {norm(n) for n in names if norm(n)}
-    for src in (SCOPE.OLD, SCOPE.HIST):
-        for mark, s, name in ev:
-            if s == src and norm(name) in want:
-                return src, f"{mark} '{name}' = 상품 이름과 띄어쓰기·대소문자·하이픈만 다름"
+    for mark, src, name in ev:
+        if norm(name) in want:
+            return src, f"{mark} '{name}' = 상품 이름과 띄어쓰기·대소문자·하이픈만 다름"
     return None
 
 
@@ -98,7 +96,7 @@ def pending(store: JC.JudgeStore, aid: str, targets: dict, fp: str) -> dict:
 
 def _agreed(src: str, why: str, ev: list) -> bool:
     """'관리' 답의 근거 줄 표시가 그 출처 줄에 있는지(없는 줄을 지어낸 답 = 기록 안 함)."""
-    m = re.match(r"\s*([OH]\d+)", why)
+    m = re.match(r"\s*(H\d+)", why)
     if m is None:
         return False
     return any(mark == m.group(1) and s == src for mark, s, _n in ev)
@@ -141,12 +139,6 @@ def judge_account(store: JC.JudgeStore, aid: str, targets: dict, ev: list, make_
                 log(f"  {TAG} 확인 필요 {aid} {ids[k]} — {why}(기록 안 함 · 금액 밖 · 다음 실행에서 다시)")
     store.save()
     return got
-
-
-def old_rows(inputs: Path) -> dict:
-    """선택 입력 `옛대장_상품.json` → {계정ID: [줄]} · 없으면 {}(옛 대장 근거 안 씀)."""
-    p = inputs / OLD_FILE
-    return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
 
 
 def read_history_live() -> list:

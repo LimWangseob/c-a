@@ -1,8 +1,8 @@
 """⑥ 출처 규칙 '관리' 건 전후 — 저장 자료(ctx pkl)를 그대로 두고(전) 보관소에 규칙 판정을 넣은 것처럼 출처 순위를 다시 계산(후) →
 옛 형식 요약 줄·새 형식 달마다 정산 금액 비교(읽기만 · 실제 입력 폴더 안 씀 · 보관소 = 임시 폴더 · AI 없음).
 
-    python research/t234/source_ab.py <저장 이름> <ctx pkl> <결과.txt> [--with-old]
---with-old = 옛 대장 근거(T33 판정 요청 묶음)도 씀 · 없으면 원장 상품이력만(지금 배치 = 옛대장_상품.json 입력 없음).
+    python research/t234/source_ab.py <저장 이름> <ctx pkl> <결과.txt>
+근거 = 원장 상품이력만(옛 대장 = 확정만 · 소유자 12-31 14:53 현행 유지 · 옛 대장 포함 결과 = 전후_옛대장포함.txt 는 그 전 실행 기록).
 후 = `settlement_statement_context._managed` 240~242줄과 같은 식으로 c.sources·c.ranked·c.src_vids 만 다시 계산(load 의 나머지는 출처를 안 씀).
 """
 from __future__ import annotations
@@ -26,8 +26,6 @@ from coupang_analytics import settlement_statement_scope as SCOPE  # noqa: E402
 from coupang_analytics import settlement_consignor_month as CM  # noqa: E402
 
 name, pkl, dst = sys.argv[1], sys.argv[2], Path(sys.argv[3])
-with_old = "--with-old" in sys.argv
-PK = ROOT / "output/_분석_261113_T33_전계정판정/판정요청"
 hist = SJ.history_rows(json.loads((ROOT / "output/_분석_261112_T25_이관대조/원장_상품이력_스냅샷.json").read_text(encoding="utf-8")))
 lines: list = []
 
@@ -49,9 +47,7 @@ confirmed = SCOPE.load_sources(after.args.inputs / SCOPE.SOURCE)
 store = JS.store_for(tmp, confirmed)
 hits: dict = {}
 for aid in sorted(after.current):
-    p = PK / f"요청_{aid}.json"
-    old = json.loads(p.read_text(encoding="utf-8"))["근거자료"]["① 옛대장"] if with_old and p.is_file() else []
-    ev = JS.evidence(old, hist.get(aid, []))
+    ev = JS.evidence(hist.get(aid, []))
     for pid, ns in sorted(CTX.source_targets(after, aid).items()):
         r = JS.rule(ns, ev)
         if r:
@@ -64,7 +60,7 @@ after.ranked = {aid: SCOPE.ranked(after.settle_only.get(aid) or {}, after.source
                 for aid in set(after.settle_only) | set(after.sources)}
 after.src_vids = {aid: SCOPE.source_vids(rk, after.inv.get(aid) or {}, SCOPE.sales_groups(after.periods.get(aid) or {}))
                   for aid, rk in after.ranked.items()}
-say(f"저장 자료 {name}/{pkl} · 옛 대장 근거 {'씀' if with_old else '안 씀(지금 배치와 같음)'} · 규칙 '관리' {sum(map(len, hits.values()))}건")
+say(f"저장 자료 {name}/{pkl} · 근거 = 원장 상품이력만 · 규칙 '관리' {sum(map(len, hits.values()))}건")
 for aid, hs in hits.items():
     for pid, src, why, ns in hs:
         say(f"  {aid} {pid} {ns} = {src} — {why}")

@@ -188,13 +188,10 @@ def source_targets(c: SimpleNamespace, aid: str) -> dict:
 
 
 def judge_source_ai(a: StatementArgs, make_ask: Callable, log: Callable[[str], None] = print, read_history=None) -> dict:
-    """정산서 읽기 전에 1번 — 대장 계정마다 돈이 걸린 대장 밖 상품을 근거 줄(옛 대장 선택 입력 + 원장 상품이력 사본)과 이름 같음 규칙 →
+    """정산서 읽기 전에 1번 — 대장 계정마다 돈이 걸린 대장 밖 상품을 근거 줄(원장 상품이력 사본)과 이름 같음 규칙 →
     남는 것만 AI(`judge_source.judge_account`) → 보관소(뒤 `load` 가 '관리'로 합쳐 읽음) → {계정ID|등록상품ID: 출처}."""
     c = load(a)
     hist = JS.history_rows(a.out, read_history)
-    old = JS.old_rows(a.inputs)
-    if not old:
-        log(f"  {JS.TAG} 옛 대장 근거 없음(입력 {JS.OLD_FILE} 없음) — 원장 상품이력만 근거")
     held: list = []
 
     def ask_once():
@@ -205,7 +202,7 @@ def judge_source_ai(a: StatementArgs, make_ask: Callable, log: Callable[[str], N
     for aid in sorted(c.current):
         if a.only and aid not in a.only:
             continue
-        ev, tg = JS.evidence(old.get(aid, []), hist.get(aid, [])), source_targets(c, aid)
+        ev, tg = JS.evidence(hist.get(aid, [])), source_targets(c, aid)
         if ev and tg:
             got.update({JS.key(aid, p): s for p, s in JS.judge_account(c.source_store, aid, tg, ev, ask_once, log).items()})
     log(f"  {JS.TAG} 대장 밖 상품 출처 새 '관리' {len(got)}건(규칙·AI · 보관소 {JS.TABLE})")
