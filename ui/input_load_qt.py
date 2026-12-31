@@ -13,9 +13,7 @@ from PySide6 import QtCore, QtWidgets
 from coupang_analytics import account_suspend, login_today, settlement_accounts, shopmine_sync
 from coupang_analytics import holiday_source
 from coupang_analytics import gsheet_api, gsheet_index
-from coupang_analytics.input_list import (parse_input_list, parse_input_rows,
-                                           parse_password_candidates,
-                                           read_ledger_rows, read_xlsx_rows)
+from coupang_analytics.input_list import parse_input_rows, parse_password_candidates, read_ledger_rows
 from coupang_analytics.promo_sheet import read_promo_sheet
 from coupang_analytics.kw_volume import NaverCredentials, parse_credentials_file
 from coupang_analytics import run_result
@@ -32,15 +30,6 @@ class InputLoadMixin:
     def _remember_dir(self, key: str, path: str) -> None:
         """선택한 파일의 폴더를 그 용도의 '직전 폴더'로 저장 → 다음엔 그 폴더에서 열림."""
         QtCore.QSettings("coupang-analytics", "ui").setValue(f"dir/{key}", str(Path(path).parent))
-
-    def load_input(self):
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self, "입력 분석용 엑셀", self._last_dir("input"), "Excel (*.xlsx)")
-        if not path:
-            return
-        self._remember_dir("input", path)
-        self._apply_input(path, label=Path(path).name)
-        _cfg_save_shared("file/input", str(path))   # 무인 자동로드용(config.json + 레지스트리)
 
     def _set_input_list(self, il, label: str) -> None:
         """파싱된 InputList 를 UI 상태(상품목록·라벨·로그)에 반영. 파일/구글시트 공용."""
@@ -81,16 +70,6 @@ class InputLoadMixin:
         except gsheet_api.GSheetError as exc:
             self.log(f"[마케팅] 출력 계정목록 마케팅 읽기 건너뜀: {exc}")
 
-    def _apply_input(self, path, label: str | None = None) -> bool:
-        """PC 입력 엑셀 파싱·상품목록·비번 저장(수동/무인 공용). 영속은 호출부가 담당."""
-        il = parse_input_list(path)
-        self._set_input_list(il, label or Path(path).name)
-        try:
-            self._apply_pw_candidates(parse_password_candidates(read_xlsx_rows(path)))
-        except Exception as exc:              # 비번 읽기 실패는 비치명(저장된 값으로 로그인·사유 명시)
-            self.log(f"[비번] PC 엑셀 비밀번호 읽기 실패({exc.__class__.__name__}) — 저장된 비밀번호 사용")
-        return True
-
     def _apply_pw_candidates(self, cands: dict) -> None:
         """관리대장 비번 후보 반영(매 로드 = 매 실행 대장과 비교·D-012). 첫 후보는 DPAPI 저장(빈 칸 계정은 기존 저장값 유지),
         한 계정 여러 줄의 값이 다르면 경고(행 번호·값 순서)하고 로그인 때 차례로 시도."""
@@ -116,10 +95,8 @@ class InputLoadMixin:
             return
         if self.src_registry_radio.isChecked():
             src, name = registry_ui.SOURCE_REGISTRY, "원장(관리중만)"
-        elif self.src_gsheet_radio.isChecked():
+        else:                           # PC 엑셀 입력 없음(D-499)
             src, name = "gsheet", "구글시트 관리대장"
-        else:
-            src, name = "file", "PC 엑셀"
         _cfg_save_shared("input/source", src)
         self.log(f"[입력] 기본 입력 소스 = {name}"
                  + ("" if src == "gsheet" else " — 구글시트는 여전히 '관리대장에서 불러오기'로 수동 사용 가능"))
@@ -210,10 +187,9 @@ class InputLoadMixin:
         st = QtCore.QSettings("coupang-analytics", "ui")
         return registry_ui.auto_load_input(
             st.value("input/source", "", type=str), st.value("gsheet/input_url", "", type=str),
-            st.value(registry_ui.KEY_URL, "", type=str).strip(), st.value("file/input", "", type=str),
+            st.value(registry_ui.KEY_URL, "", type=str).strip(),
             from_registry=self._apply_input_registry,
-            from_ledger=lambda url, persist: self._apply_input_gsheet(url, persist=persist),
-            from_file=self._apply_input, log=self.log)
+            from_ledger=lambda url, persist: self._apply_input_gsheet(url, persist=persist), log=self.log)
 
     def _store_passwords_map(self, pw_map: dict, quiet=False) -> int:
         """{계정아이디: 비밀번호} 를 DPAPI(이 PC 전용)로 저장. 관리대장(파일/구글시트) 공용.

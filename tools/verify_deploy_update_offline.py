@@ -265,6 +265,17 @@ def case_apply_bat(base: Path) -> None:
                            creationflags=NO_WIN, timeout=120)
         ok(r.returncode == 0 and read(home / "output/정산서/입력/a.json") == "1",
            f"{'끌어다 놓기' if args else '옆에 두고 실행'} 종료코드 0 (실제 {r.returncode}) {r.stdout.decode('utf-8', 'replace')[-200:] if r.returncode else ''}")
+    sd, db6, db11 = home / "output/정산서/입력_셀독", "계약서_정밀분석_DB_전수_v6.xlsx", "계약서_정밀분석_DB_전수_v11.xlsx"
+    sd.mkdir(parents=True, exist_ok=True)
+    (sd / db6).write_text("v6", encoding="utf-8")
+    for files, want in (({"입력/b.json": "2"}, [db6]), ({f"입력_셀독/{db11}": "v11", "입력_셀독/판정.json": "j"}, [db11])):
+        time.sleep(1.1)
+        make_zip(home / "정산서입력_261231.zip", files)
+        r = subprocess.run(["cmd", "/c", str(home / APPLY_BAT.name), str(home / "정산서입력_261231.zip")], capture_output=True,
+                           stdin=subprocess.DEVNULL, creationflags=NO_WIN, timeout=120)
+        ok(r.returncode == 0 and sorted(p.name for p in sd.glob("계약서_정밀분석_DB*.xlsx")) == want,
+           f"계약 DB 1개 유지(T-234 ①) — 묶음에 DB {'있음 = 옛 DB 보관' if len(files) > 1 else '없음 = 그대로'} (실제 {r.returncode})")
+    ok([read(p) for p in (home / "output/정산서/입력/보관").rglob(db6) if "받은묶음" not in p.parts] == ["v6"], "옛 계약 DB = 보관 폴더에 남음")
 
 
 def case_package() -> None:

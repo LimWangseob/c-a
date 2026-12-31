@@ -61,6 +61,7 @@ CHECKS = [
     ("정산 계산(지급일·금액·파싱 골든)", "tools/verify_settlement_offline.py", True),
     ("정산 런타임(다운로드·감시·검증 시트·지급일 대조)", "tools/verify_settlement_runtime_offline.py", True),
     ("정산서 배치 실행기(완료 뒤 띄우기·재시작·하루 1번·실패 계정·모듈 없음·잠금 D-399)", "tools/verify_statement_batch_offline.py", True),
+    ("정산서 배치 2부(실행 때 관리대장 읽기·못 읽으면 멈춤·셀독 입력 검사·관리대장 계약 계정 사유 줄 D-495·D-498 T-234)", "tools/verify_statement_batch_part2.py", True),
     ("정산서 파일별 읽은 결과 저장(내용·코드 지문·값 같음·배치에서만 켬 D-419)", "tools/verify_settlement_read_store_offline.py", True),
     ("쿠팡 확정 장부(닫는 조건·다시 열림·원문 값·두 길 값 같음·배치 단계 D-419)", "tools/verify_settlement_confirmed_offline.py", True),
     ("위탁정산서 계산 규칙(배분·장부·추가지급·입력 폴더)", "tools/verify_settlement_statements_offline.py", True),

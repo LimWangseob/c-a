@@ -5,6 +5,8 @@
 24:00 까지 못 끝난 날(`_완료.json` 없음) = 안 돎(소유자 11-24).
 
 순서(각 단계 = 자식 프로세스 `statements --stage …` · 메모리 격리 · 한 단계가 실패해도 다음 단계는 돎):
+  ⓪ 관리대장(구글) 한 번 읽어 배치 폴더에 사본(`registry_snapshot` · D-495 · D-498) — 못 읽음 = 그 회차 멈춤(정산서 안 만듦 · 옛 사본으로
+     대신 안 함 · 회차 기록 안 씀 → 정산 프로그램 재시작·`--redo` 때 같은 회차 다시) · 위탁 = 사본 계정으로 대응표 · 셀독 = 사본 계약 블록
   ① 입력 확인(위탁 = 입력 폴더 고정 이름(REQUIRED) + 판정표 2개(D-478) · 셀독 = `입력_셀독` 폴더) — 없으면 그 종류만 '중단'
   ①-2 원장 '정산전용상품' 시트 = 한 번 읽어 배치 폴더에 사본(위탁이 그 사본으로 계산 · 못 읽음 = 위탁 중단 · D-478) · 기준일 = 회차 날짜
   ② 최신 `정산집계_*.xlsx`(없거나 옛 형식 = `stats` 자식 1번)
@@ -38,6 +40,7 @@ from pathlib import Path
 from . import settlement_confirmed_read as CONFIRMED
 from . import settlement_read_store as READS
 from . import settlement_store as STORE
+from . import registry_snapshot as RS
 from . import settlement_watch as W
 from .registry_lock import RegistryLockError, registry_lock
 
@@ -266,14 +269,26 @@ def _diff(opts: dict) -> dict:
 
 
 # ── 단계 ──────────────────────────────────────────────────
+def seldoc_input_problem(folder: Path) -> str:
+    """셀독 입력 폴더 문제('' = 맞음) — 계약상품군 판정표 있음 · 계약 DB 사본 정확히 1개(여럿 = 어느 것인지 모름 · 교체 규칙 deploy/inputs_apply.ps1)."""
+    from . import settlement_seldoc_source as SSRC
+    if not folder.is_dir():
+        return f"입력 없음 — {folder.resolve()} 폴더 없음"
+    dbs = sorted(p.name for p in folder.glob(SSRC.DB_GLOB) if p.is_file())
+    miss = ([] if (folder / SSRC.JUDGE).is_file() else [SSRC.JUDGE]) + ([] if dbs else [SSRC.DB_GLOB])
+    if miss:
+        return f"입력 없음 — {folder.resolve()}: {', '.join(miss)}"
+    return "" if len(dbs) == 1 else f"계약 DB 사본 {len(dbs)}개({', '.join(dbs)}) — 1개여야 함(옛 DB 를 보관으로 옮김)"
+
+
 def check_inputs() -> dict[str, str]:
-    """{단계: 중단 사유('' = 있음)} — 위탁 = 입력 폴더 고정 이름(settlement_statement_context.REQUIRED) + 판정표 2개(D-478) · 셀독 = 폴더에 파일."""
+    """{단계: 중단 사유('' = 있음)} — 위탁 = 입력 폴더 고정 이름(관리대장 스냅샷 ledger.json 은 배치가 실행 때 읽은 사본을 씀 · D-495) +
+    판정표 2개(D-478) · 셀독 = 계약상품군 판정표 + 계약 DB 사본 1개."""
     from . import settlement_consignor_month as CM
     from . import settlement_statement_context as SC
-    miss = SC.missing_inputs(INPUTS) + CM.missing_judges(INPUTS)
-    has_seldoc = SELDOC_INPUTS.is_dir() and any(p.is_file() for p in SELDOC_INPUTS.iterdir())
+    miss = SC.missing_inputs(INPUTS, has_ledger=True) + CM.missing_judges(INPUTS)
     return {"consignor": f"입력 없음 — {INPUTS.resolve()}: {', '.join(miss)}" if miss else "",
-            "seldoc": "" if has_seldoc else f"입력 없음 — {SELDOC_INPUTS.resolve()} 에 파일 없음"}
+            "seldoc": seldoc_input_problem(SELDOC_INPUTS)}
 
 
 def stats_problem(path: Path) -> str:
@@ -349,14 +364,42 @@ def _ledger_stage(opts: dict, run_dir: Path, blog: BatchLog) -> dict:
     return res
 
 
-def _job_opts(cycle: str, run_dir: Path, blog: BatchLog, stats: Path | None, skip: dict) -> dict:
+REGISTRY_READ = None                       # 시험 = 가짜 읽기(실 구글 읽기 금지) · None = 관리대장 실제 읽기
+REGISTRY_TRIES, REGISTRY_WAIT_SEC = 3, 60.0  # 못 읽음 = 1분 쉬고 다시(인터넷 순간 끊김) · 3번 다 못 읽으면 회차 멈춤(D-498)
+
+
+def _registry_stage(run_dir: Path, blog: BatchLog) -> tuple[Path | None, dict]:
+    """관리대장 한 번 읽어 배치 폴더 사본(D-495) → (사본 경로|None, 단계 결과). 못 읽음 = None + abort 사유(D-498)."""
+    try:
+        dest = RS.save((run_dir / RS.SNAPSHOT).resolve(), REGISTRY_READ, tries=REGISTRY_TRIES, wait_sec=REGISTRY_WAIT_SEC, log=blog.line)
+    except RS.RegistryReadError as exc:
+        blog.line(f"[관리대장] ❌ {exc} — 위탁·셀독 정산서 안 만듦(옛 사본으로 대신하지 않음 · D-498)")
+        return None, {**_result(str(exc)), "state": STOP}
+    snap = RS.load(dest)
+    note = f"계정 {len(snap['accounts'])} · 셀독 계약 블록 {sum(len(v) for v in snap['contracts'].values())}개({len(snap['contracts'])}계정) · 사본 {dest}"
+    blog.line(f"[관리대장] {note}")
+    return dest, {**_result(files=[str(dest)], note=note), "state": OK}
+
+
+def _registry_stopped(cycle: str, done: dict, reg: dict, run_dir: Path, blog: BatchLog) -> int:
+    """관리대장 못 읽은 회차 = 보고·상태만(회차 기록 안 씀 → 정산 프로그램 재시작(--resume)·사람 `--redo` 때 같은 회차를 다시 돎 ·
+    지난 배치 기록은 그대로 = 다음 차이 비교 기준 유지)."""
+    items = [[date.today().isoformat(), _labels()["registry"], "", "", "", "", "", f"중단 — {reg['abort']}"]]
+    report = write_report(blog, cycle, done, STOP, {"registry": reg}, {}, {}, run_dir, items)
+    blog.line(f"정산서 배치 멈춤 — 관리대장 못 읽음 · 보고 {report.resolve()}")
+    blog.status(ST_STOP, f"회차 {cycle} · 관리대장 못 읽음 — 정산서 안 만듦(정산 프로그램을 다시 켜면 이 회차 다시) · 보고 {report.name}",
+                extra=(f"확인 필요: 관리대장 읽기 · {reg['abort']}"[:200],))
+    return 1
+
+
+def _job_opts(cycle: str, run_dir: Path, blog: BatchLog, stats: Path | None, skip: dict, ledger: Path | None = None) -> dict:
     """일 함수 공통 입력(약속 · 레인 B·D) — 경로는 절대경로. 기준일 = 회차 날짜(회차 키 앞 10자 · 다시 돌려도 같은 값 · D-478) ·
     발행일 = 배치 실행일(정산서 '발행' 표시만 · 금액에 안 씀)."""
     basis = date.fromisoformat(cycle[:10]).isoformat()
     return {"cycle": cycle, "run_id": blog.run_id, "log": str(blog.path.resolve()), "settle_dir": str(STORE.BASE.resolve()),
             "managed_output": str(STORE.BASE.parent.resolve()), "stats": str(stats.resolve()) if stats else None,
             "inputs": str(INPUTS.resolve()), "seldoc_inputs": str(SELDOC_INPUTS.resolve()), "basis": basis, "issued": date.today().isoformat(),
-            "skip_accounts": skip, "sheet": True}
+            "skip_accounts": skip, "sheet": True, "ledger": str(ledger) if ledger else None}
 
 
 SETTLE_ONLY_READ = None                    # 시험 = 가짜 읽기(실 시트 읽기 금지) · None = 원장 '정산전용상품' 시트 실제 읽기
@@ -393,7 +436,8 @@ def _diff_stage(prev: dict | None, cons: dict, run_dir: Path, blog: BatchLog) ->
 
 # ── 확인 필요 목록 ────────────────────────────────────────
 def _labels() -> dict:
-    return {STATS: "정산집계", LEDGER[0]: LEDGER[1], **{n: lb for n, lb, _m in JOBS}, DIFF: "지난 배치와 차이 비교", "inputs": "입력 확인"}
+    return {STATS: "정산집계", LEDGER[0]: LEDGER[1], **{n: lb for n, lb, _m in JOBS}, DIFF: "지난 배치와 차이 비교", "inputs": "입력 확인",
+            "registry": "관리대장 읽기"}
 
 
 def check_items(day: str, stages: dict, skip: dict, others: dict) -> list[list]:
@@ -493,15 +537,15 @@ def _done_problem(done: dict | None, cycle: str) -> str:
     return ""
 
 
-def _stages(cycle: str, done: dict, prev: dict | None, fails_file: Path, run_dir: Path, blog: BatchLog):
+def _stages(cycle: str, done: dict, prev: dict | None, fails_file: Path, run_dir: Path, blog: BatchLog, ledger: Path, reg: dict):
     skip, others, fwhy = failed_accounts(done, fails_file, cycle)
     for n, r in {**skip, **others}.items():
         blog.line(f"[실패 계정] 확인 필요 — {n} — {r} (정산서 안 만듦)")
     need = check_inputs()
-    stages: dict = {"inputs": {**_result(note=" · ".join(f"{lb}: {need[n] or '있음'}" for n, lb, _m in JOBS)),
+    stages: dict = {"registry": reg, "inputs": {**_result(note=" · ".join(f"{lb}: {need[n] or '있음'}" for n, lb, _m in JOBS)),
                                "state": CHECK if any(need.values()) else OK}}
     stats, stages[STATS] = pick_stats(run_dir, blog)
-    opts = _job_opts(cycle, run_dir, blog, stats, skip)
+    opts = _job_opts(cycle, run_dir, blog, stats, skip, ledger)
     stages[LEDGER[0]] = _ledger_stage(opts, run_dir, blog)
     so_why = "" if fwhy or need["consignor"] or not stats else _settle_only_stage(opts, run_dir, blog)   # 위탁이 돌 때만 읽음
     for name, label, module in JOBS:
@@ -528,7 +572,10 @@ def _run_locked(cycle: str, done_file: Path, fails_file: Path, redo: bool, blog:
     run_dir.mkdir(parents=True, exist_ok=True)
     blog.status(ST_RUN, f"회차 {cycle} 정산서 만드는 중")
     blog.line(f"정산서 배치 시작 — 회차 {cycle} · 결과 폴더 {run_dir.resolve()}")
-    stages, skip, others = _stages(cycle, done, prev, fails_file, run_dir, blog)
+    ledger, reg = _registry_stage(run_dir, blog)
+    if ledger is None:
+        return _registry_stopped(cycle, done, reg, run_dir, blog)
+    stages, skip, others = _stages(cycle, done, prev, fails_file, run_dir, blog, ledger, reg)
     items = check_items(date.today().isoformat(), stages, skip, others)
     stages["check_tab"] = _check_sheet(stages, items, blog)
     if stages["check_tab"]["state"] == CHECK:   # 탭을 못 쓴 것도 운용자가 볼 목록에(상태·보고)

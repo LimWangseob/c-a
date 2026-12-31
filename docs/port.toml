@@ -135,11 +135,11 @@ reason = "판매 기록 읽기 실패"
 
 [[manual]]
 file = "tools/run_checks.py"
-sha = "81b4a82615a0"
-why = "회귀 게이트 실행기 — 저장소 전체 시험 47종을 그 자리에서 돌리고 PC 공용 잠금·시간 기록(LOCALAPPDATA)을 써서 입력 폴더→결과 폴더 앱처럼 빈 폴더에서 못 돎"
-checked = "12-30 23:24 자체 시험 1부 S1~S14·2부 P1~P10 통과 · 복제본 실측(문서 커밋 3.8초·코드 1파일 17~35초·푸시 전체 47종 138초·같은 내용 푸시 건너뜀) = tests/port/gate/D493_게이트_실행확인.md"
-evidence = "tests/port/gate/D493_게이트_실행확인.md"
-evidence_sha = "2a3eb6c4435d"
+sha = "504e358ad06d"
+why = "정산서 배치·정산서 명령·표본 도구·게이트 실행기 — 앱 정산 문맥(계정별 쿠팡 정산·판매분석·셀독 계약 DB·판정표, 수백 MB)·자식 프로세스·PC 공용 잠금(LOCALAPPDATA)·구글 관리대장을 써서 빈 폴더 입력으로 못 돎"
+checked = "12-31 T-234 단계 1 — verify_statement_batch_offline·part2(R1~R5)·verify_settlement_sample_offline 6/6·정산서 위탁·셀독 오프라인 시험 통과 · 관리대장 = 가짜 읽기"
+evidence = "tests/port/t234_stage1/실행확인.md"
+evidence_sha = "8a1f0a615770"
 
 [[feature]]
 name = "셀독 정산서"
@@ -182,3 +182,51 @@ why = "git 훅 설치 — 저장소 .git/hooks 에 pre-commit·pre-push 를 써�
 checked = "12-30 23:24 자체 시험 1부 S1~S14·2부 P1~P10 통과 · 복제본 실측(문서 커밋 3.8초·코드 1파일 17~35초·푸시 전체 47종 138초·같은 내용 푸시 건너뜀) = tests/port/gate/D493_게이트_실행확인.md"
 evidence = "tests/port/gate/D493_게이트_실행확인.md"
 evidence_sha = "2a3eb6c4435d"
+
+[[manual]]
+file = "ui/registry_ui.py"
+sha = "174376503cb9"
+why = "PySide6 앱 창을 띄워야 실행되는 화면 코드 · 입력 = 구글 관리대장(서비스계정) — 빈 폴더 이식 시험으로 못 돎"
+checked = "D-499 PC 엑셀 분기 제거 — verify_offline_part5(auto_load_input)·verify_ui_log_tabs/ledger_reread/morning(App 생성·설정 탭) 통과 · 'PC 엑셀' 라디오·버튼 없음 · 옛 설정 file = 구글시트"
+evidence = "tests/port/ui_input_d499/실행확인.md"
+evidence_sha = "db8486f4b67c"
+
+[[manual]]
+file = "ui/input_load_qt.py"
+sha = "7f8f7bc75108"
+why = "PySide6 앱 창을 띄워야 실행되는 화면 코드 · 입력 = 구글 관리대장(서비스계정) — 빈 폴더 이식 시험으로 못 돎"
+checked = "D-499 PC 엑셀 분기 제거 — verify_offline_part5(auto_load_input)·verify_ui_log_tabs/ledger_reread/morning(App 생성·설정 탭) 통과 · 'PC 엑셀' 라디오·버튼 없음 · 옛 설정 file = 구글시트"
+evidence = "tests/port/ui_input_d499/실행확인.md"
+evidence_sha = "db8486f4b67c"
+
+[[manual]]
+file = "ui/settings_tab_qt.py"
+sha = "728fe095691b"
+why = "PySide6 앱 창을 띄워야 실행되는 화면 코드 · 입력 = 구글 관리대장(서비스계정) — 빈 폴더 이식 시험으로 못 돎"
+checked = "D-499 PC 엑셀 분기 제거 — verify_offline_part5(auto_load_input)·verify_ui_log_tabs/ledger_reread/morning(App 생성·설정 탭) 통과 · 'PC 엑셀' 라디오·버튼 없음 · 옛 설정 file = 구글시트"
+evidence = "tests/port/ui_input_d499/실행확인.md"
+evidence_sha = "db8486f4b67c"
+
+[[manual]]
+file = "src/coupang_analytics/statement_batch.py"
+sha = "2042b488d04d"
+why = "정산서 배치·정산서 명령·표본 도구·게이트 실행기 — 앱 정산 문맥(계정별 쿠팡 정산·판매분석·셀독 계약 DB·판정표, 수백 MB)·자식 프로세스·PC 공용 잠금(LOCALAPPDATA)·구글 관리대장을 써서 빈 폴더 입력으로 못 돎"
+checked = "12-31 T-234 단계 1 — verify_statement_batch_offline·part2(R1~R5)·verify_settlement_sample_offline 6/6·정산서 위탁·셀독 오프라인 시험 통과 · 관리대장 = 가짜 읽기"
+evidence = "tests/port/t234_stage1/실행확인.md"
+evidence_sha = "8a1f0a615770"
+
+[[manual]]
+file = "src/coupang_analytics/settlement_statements.py"
+sha = "7d9d49894ab3"
+why = "정산서 배치·정산서 명령·표본 도구·게이트 실행기 — 앱 정산 문맥(계정별 쿠팡 정산·판매분석·셀독 계약 DB·판정표, 수백 MB)·자식 프로세스·PC 공용 잠금(LOCALAPPDATA)·구글 관리대장을 써서 빈 폴더 입력으로 못 돎"
+checked = "12-31 T-234 단계 1 — verify_statement_batch_offline·part2(R1~R5)·verify_settlement_sample_offline 6/6·정산서 위탁·셀독 오프라인 시험 통과 · 관리대장 = 가짜 읽기"
+evidence = "tests/port/t234_stage1/실행확인.md"
+evidence_sha = "8a1f0a615770"
+
+[[manual]]
+file = "tools/settlement_sample.py"
+sha = "6c4fae48b1cf"
+why = "정산서 배치·정산서 명령·표본 도구·게이트 실행기 — 앱 정산 문맥(계정별 쿠팡 정산·판매분석·셀독 계약 DB·판정표, 수백 MB)·자식 프로세스·PC 공용 잠금(LOCALAPPDATA)·구글 관리대장을 써서 빈 폴더 입력으로 못 돎"
+checked = "12-31 T-234 단계 1 — verify_statement_batch_offline·part2(R1~R5)·verify_settlement_sample_offline 6/6·정산서 위탁·셀독 오프라인 시험 통과 · 관리대장 = 가짜 읽기"
+evidence = "tests/port/t234_stage1/실행확인.md"
+evidence_sha = "8a1f0a615770"

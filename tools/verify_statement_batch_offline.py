@@ -42,11 +42,14 @@ from coupang_analytics import settlement_stats as SS  # noqa: E402
 from coupang_analytics import settlement_watch as W  # noqa: E402
 from coupang_analytics import statement_batch as SB  # noqa: E402
 from coupang_analytics import settlement_runlog as RLG  # noqa: E402
+from coupang_analytics import settlement_seldoc_source as SSRC  # noqa: E402
 from coupang_analytics.registry_lock import registry_lock  # noqa: E402
 
 CONS, SELDOC = SB.JOBS[0][2], SB.JOBS[1][2]
 SO_ROWS = [["계정ID", "", "등록상품ID", "", "구분"], ["acc1", "", "111", "", "관리"]]
 SB.SETTLE_ONLY_READ = lambda: SO_ROWS          # 이 시험 = 원장 '정산전용상품' 시트 실제 읽기 금지(가짜 · D-478)
+REG_ROWS = [["사업자명", "계정아이디", "상품명"], ["위탁상사", "acc1", "보냉백"]]
+SB.REGISTRY_READ = lambda: ("셀독리스트", REG_ROWS, None)   # 관리대장 실제 구글 읽기 금지(가짜 · D-495 · D-498)
 CALLS: dict = {}
 SHEET = "가짜-위탁자정산서-시트"
 SHEETS: dict = {}                       # 가짜 시트 {주소: {탭: 값}} — 실 구글 시트 쓰기 금지
@@ -120,8 +123,14 @@ def _inputs() -> None:
     SB.INPUTS.mkdir(parents=True, exist_ok=True)
     for n in SC.REQUIRED + (CM.ADDED_FILE, CM.NAMES_FILE):          # 판정표 2개 = 위탁 필수 입력(D-478)
         (SB.INPUTS / n).write_bytes(b"x")
+    _seldoc_inputs()
+
+
+def _seldoc_inputs() -> None:
+    """셀독 입력 = 계약상품군 판정표 + 계약 DB 사본 1개(배치 시작 검사 T-234 ③)."""
     SB.SELDOC_INPUTS.mkdir(parents=True, exist_ok=True)
-    (SB.SELDOC_INPUTS / "계약DB_사본.xlsx").write_bytes(b"x")
+    for n in (SSRC.JUDGE, "계약서_정밀분석_DB_사본.xlsx"):
+        (SB.SELDOC_INPUTS / n).write_bytes(b"x")
 
 
 def _done(key: str, fails: dict | None = None, write_fails: bool = True) -> None:
@@ -386,7 +395,7 @@ def b4_not_done_failed_names_inputs():
         assert _batch(k3) == 1 and not CALLS.get("consignor"), CALLS                              # 판정표 없음 = 위탁 중단(D-478)
         assert CM.NAMES_FILE in json.loads(SB.RECORD.read_text(encoding="utf-8"))["stages"]["consignor"]["abort"]
         (SB.INPUTS / CM.NAMES_FILE).write_bytes(b"x")
-        (SB.SELDOC_INPUTS / "계약DB_사본.xlsx").write_bytes(b"x")
+        _seldoc_inputs()
 
         def boom():
             raise ConnectionError("합성 시트 끊김")

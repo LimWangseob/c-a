@@ -69,8 +69,12 @@ def _guess(a: str, stale: dict) -> dict:
             "출처": src if biz else "미확인(계정 파일에 이름 없음)"}
 
 
-def build_map(accts: list, led: list, stale: dict, map_in: Path, map_out: Path) -> dict:
-    """map_in = 입력 폴더 `사업자_대응표.csv`(없으면 대응표 없음) · map_out = 출력 폴더에 새로 씀(옛 동작과 같은 내용)."""
+OLD_LEDGER_LABEL = "관리대장(10/12)"      # 옛 입력 ledger.json(손 실행) 출처 글
+
+
+def build_map(accts: list, led: list, stale: dict, map_in: Path, map_out: Path, led_label: str = OLD_LEDGER_LABEL) -> dict:
+    """map_in = 입력 폴더 `사업자_대응표.csv`(없으면 대응표 없음 · 확정 값 = 먼저) · led = 관리대장 계정(배치 = 실행 때 읽은 사본) ·
+    map_out = 출력 폴더에 새로 씀."""
     fixed = {}
     if map_in.exists():
         with map_in.open(encoding="utf-8-sig", newline="") as f:
@@ -83,7 +87,7 @@ def build_map(accts: list, led: list, stale: dict, map_in: Path, map_out: Path) 
             continue
         hit = next((row for row in led if a.endswith("-" + SF._token(row["id"], "계정명"))), None)
         if hit:
-            out[a] = {"대표자": hit["rep"], "사업자": hit["label"], "계정ID": hit["id"], "출처": "관리대장(10/12)"}
+            out[a] = {"대표자": hit["rep"], "사업자": hit["label"], "계정ID": hit["id"], "출처": led_label}
             continue
         out[a] = _guess(a, stale)
     with map_out.open("w", encoding="utf-8-sig", newline="") as f:

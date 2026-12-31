@@ -20,6 +20,7 @@ from coupang_analytics.settlement_statement_context import MAP_CSV
 from coupang_analytics.settlement_statement_sheets import SHIP_LABEL
 
 JUDGE = "셀독_계약상품군_판정.json"
+DB_GLOB = "계약서_정밀분석_DB*.xlsx"     # 셀독 입력 폴더의 계약 DB 사본(정확히 1개 · 교체 = deploy/inputs_apply.ps1 옛 DB 보관)
 TYPES = "셀독_계약유형_판정.json"         # 규칙 밖 계약유형 확정 판정(소유자 11-24 '제안대로 확정' · {"유형": {원문: {"판정","근거"}}})
 TYPE_VERDICTS = ("대상", "제외", "확인 필요")
 INVEST = "투자형"                        # 판정표 계약 줄 '양식' — 카드 = 약정 지급·지급 완료·남은 지급(소유자 11-24)

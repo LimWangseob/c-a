@@ -185,7 +185,9 @@ def pick_inputs(opts: dict, read=None) -> tuple[CTX.StatementArgs | None, list[s
     out = _path(opts, "out", output / "정산서" / f"위탁정산서_{date.fromisoformat(issued):%y%m%d}")
     miss = [] if basis else ["기준일(basis · 실행일로 대신하지 않음 · D-478)"]
     miss += [f"정산 폴더 {settle_dir}"] if not settle_dir.is_dir() else []
-    miss += [f"입력 {n}" for n in CTX.missing_inputs(inputs) + CM.missing_judges(inputs)]
+    ledger = _opt_path(opts, "ledger")                    # 배치 = 실행 때 읽은 관리대장 사본(D-495) · 없음 = 입력 폴더 ledger.json
+    miss += [f"관리대장 사본 {ledger}"] if ledger is not None and not ledger.is_file() else []
+    miss += [f"입력 {n}" for n in CTX.missing_inputs(inputs, has_ledger=ledger is not None) + CM.missing_judges(inputs)]
     if stats is None or not stats.is_file():
         miss.append(f"정산집계 파일({settle_dir / STATS_GLOB})")
     if miss:
@@ -193,7 +195,7 @@ def pick_inputs(opts: dict, read=None) -> tuple[CTX.StatementArgs | None, list[s
     date.fromisoformat(basis)
     args = CTX.StatementArgs(out=out, managed_output=_path(opts, "managed_output", output), settle_dir=settle_dir, stats=stats,
                              basis=basis, inputs=inputs, issued=issued, settle_only=_opt_path(opts, "settle_only"),
-                             only=tuple(opts.get("only") or ()), seldoc_inputs=_opt_path(opts, "seldoc_inputs"))
+                             only=tuple(opts.get("only") or ()), seldoc_inputs=_opt_path(opts, "seldoc_inputs"), ledger=ledger)
     copied = args.settle_only is None
     try:
         args = CTX.with_settle_only(args, read)          # 한 실행 = 사본 1개(옛 형식·새 형식이 같은 사본 · D-478)
@@ -208,7 +210,8 @@ def input_record(args: CTX.StatementArgs) -> dict:
     """결과 폴더 `_입력.json` — 같은 입력으로 다시 돌릴 때 쓸 기준일·발행일·입력 경로(D-478)."""
     return {"기준일": args.basis, "발행일": args.issued, "정산집계": str(args.stats), "입력 폴더": str(args.inputs),
             "정산전용상품 사본": str(args.settle_only), "판정표": [str(args.inputs / n) for n in (CM.ADDED_FILE, CM.NAMES_FILE)],
-            "관리 기준 output": str(args.managed_output), "정산 폴더": str(args.settle_dir)}
+            "관리 기준 output": str(args.managed_output), "정산 폴더": str(args.settle_dir),
+            "관리대장 사본": str(args.ledger or args.inputs / CTX.LEDGER_JSON)}
 
 
 def sheet_map(opts: dict, inputs: Path) -> dict:

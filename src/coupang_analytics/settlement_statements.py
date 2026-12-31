@@ -86,7 +86,7 @@ def run(args: CTX.StatementArgs, *, skip: tuple = (), accounts_dir: Path | None 
     계정 하나가 예외를 내면 그 계정만 'failed'(사유)로 남기고 나머지 계정은 계속 만든다(계정별 격리 · D-399 계획 설계 5).
     skip = 건너뛸 계정ID(정산 받기 실패 계정) · 계약 종료 계정(D-427) = '정산서 없음'(요약 줄만).
     accounts_dir = 계정별 엑셀 폴더(매일 배치 = 결과 폴더 안 내부 폴더 · D-470) · None = 결과 폴더(손 실행 그대로) · 전체 엑셀 = 늘 결과 폴더."""
-    miss = CTX.missing_inputs(args.inputs)
+    miss = CTX.missing_inputs(args.inputs, has_ledger=args.ledger is not None)
     if miss:
         raise FileNotFoundError(f"입력 폴더 {args.inputs} 에 없음: {', '.join(miss)}")
     ctx = CTX.load(args)

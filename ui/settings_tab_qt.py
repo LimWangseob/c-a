@@ -37,13 +37,12 @@ class SettingsTabMixin:
 
         fk = self._card("파일 · API 키")
         grid = QtWidgets.QGridLayout(fk)
-        self.input_lbl = QtWidgets.QLabel("(입력 분석용 엑셀 미선택)")
+        self.input_lbl = QtWidgets.QLabel("(관리대장 아직 안 읽음)")       # 읽은 입력 요약(기본 입력 소스 줄 · D-499)
         self.naver_lbl = QtWidgets.QLabel("(네이버 API 키 미선택)")
         self.openai_lbl = QtWidgets.QLabel("(OpenAI 키 미설정 — 키워드 추출 불가)")
         self.holiday_lbl = QtWidgets.QLabel("(공휴일 API 키 미설정 — 정산 지급일 계산용)")
         self.shopmine_lbl = QtWidgets.QLabel(SHOPMINE_LBL_NONE)
         rows = [
-            ("입력 엑셀 열기", self.load_input, self.input_lbl),
             ("네이버 API 키 열기", self.load_naver, self.naver_lbl),
             ("OpenAI(ChatGPT) API 키 입력", self.load_openai, self.openai_lbl),
             ("공휴일 API 키 입력", self.load_holiday_key, self.holiday_lbl),
@@ -85,9 +84,7 @@ class SettingsTabMixin:
         for kind, (key, _who) in _GS_LINKS.items():
             _cfg_save_shared(key, self._gs_edits[kind].text().strip())
             self._refresh_link_state(kind)
-        src = ("gsheet" if self.src_gsheet_radio.isChecked()
-               else "file" if self.src_file_radio.isChecked()
-               else registry_ui.SOURCE_REGISTRY)
+        src = registry_ui.SOURCE_REGISTRY if self.src_registry_radio.isChecked() else "gsheet"   # PC 엑셀 입력 없음(D-499)
         _cfg_save_shared("input/source", src)
         _cfg_save_shared(_KEY_RANK_MIN, str(self.rank_delay_min.value()))
         _cfg_save_shared(_KEY_RANK_MAX, str(self.rank_delay_max.value()))
@@ -187,22 +184,21 @@ class SettingsTabMixin:
         g.addLayout(self._gs_link_box("input", self.gs_input_edit), 1, 1)
         g.addLayout(in_btns, 1, 2)
 
-        # 2.5) 기본 입력 소스 — 시작(무인 자동로드)이 어느 쪽을 쓸지. 구글시트=기본, PC 엑셀=선택.
+        # 2.5) 기본 입력 소스 — 시작(무인 자동로드)이 어느 쪽을 쓸지. 구글시트=기본 · PC 엑셀 입력 없음(D-499 — 옛 설정 'file' = 구글시트).
         cur_src = st.value("input/source", "", type=str)
-        if cur_src not in ("gsheet", "file", registry_ui.SOURCE_REGISTRY):
-            cur_src = "gsheet"                        # 미설정 = 구글시트 기본(사용자 지정)
+        if cur_src not in ("gsheet", registry_ui.SOURCE_REGISTRY):
+            cur_src = "gsheet"                        # 미설정·옛 PC 엑셀 = 구글시트 기본
             _cfg_save_shared("input/source", cur_src)
         self.src_gsheet_radio = QtWidgets.QRadioButton("구글시트 관리대장(기본)")
-        self.src_file_radio = QtWidgets.QRadioButton("PC 엑셀(선택)")
         self.src_registry_radio = QtWidgets.QRadioButton("원장(관리중만)")
         self.src_gsheet_radio.setChecked(cur_src == "gsheet")
-        self.src_file_radio.setChecked(cur_src == "file")
         self.src_registry_radio.setChecked(cur_src == registry_ui.SOURCE_REGISTRY)
         src_box = QtWidgets.QHBoxLayout()
-        for rb in (self.src_gsheet_radio, self.src_file_radio, self.src_registry_radio):
+        for rb in (self.src_gsheet_radio, self.src_registry_radio):
             rb.toggled.connect(self._on_input_source_changed)
             src_box.addWidget(rb)
         src_box.addStretch(1)
+        src_box.addWidget(self.input_lbl)
         g.addWidget(QtWidgets.QLabel("기본 입력 소스"), 2, 0)
         g.addLayout(src_box, 2, 1, 1, 2)
 

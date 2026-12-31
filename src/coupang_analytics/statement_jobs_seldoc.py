@@ -21,6 +21,8 @@ opts: root · seldoc_inputs · db · accounts(없으면 `SS.auto_accounts`) · s
 배치 꼴(레인 A `statement_batch._job_opts` · 칸 consignor = 위탁 단계 결과): statements = consignor.out · groups = 배치 칸 managed_output·
 settle_dir·stats·inputs(원장 정산전용상품 = 사본 안 주면 상품군 계산 때 한 번 읽어 그 출력 폴더에 사본 · 못 읽음 = 멈춤 D-478) · 위탁이 중단이면 abort ·
 사업자 대응표 = consignor.people_map(같은 배치 위탁 단계가 쓴 것 · 칸 없음 = abort · T-231) · consignor.made_accounts 중 대응표에 없는 계정 = '확인 필요' 줄.
+관리대장 사본(opts ledger · 배치가 실행 때 읽음 D-495) = 계약 블록이 있는 계정도 대상 목록에 넣음 → 계약 DB·판정표에 계약이 없으면
+'확인 필요' 줄(관리대장 행·계약일·계약금 · T-233 · 사유 없는 누락 금지 D-494 ④).
 """
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ import traceback
 from datetime import date, datetime
 from pathlib import Path
 
+from coupang_analytics import registry_snapshot as RS
 from coupang_analytics import settlement_seldoc_groups as G
 from coupang_analytics import settlement_seldoc_sheet as SH
 from coupang_analytics import settlement_seldoc_source as SS
@@ -40,7 +43,7 @@ from coupang_analytics.settlement_statement_book import safe_name
 from coupang_analytics.statement_jobs_consignor import skip_ids
 
 INPUT_DIR = ("output", "정산서", "입력_셀독")
-DB_GLOB = "계약서_정밀분석_DB*.xlsx"
+DB_GLOB = SS.DB_GLOB
 GROUP_DIR = "상품군"
 PREFIX = "시작 전 중단 — "
 GROUP_KEYS = ("managed_output", "settle_dir", "stats", "inputs", "settle_only", "supp", "snap", "only", "seldoc_inputs")
@@ -262,15 +265,37 @@ def _ended(opts: dict, aids: list, on_log) -> set:
     return out
 
 
+def registry_contracts(opts: dict) -> dict:
+    """관리대장 사본의 셀독 계약 블록 {계정ID: [블록]}(registry_snapshot) · 사본 안 줌(손 실행) = {}."""
+    return RS.load(Path(opts["ledger"])).get("contracts") or {} if opts.get("ledger") else {}
+
+
+def _block_text(blocks: list) -> str:
+    return " · ".join(f"행 {b['행']} 계약일 {b['계약일_값'] or b['계약일'] or '빈 칸'} 계약금 "
+                      + (f"{b['계약금_값']:,}" if b['계약금_값'] is not None else (b['계약금'] or '빈 칸')) for b in blocks)
+
+
+def _registry_reason(skips: list, reg: dict) -> None:
+    """'대상 계약 없음'(계정 단위) 중 관리대장에 계약 블록이 있는 계정 = 위치·이유를 붙인 '확인 필요'(계약 DB 갱신·판정 필요)."""
+    for s in skips:
+        if not s.doc and s.reason == f"{s.aid} 대상 계약 없음" and reg.get(s.aid):
+            s.reason = (f"{s.aid} 관리대장 셀독 계약({_block_text(reg[s.aid])})이 계약 DB·판정표의 대상 계약에 없음 — "
+                        "계약 DB 갱신·계약 판정 필요(D-497)")
+            s.unsure = True
+
+
 def _plan(opts: dict, people: dict, contracts: dict, judge: dict, res: _Result, on_log) -> tuple[list, dict]:
     bad = skip_ids(opts)
+    reg = registry_contracts(opts)
     aids = list(opts.get("accounts") or SS.auto_accounts(people, contracts, judge))
     aids += [a for a in dict.fromkeys(opts.get("consignor_accounts") or ()) if a not in people and a not in aids]   # → '대응표에 없음' 확인 필요(T-231)
+    aids += [a for a in reg if a not in aids and not opts.get("accounts")]   # 관리대장 셀독 계약 계정 = 빠짐없이(사유 줄 · T-233)
     for aid in [a for a in aids if a in bad]:
         res.skip(aid, "", f"{aid} 정산 받기 실패로 끝난 계정 — 정산서 안 만듦{' — ' + bad[aid] if bad[aid] else ''}")
     ended = _ended(opts, aids, on_log)
     aids = [a for a in aids if a not in bad and a not in ended]
     jobs, skips = SS.plan_isolated(people, contracts, judge, aids)
+    _registry_reason(skips, reg)
     held: dict = {}
     for s in skips:
         res.skip(s.aid, s.doc, s.reason, blocking=s.blocking, wait=s.wait, unsure=s.unsure)

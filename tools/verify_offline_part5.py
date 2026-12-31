@@ -337,29 +337,17 @@ def t1_gsheet_fail_stops():
         calls.append("구글")
         raise OSError("Unable to find the server")
 
-    def from_file(_p):
-        calls.append("엑셀")
-        return True
-
-    with tempfile.TemporaryDirectory() as d:
-        old = Path(d) / "옛대장.xlsx"
-        old.write_bytes(b"x")
-        for src, url in (("gsheet", "u"), ("gsheet", ""), (registry_ui.SOURCE_REGISTRY, "u")):
-            calls.clear()
-            got = registry_ui.auto_load_input(src, url, "r", str(old), from_registry=fail, from_ledger=fail,
-                                              from_file=from_file, log=logs.append)
-            assert got is False and "엑셀" not in calls, f"구글 실패인데 PC 엑셀로 돌림: {src}/{url!r} {calls}"
-        assert any("❌" in m and "중단" in m for m in logs), logs
+    for src, url in (("gsheet", "u"), ("gsheet", ""), (registry_ui.SOURCE_REGISTRY, "u"), ("file", "u")):
         calls.clear()
-        assert registry_ui.auto_load_input("file", "u", "r", str(old), from_registry=fail, from_ledger=fail,
-                                           from_file=from_file, log=logs.append) is True
-        assert calls == ["엑셀"], calls                      # 사람이 PC 엑셀을 고른 경우만 엑셀
-        got: list = []
-        assert registry_ui.auto_load_input("gsheet", "u", "r", "", from_registry=fail,
-                                           from_ledger=lambda u, p: got.append(p) or True,
-                                           from_file=from_file, log=logs.append) is True
-        assert got == [True], got                            # 관리대장 소스 = 설정 저장
-    _ok("구글 소스 실패(서버 못 찾음·링크 없음·원장+관리대장 실패) = ❌ 로그·실행 안 함 · PC 엑셀 소스만 엑셀")
+        got = registry_ui.auto_load_input(src, url, "r", from_registry=fail, from_ledger=fail, log=logs.append)
+        assert got is False, f"구글 실패인데 진행: {src}/{url!r} {calls}"
+    assert any("❌" in m and "중단" in m for m in logs), logs
+    got: list = []
+    for src in ("gsheet", "file", ""):                       # D-499: 옛 설정 'file'·빈 값 = 구글 관리대장(PC 엑셀 입력 없음)
+        assert registry_ui.auto_load_input(src, "u", "r", from_registry=fail,
+                                           from_ledger=lambda u, p: got.append(p) or True, log=logs.append) is True
+    assert got == [True, True, True], got                     # 관리대장 소스 = 설정 저장
+    _ok("구글 소스 실패(서버 못 찾음·링크 없음·원장+관리대장 실패) = ❌ 로그·실행 안 함 · PC 엑셀 입력 없음(D-499)")
 
 
 def t1_roster_follows_ledger():

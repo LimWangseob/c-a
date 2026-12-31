@@ -1,4 +1,4 @@
-﻿# 정산서 입력 반영 — 개발 PC 가 만든 정산서입력_YYMMDD.zip 을 <output>\정산서\입력·입력_셀독 에 더하기만(지우기 없음 · 다른 내용이면 옛 파일을 보관으로 옮김).
+﻿# 정산서 입력 반영 — 개발 PC 가 만든 정산서입력_YYMMDD.zip 을 <output>\정산서\입력·입력_셀독 에 더하기만(지우기 없음 · 다른 내용이면 옛 파일을 보관으로 옮김 · 새 계약 DB 가 오면 이름 다른 옛 DB 는 보관으로).
 # 부르는 곳 = 정산서입력_반영.bat(사람) · update.ps1(업데이트.bat — 소유자 11-25 '1, 2 모두 권장안대로 진행해줘' = 업데이트 하나로 입력까지).
 param(
     [string]$OutDir = '',      # output 폴더
@@ -39,6 +39,23 @@ foreach ($f in Get-ChildItem -LiteralPath $got -Recurse -File) {
   Copy-Item -LiteralPath $f.FullName -Destination $dst
   $added++
   Write-Host "  + $rel"
+}
+# 계약 DB = 늘 1개(T-234 ①) — 묶음에 계약 DB 가 있으면 입력_셀독 의 이름 다른 옛 DB 를 보관으로 옮김(2개면 셀독 정산서 전체 '시작 전 중단')
+$dbPat = '계약서_정밀분석_DB*.xlsx'
+$gotSd = Join-Path $got '입력_셀독'
+$newDb = @()
+if (Test-Path -LiteralPath $gotSd) { $newDb = @(Get-ChildItem -LiteralPath $gotSd -Filter $dbPat -File | ForEach-Object { $_.Name }) }
+$sd = Join-Path $base '입력_셀독'
+if ($newDb.Count -gt 0 -and (Test-Path -LiteralPath $sd)) {
+  foreach ($o in @(Get-ChildItem -LiteralPath $sd -Filter $dbPat -File)) {
+    if ($newDb -notcontains $o.Name) {
+      $old = Join-Path $keep ('입력_셀독\' + $o.Name)
+      New-Item -ItemType Directory -Force -Path (Split-Path $old) | Out-Null
+      Move-Item -LiteralPath $o.FullName -Destination $old
+      $moved++
+      Write-Host "  - 옛 계약 DB 보관: $($o.Name)"
+    }
+  }
 }
 Write-Host "  넣음 $added 개 (그중 옛 파일 보관 $moved 개) · 내용 같아 그대로 $same 개 · 보관 폴더 = $keep"
 exit 0

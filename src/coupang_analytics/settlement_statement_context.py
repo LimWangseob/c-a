@@ -29,7 +29,8 @@ MAP_CSV = "사업자_대응표.csv"
 SELDOC_DIR = "입력_셀독"               # 정산서 입력 폴더 옆 셀독 입력 폴더(배치 `statement_batch.SELDOC_INPUTS` 와 같은 자리)
 SETTLE_ONLY_COPY = "정산전용상품_사본.json"   # 실행 때 읽은 원장 '정산전용상품' 시트 사본(출력 폴더 · D-478)
 OWN_JUDGE = "본인차감_처리판정.json"    # 선택 · {"계정": {계정ID: {감지 항목: 근거}}} — D-305 처리 판정표(근거 남긴 파일 · D-229)
-REQUIRED = (MAP_CSV, "체험단_보충.json", "쿠팡_별도보상.json", "svc_digital_judge.json", "ledger.json", SCOPE.SOURCE)
+LEDGER_JSON = "ledger.json"            # 옛 관리대장 스냅샷(손 실행) · 배치 = 실행 때 읽은 사본(StatementArgs.ledger · D-495)
+REQUIRED = (MAP_CSV, "체험단_보충.json", "쿠팡_별도보상.json", "svc_digital_judge.json", LEDGER_JSON, SCOPE.SOURCE)
 DIGITAL_RATES = {5.8, 6.4, 7.8}
 
 
@@ -47,10 +48,12 @@ class StatementArgs:
     snap: Path | None = None          # 같은 시각대 조회 스냅샷 폴더(보통 없음)
     only: tuple = ()                      # 이 계정ID 만 정산서 만들기(시험용 · 비면 전 계정)
     seldoc_inputs: Path | None = None     # 셀독 입력 폴더(계약 DB·판정표 = 계약일 ① D-471) · 없음 = inputs 옆 '입력_셀독'
+    ledger: Path | None = None            # 실행 때 읽은 관리대장 사본(registry_snapshot · 배치 D-495) · 없음 = 입력 폴더 ledger.json(손 실행)
 
 
-def missing_inputs(inputs: Path) -> list[str]:
-    return [n for n in REQUIRED if not (inputs / n).is_file()]
+def missing_inputs(inputs: Path, has_ledger: bool = False) -> list[str]:
+    """입력 폴더에 없는 고정 이름 — has_ledger = 관리대장 사본을 따로 받음(배치) → ledger.json 은 안 봄."""
+    return [n for n in REQUIRED if not (has_ledger and n == LEDGER_JSON) and not (inputs / n).is_file()]
 
 
 def _settle_only_rows(rows: list) -> dict:
@@ -127,8 +130,9 @@ def _accounts(a: StatementArgs, c: SimpleNamespace) -> None:
     c.cost_opts = c.st["cost_opts"]                    # 계정ID → {옵션ID: (등록상품ID, 상품명)} 비용 리포트 짝(D-244)
     c.tot, c.per = SRC.confirmed(c.st["data"])
     c.accts = sorted({r[0] for _, src in SRC.DETAIL for r in c.st["data"][src][1]})
-    led_accounts = json.loads((a.inputs / "ledger.json").read_text(encoding="utf-8"))["accounts"]
-    c.names = SRC.build_map(c.accts, led_accounts, c.st["stale"], a.inputs / MAP_CSV, a.out / MAP_CSV)
+    led_accounts = json.loads((a.ledger or a.inputs / LEDGER_JSON).read_text(encoding="utf-8"))["accounts"]
+    c.names = SRC.build_map(c.accts, led_accounts, c.st["stale"], a.inputs / MAP_CSV, a.out / MAP_CSV,
+                            led_label="관리대장(실행 때 읽음)" if a.ledger else SRC.OLD_LEDGER_LABEL)
     c.snaps = SL.load_snapshots(a.snap)
     c.led = SL.Ledger(a.settle_dir, a.supp, c.snaps, date.fromisoformat(a.basis))
     c.un, c.aps = SRC.unsettled(a.settle_dir, a.supp, c.accts, c.per, c.led, c.snaps)
