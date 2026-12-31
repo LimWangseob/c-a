@@ -675,7 +675,10 @@
 | research/t234/newcontract_ab.py | 26 | 0 | 3 | ④ 신규계약자 짝 전후(읽기만) — 입력 폴더 사본에 엑셀을 넣기 전·후 `settlement_contract_start.load` 계정별 계약일·출처 비교. |  |
 | research/t234/newcontract_probe.py | 49 | 0 | 0 | ④ 신규계약자 짝 규칙 후보 조사(읽기만) — 확정 `신규계약자_계약일.json` 근거의 행 → 계정 을 기대값으로. | norm(s) |
 | research/t234/plan_snapshot.py | 24 | 0 | 3 | T-234 단계 2 전후 대조 — 셀독 계획(plan_isolated: 계약별 Job·Skip)을 실제 입력으로 떠 둠(읽기만 · AI 안 부름). |  |
+| research/t234/products_ab.py | 117 | 0 | 11 | ⑦ 셀독 상품군 규칙 판정 전후 — 저장 자료(ctx pkl) 두 벌 · 셀독 입력 사본(임시 폴더 · 실제 입력 폴더 안 씀) · AI 없음(규칙만). | say(s); ctx_load(); copy_inputs(src); reload_start(c, seldoc) |
 | research/t234/recall_contract.py | 64 | 0 | 4 | T-234 조사 — 셀독 계약 판정표('계약') 규칙 재현율(읽기 전용). | owners(c); reg_match(aid, c) |
+| research/t234/recall_products.py | 60 | 0 | 6 | T-234 ⑦ 조사 — 셀독 판정표 '상품'(관리 등록상품 → 계약) 규칙 재현율(읽기 전용 · D-501 ④). | expect(j); names_of(aid, pid) |
+| research/t234/recall_products_date.py | 28 | 0 | 2 | T-234 ⑦ 조사 — 날짜 규칙 후보(등록일에 진행 중인 '대상' 계약이 딱 하나) 재현율(읽기 전용 · 앱에 넣기 전 측정만). |  |
 | research/t234/recall_source.py | 67 | 0 | 0 | ⑥ 출처 판정 규칙 재현율(D-501 ④ · T-234 단계 2) — 읽기만. | norm(s); rule(pk); main() |
 | research/t234/source_ab.py | 85 | 0 | 7 | ⑥ 출처 규칙 '관리' 건 전후 — 저장 자료(ctx pkl)를 그대로 두고(전) 보관소에 규칙 판정을 넣은 것처럼 출처 순위를 다시 계산(후) → | say(s); ctx_load() |
 | research/t234/source_probe.py | 31 | 0 | 4 | ⑥ 출처 판정 — 실제 자료 표본에서 '돈 걸린 대장 밖 상품'(묻는 상품) 수와 규칙 결과를 봄(읽기만 · AI 없음 · 보관소 안 씀). |  |
@@ -684,7 +687,7 @@
 | research/t234/source_trace_rows.py | 17 | 0 | 0 | ⑥ 전후 차이 원문 행 — 정산집계 xlsx 에서 등록상품 16401394459(또는 그 VID 96132202313)가 있는 행(읽기만). |  |
 | research/t234/type_attrs.py | 30 | 0 | 0 | T-234 ② 조사 — 계약유형(소)마다 DB 문서종류·계약유형(대)·지급 구조 모음(읽기만). |  |
 | research/t234/type_rule_check.py | 26 | 0 | 0 | T-234 ② 조사 — 계약 판정표 '대상' 계약(사람 확정)의 문서종류·대분류 분포(규칙이 '제외'로 뒤집지 않는지 · 읽기만). |  |
-| src/coupang_analytics/__init__.py | 1 | 654 | 0 | coupang-analytics: 쿠팡 윙 판매통계 수집 + 검색 순위 추적. |  |
+| src/coupang_analytics/__init__.py | 1 | 659 | 0 | coupang-analytics: 쿠팡 윙 판매통계 수집 + 검색 순위 추적. |  |
 | src/coupang_analytics/account_suspend.py | 129 | 10 | 1 | 계정 정지(승인 반려) 감지 → 관리대장 계정아이디 칸 취소선 표기(가역) — 소유자 2026-11-11. | mark_suspended(account_id, vendor_code, out_dir, now); clear_suspended(account_id, out_dir); suspended_ids(out_dir); struck_accounts(rows, strike_grid); apply_strikes(client, sheet, rows, struck_now, unstrike, out_dir, log, dry_run) |
 | src/coupang_analytics/app_process.py | 315 | 33 | 3 | 앱·정산 프로그램 프로세스 제어 — D-010(소유자 2026-10-09). | settlement_watch_cmd(parent_pid, since, manual); start_settlement_watch(log, since, manual); transfer_login_cmd(retry, file); settle_login_cmd(account_id); start_settle_login(log, account_id); transfer_settle_cmd(parent_pid); start_transfer_settle(log, parent_pid); start_transfer_login(log, retry, file) 외 9 |
 | src/coupang_analytics/appconfig.py | 67 | 77 | 1 | 설정을 **프로젝트 루트의 config.json(보존 폴더)** 에 저장·관리 — 레지스트리(QSettings) 대체/병행. | load(); save(cfg); get(key, default); set(key, value); update(items); ensure_exists() |
@@ -699,6 +702,3 @@
 | src/coupang_analytics/contractor_sheet.py | 290 | 12 | 2 | 셀독 계약자별 상품 현황 — 자료 모으기·상품 묶기·셀독/개인 판정·10개 규칙(D-357·D-358 · T-132). | class Item; class Prod; class Biz[title]; class Report; norm(text); week_days(date_to); load_product_rows(out_dir, acc, since); load_inventory(out_dir, acc, since) 외 8 |
 | src/coupang_analytics/contractor_sheet_judge.py | 185 | 4 | 1 | 셀독 계약자별 상품 현황 — 판정 3단 중 ③ AI 판정 + 판정표 파일(설계안 3절 · 전역 AI 매칭 규칙 · D-358). | tokens(text); is_candidate(name, ledger_tokens); load(path); save(path, data); append(data, acc, vid, entry); build_user(ledger, cands); parse(obj, n, ledger); judge_account(acc, prods, ledger, data, ask, log, now) |
 | src/coupang_analytics/contractor_sheet_xlsx.py | 220 | 7 | 1 | 셀독 계약자별 상품 현황 — 엑셀 서식(시안 `output/_설계_261119_셀독고객별시트/셀독_계약자별상품현황_시안.xlsx` 15:10 이후본 = 기준). | sheet_names(bizs); product_url(pid, vid); biz_sheet(ws, b, days); summary_sheet(ws, bizs, linked); build_workbook(rep) |
-| src/coupang_analytics/contractor_stage.py | 244 | 14 | 11 | 셀독 계약자별 상품 현황 — 매일 06:00 앱이 한 번(D-361 ① · ① 판매수집 직후 실행 대체) · 로그인·브라우저 없음(설계안 4절 · T-132). | build_report(accounts, out_dir, run_day, date_to, ask, log, now, data_day); report_path(out_dir, run_day); push_gsheet(wb, url, log, client_factory); run_stage(input_list, date_to, run_day, ai_key, designated, out_dir, on_log, gsheet_url, client_factory, ask, data_day); daily_due(now, out_dir); wait_reason(now, out_dir); run_daily(input_list, now, ai_key, out_dir, on_log, gsheet_url, client_factory, ask) |
-| src/coupang_analytics/core/__init__.py | 1 | 5 | 0 | 공통 모듈 — 실행 로그와 요약(log.py = 전역 틀 D:/claude-global/templates/project/src/__pkg__/core/log.py 사본, D-084). |  |
-| src/coupang_analytics/core/log.py | 539 | 5 | 0 | 공통 실행 로그와 실행 요약(전역 D-084) — 모든 앱이 같은 형식. 외부 패키지를 쓰지 않아 이 파일만 복사해 써도 된다. | class ResultError; text(value, keep, name); class Kept; restore(written, folder); class Run[write, received, done, failed, skipped …]; ok(given, result); debug(given, result); warning(given, result, reason) 외 2 |
