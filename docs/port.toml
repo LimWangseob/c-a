@@ -209,11 +209,19 @@ evidence_sha = "db8486f4b67c"
 
 [[manual]]
 file = "src/coupang_analytics/statement_batch.py"
-sha = "2042b488d04d"
+sha = "826f2e12053d"
 why = "정산서 배치·정산서 명령·표본 도구·게이트 실행기 — 앱 정산 문맥(계정별 쿠팡 정산·판매분석·셀독 계약 DB·판정표, 수백 MB)·자식 프로세스·PC 공용 잠금(LOCALAPPDATA)·구글 관리대장을 써서 빈 폴더 입력으로 못 돎"
-checked = "12-31 T-234 단계 1 — verify_statement_batch_offline·part2(R1~R5)·verify_settlement_sample_offline 6/6·정산서 위탁·셀독 오프라인 시험 통과 · 관리대장 = 가짜 읽기"
-evidence = "tests/port/t234_stage1/실행확인.md"
-evidence_sha = "8a1f0a615770"
+checked = "12-31 T-235 D-506 ④ — verify_statement_batch_part3(D1~D3 · 옛 코드 실패)·batch_offline·part2 통과 · 실제 12-22 자료 옛 도구 끝 코드 0 → 새 도구 '비교 실패 — 지난 결과 계정 0'"
+evidence = "tests/port/t235_d506/실행확인.md"
+evidence_sha = "8c50ff63e5dc"
+
+[[manual]]
+file = "tools/check_settlement_statements.py"
+sha = "940e3d1ee252"
+why = "정산서 배치 차이 비교 검산 도구 — 실제 배치 결과 폴더(전체 위탁정산서·계정별 정산서 엑셀)를 읽고 배치 자식이 runpy 로 부름 · 빈 폴더 입력 이식 시험 꼴(로그·요약)이 아님"
+checked = "12-31 T-235 D-506 ④ — verify_statement_batch_part3 D1(빈·0·안 겹침 = 끝 코드 1 · 정상 = 0)·batch_offline B8 통과 · 실제 12-22 자료 '비교 실패 — 지난 결과 계정 0'"
+evidence = "tests/port/t235_d506/실행확인.md"
+evidence_sha = "8c50ff63e5dc"
 
 [[manual]]
 file = "src/coupang_analytics/settlement_statements.py"

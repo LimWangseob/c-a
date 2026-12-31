@@ -117,3 +117,25 @@ for a, x in sorted(both.items(), key=lambda t: -abs(n(t[1]["관리 지급액"]) 
           f"완료 {y['입금 완료']:,}→{x['입금 완료']:,}", f"예정 {y['입금 예정']:,}→{x['입금 예정']:,}",
           f"A차 {n(x['관리 판매금액']) - n(y['관리 판매금액']):+,} E차 {n(x['관리 쿠팡 정산금액']) - n(y['관리 쿠팡 정산금액']):+,}")
 print("계정 수", len(o), len(w), "일치", sum(x["정산 100% 일치(계정)"] == "일치" for x in w.values()))
+FAIL = "비교 실패 —"          # 배치 `statement_batch._diff` 가 이 머리 줄을 '확인 필요' 줄로 받음(같은 글자)
+
+
+def empty_problems(o, w):
+    """D-506 ④ — 비교할 결과가 비었거나 금액이 전부 0·겹치는 계정 0 = '차이 없음'이 아니라 검증 실패
+    (12-22: 12-21 배치가 전 계정 받기 실패로 요약 0줄 → '계정 수 0 41'·합계 (0, …)가 통과로 보임)."""
+    out = []
+    for tag, d in (("지난", o), ("새", w)):
+        if not d:
+            out.append(f"{tag} 결과 계정 0(전체 엑셀 요약 줄 없음)")
+        elif not any(n(x.get(k)) for x in d.values() for k in K):
+            out.append(f"{tag} 결과 금액 전부 0({len(d)}계정 · {len(K)}칸)")
+    if o and w and not set(o) & set(w):
+        out.append(f"겹치는 계정 0(지난 {len(o)} · 새 {len(w)}) — 같은 계정끼리 비교 못 함")
+    return out
+
+
+fails = empty_problems(o, w)
+for why in fails:
+    print(FAIL, why)
+if fails:
+    sys.exit(1)

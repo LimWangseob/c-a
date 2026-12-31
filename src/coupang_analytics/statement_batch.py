@@ -56,6 +56,7 @@ STATS_GLOB = "정산집계_*.xlsx"
 CONFIRMED_DIR = STORE.BASE.parent / CONFIRMED.DIRNAME  # output/정산확정(장부 · 지우지 않음)
 STAGE_TIMEOUT_SEC = 3 * 3600          # 단계 하나 상한(개발 PC 실측 위탁 약 21분 · 셀독 읽기 약 7분 · 집계 약 16분)
 DIFF_TOOL = "check_settlement_statements.py"
+DIFF_FAIL = "비교 실패 —"              # 검산 도구 FAIL 과 같은 머리 글자(빈·0 비교 = 검증 실패 · D-506 ④)
 DIFF = "diff"
 STATS = "stats"
 LEDGER = ("confirmed", "쿠팡 확정 장부", "coupang_analytics.settlement_confirmed")     # (단계, 이름, 일 함수 모듈)
@@ -261,11 +262,16 @@ def _diff(opts: dict) -> dict:
         with out.open("w", encoding="utf-8") as fh, redirect_stdout(fh):
             sys.argv = [str(tool), opts["new"], opts["old"], opts["accounts"]]
             runpy.run_path(str(tool), run_name="__main__")
+    except SystemExit:                    # 도구 끝 코드 1 = '비교 실패' 줄을 찍은 뒤(D-506 ④) — 아래에서 그 줄로 확인 필요
+        pass
     finally:
         sys.argv = keep
+    lines = out.read_text(encoding="utf-8").splitlines()
     heads = ("독립 검산", "'추정' 문구", "합계 전→후", "계정 수")
-    note = " · ".join(ln.strip() for ln in out.read_text(encoding="utf-8").splitlines() if ln.startswith(heads))
-    return _result(files=[str(out)], note=note)
+    note = " · ".join(ln.strip() for ln in lines if ln.startswith(heads))
+    fails = [{"id": "차이 비교", "reason": f"검증 실패 — {ln[len(DIFF_FAIL):].strip()} (차이 없음 아님)"}
+             for ln in lines if ln.startswith(DIFF_FAIL)]
+    return _result(files=[str(out)], note=note, skipped=fails)
 
 
 # ── 단계 ──────────────────────────────────────────────────
@@ -419,18 +425,48 @@ def _settle_only_stage(opts: dict, run_dir: Path, blog: BatchLog) -> str:
     return ""
 
 
+def prev_consignor_out(prev: dict | None, run_dir: Path) -> tuple[Path | None, str]:
+    """비교할 지난 위탁 결과 폴더 → (폴더|None, 고른 까닭 '' = 지난 배치 그대로). 지난 배치 위탁이 만든 계정 0(전 계정 받기 실패 ·
+    단계 중단 — 12-21) = 빈 결과와 비교하지 않고 그 앞 배치 중 위탁 결과(ok)가 있는 가장 최근 배치(D-506 ④). 없으면 지난 배치 그대로
+    (도구가 '비교 실패'로 알림)."""
+    cons = ((prev or {}).get("stages") or {}).get("consignor") or {}
+    if not cons.get("out"):
+        return None, ""
+    old = Path(cons["out"])
+    if cons.get("ok"):
+        return old, ""
+    here = old.parent.name
+    for d in sorted(ROOT_DIR.glob("배치_*"), reverse=True):
+        if d.name >= here or d.resolve() == run_dir.resolve():
+            continue
+        res, _why = _read_json(d / f"_{JOBS[0][0]}_결과.json")
+        if res and res.get("ok") and (d / JOBS[0][0]).is_dir():
+            return (d / JOBS[0][0]).resolve(), f"지난 배치 {here} 위탁 결과 0계정 → 결과 있는 {d.name}({len(res['ok'])}계정)와 비교"
+    return old, f"지난 배치 {here} 위탁 결과 0계정 · 그 앞에 결과 있는 배치 없음"
+
+
 def _diff_stage(prev: dict | None, cons: dict, run_dir: Path, blog: BatchLog) -> dict:
-    """새 계정별 엑셀 = 위탁 결과 안 내부 폴더(accounts_dir · D-470) · 지난 배치는 전체 엑셀만 읽음(옛 폴더 꼴이어도 같은 자리)."""
+    """새 계정별 엑셀 = 위탁 결과 안 내부 폴더(accounts_dir · D-470) · 지난 배치는 전체 엑셀만 읽음(옛 폴더 꼴이어도 같은 자리).
+    비교할 것이 없거나 비었으면 '차이 없음'이 아니라 확인 필요(D-506 ④ · 위탁 단계 중단 = 그 단계가 이미 중단으로 알림)."""
     new, acc = Path(cons.get("out") or ""), Path(cons.get("accounts_dir") or "")
-    old = Path(((prev or {}).get("stages") or {}).get("consignor", {}).get("out") or "")
-    if cons["state"] == STOP or not cons.get("accounts_dir") or not list(acc.glob("정산서_*.xlsx")):
-        return {**_result(note="새 위탁정산서 계정별 파일 없음 — 비교 안 함"), "state": SKIP}
-    if not str(old) or str(old) == "." or not old.is_dir():
+    if cons["state"] == STOP:
+        return {**_result(note="위탁정산서 단계 중단 — 비교 안 함"), "state": SKIP}
+    old, picked = prev_consignor_out(prev, run_dir)
+    if picked:
+        blog.line(f"[차이 비교] {picked}")
+    if old is None or not old.is_dir():
         return {**_result(note="비교할 지난 배치 결과 없음(첫 배치)"), "state": SKIP}
+    if not cons.get("accounts_dir") or not list(acc.glob("정산서_*.xlsx")):
+        why = f"새 위탁정산서 계정별 파일 0(만든 계정 {len(cons.get('ok') or [])}) — 비교 못 함"
+        blog.line(f"[차이 비교] {CHECK} — {why}")
+        return {**_result(skipped=[{"id": "차이 비교", "reason": f"검증 실패 — {why}"}]), "state": CHECK}
     res = _in_child(DIFF, {"log": str(blog.path.resolve()), "new": str(new), "old": str(old), "accounts": str(acc),
                            "out_txt": str((REPORTS / f"차이비교_{blog.run_id}.txt").resolve())}, run_dir, blog)
-    res["state"] = STOP if res["abort"] else OK
-    blog.line(f"[차이 비교] {res['state']} — {res['abort'] or res.get('note', '')}")
+    if picked:
+        res["note"] = f"{picked} · {res.get('note', '')}"
+    res["state"] = _state(res)
+    blog.line(f"[차이 비교] {res['state']} — {res['abort'] or res.get('note', '')}"
+              + "".join(f" · {s['reason']}" for s in res["skipped"]))
     return res
 
 
