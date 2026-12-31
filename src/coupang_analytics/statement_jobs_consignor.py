@@ -29,6 +29,7 @@ from coupang_analytics import judge_core as JC
 from coupang_analytics import judge_digital as JD
 from coupang_analytics import judge_names as JNM
 from coupang_analytics import judge_newcontract as JN
+from coupang_analytics import judge_source as JS
 from coupang_analytics import settlement_consignor_gsheet as GS
 from coupang_analytics import settlement_consignor_month as CM
 from coupang_analytics import settlement_consignor_month_calc as CALC
@@ -258,6 +259,18 @@ def judge_newcontract(args: CTX.StatementArgs, opts: dict, on_log) -> None:
         on_log(f"  {JN.TAG} ⚠ 신규계약자 짝 AI 판정 못 함 — {_why(exc)} · 짝 못 정한 행 = 계약일 안 씀(다음 실행에서 다시)")
 
 
+def judge_source(args: CTX.StatementArgs, opts: dict, on_log) -> None:
+    """정산서 읽기 전 관리상품 출처 판정 빈 곳(돈이 걸린 대장 밖 상품) 규칙·AI 1번(D-501 ⑥ · 켜는 조건 = 가전과 같음) ·
+    실패 = 그날 판정 없음(그 상품 = 금액 밖 · 다음 실행에서 다시) · opts judge_history_read = 시험용 원장 상품이력 읽기 가짜."""
+    make = judge_ask_maker(opts, on_log)
+    if make is None:
+        return
+    try:
+        CTX.judge_source_ai(args, make, on_log, opts.get("judge_history_read"))
+    except Exception as exc:  # noqa: BLE001 — 판정 단계 장애 = 정산서는 확정·보관소 판정만으로 · 사유 로그(조용히 넘기지 않음)
+        on_log(f"  {JS.TAG} ⚠ 관리상품 출처 판정 못 함 — {_why(exc)} · 판정 빈 대장 밖 상품 = 금액 밖(다음 실행에서 다시)")
+
+
 def names_hook(args: CTX.StatementArgs, opts: dict, on_log) -> Callable | None:
     """상품이름 판정 AI(D-501 ⑤ · 켜는 조건 = 가전과 같음 · 손 실행 = None) → build_all 의 names_ai.
     계정마다 월 자료 '상품명 판정 후보'(판정 없는 등록상품)만 물음 · 키 = 물을 상품이 처음 나올 때 1번 읽음 ·
@@ -447,6 +460,7 @@ def run_job(opts: dict, on_log: Callable[[str], None], *, client_for=None, read=
         on_log(n)
     judge_digital(args, opts, on_log)
     judge_newcontract(args, opts, on_log)
+    judge_source(args, opts, on_log)
     st, abort = _xlsx(args, tuple(skip), on_log)
     if abort:
         return _result([], [], [], abort)

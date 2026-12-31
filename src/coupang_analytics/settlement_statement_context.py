@@ -21,6 +21,7 @@ from typing import Callable
 
 from coupang_analytics import judge_digital as JD
 from coupang_analytics import judge_newcontract as JN
+from coupang_analytics import judge_source as JS
 from coupang_analytics import sales_history, sales_summary
 from coupang_analytics import settlement_contract_start as CS
 from coupang_analytics import settlement_experience as XP
@@ -170,6 +171,47 @@ def judge_newcontract_ai(a: StatementArgs, make_ask: Callable, log: Callable[[st
     return {} if ld is None else JN.judge(ld.store, ld.pending, ppl, make_ask, log)
 
 
+def source_targets(c: SimpleNamespace, aid: str) -> dict:
+    """돈이 걸린 대장 밖 등록상품 {등록상품ID: 이름 집합} — 정산 파일 주문 줄·비용만 있는 상품(정산서 금액은 이 둘로만 정해짐) 중
+    대장 관리(VID·같은 상품명 D-107·D-490)도 출처 순위(확정·원장 정산전용상품·보관소)도 아닌 것(D-501 ⑥ 출처 판정이 물을 상품)."""
+    vids, names = c.ledger.get(aid) or set(), c.listings.get(aid) or set()
+    seen = SCOPE.vid_all_names((c.daily, c.periods), aid)
+    inv, have = c.inv.get(aid) or {}, c.ranked.get(aid) or {}
+    sold = SCOPE.sold_products(c.files.get(aid, []))
+    cost = SCOPE.cost_only(c.cost_opts.get(aid) or {}, inv, SCOPE.sales_groups(c.periods.get(aid) or {}), sold)
+    out: dict = {}
+    for pid, name, opts in [(p, n, o) for p, (n, o, _rg) in sold.items()] + [(p, n, o) for p, (n, o) in cost.items()]:
+        if pid in have or any(v in vids or seen.get(v, set()) & names for v in opts):
+            continue
+        out.setdefault(pid, set()).update({name, (inv.get(pid) or {}).get("name", "")} | {n for v in opts for n in seen.get(v, ())})
+    return {pid: {n for n in ns if n} for pid, ns in out.items()}
+
+
+def judge_source_ai(a: StatementArgs, make_ask: Callable, log: Callable[[str], None] = print, read_history=None) -> dict:
+    """정산서 읽기 전에 1번 — 대장 계정마다 돈이 걸린 대장 밖 상품을 근거 줄(옛 대장 선택 입력 + 원장 상품이력 사본)과 이름 같음 규칙 →
+    남는 것만 AI(`judge_source.judge_account`) → 보관소(뒤 `load` 가 '관리'로 합쳐 읽음) → {계정ID|등록상품ID: 출처}."""
+    c = load(a)
+    hist = JS.history_rows(a.out, read_history)
+    old = JS.old_rows(a.inputs)
+    if not old:
+        log(f"  {JS.TAG} 옛 대장 근거 없음(입력 {JS.OLD_FILE} 없음) — 원장 상품이력만 근거")
+    held: list = []
+
+    def ask_once():
+        if not held:
+            held.append(make_ask())
+        return held[0]
+    got: dict = {}
+    for aid in sorted(c.current):
+        if a.only and aid not in a.only:
+            continue
+        ev, tg = JS.evidence(old.get(aid, []), hist.get(aid, [])), source_targets(c, aid)
+        if ev and tg:
+            got.update({JS.key(aid, p): s for p, s in JS.judge_account(c.source_store, aid, tg, ev, ask_once, log).items()})
+    log(f"  {JS.TAG} 대장 밖 상품 출처 새 '관리' {len(got)}건(규칙·AI · 보관소 {JS.TABLE})")
+    return got
+
+
 def _accounts(a: StatementArgs, c: SimpleNamespace) -> None:
     """정산집계·장부·미정산 — 계정 전체 숫자."""
     c.st = SRC.read_stats(a.stats)
@@ -192,7 +234,9 @@ def _managed(a: StatementArgs, c: SimpleNamespace) -> None:
     c.daily, c.periods = sales_history.load_daily(a.managed_output), sales_history.load_periods(a.managed_output)
     c.listings = sales_summary.managed_listings((c.daily, c.periods), c.ledger)
     c.settle_only = settle_only_sheet(a.settle_only)
-    c.sources = SCOPE.load_sources(a.inputs / SCOPE.SOURCE)
+    confirmed = SCOPE.load_sources(a.inputs / SCOPE.SOURCE)
+    c.source_store = JS.store_for(a.inputs, confirmed)
+    c.sources = JS.merged(confirmed, c.source_store)    # 확정 + 보관소 규칙·AI '관리'(D-501 ⑥ · AI 호출 = `judge_source_ai`)
     c.ranked = {aid: SCOPE.ranked(c.settle_only.get(aid) or {}, c.sources.get(aid) or {}) for aid in set(c.settle_only) | set(c.sources)}
     inv = c.inv = SCOPE.inventory(a.managed_output)
     c.src_vids = {aid: SCOPE.source_vids(rk, inv.get(aid) or {}, SCOPE.sales_groups(c.periods.get(aid) or {})) for aid, rk in c.ranked.items()}
