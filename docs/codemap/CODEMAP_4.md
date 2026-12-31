@@ -2,6 +2,7 @@
 
 | 모듈 | 줄 | 들어옴 | 나감 | 첫 docstring 줄 | 공개 함수·클래스 |
 |---|---|---|---|---|---|
+| src/coupang_analytics/human_typing.py | 194 | 2 | 1 | 사람처럼 한 글자씩 실제 키보드로 입력 — 붙여넣기(비신뢰 input) 대신 **신뢰 키이벤트**. | human_key_delay(); type_focused(page, text, jamo, delay) |
 | src/coupang_analytics/input_list.py | 764 | 105 | 4 | 입력 분석용 엑셀 파싱 (계정·상품·옵션 계층). | class Option; class Product[display_title]; class Account[label]; class InputList; account_labels(rows); read_xlsx_rows(path); class PwCandidate; parse_password_candidates(rows) 외 11 |
 | src/coupang_analytics/kw_ai.py | 344 | 11 | 1 | AI 기반 키워드 앵커 추출 + 관련성·쇼핑성 판정 (OpenAI ChatGPT). | class KeywordAIError; analyze_product(title, api_key, model, n); generate_keywords(title, use, identities, attributes, api_key, model, n); judge_keywords(title, candidates, api_key, model, use, core, identities); select_keywords(title, candidates_info, use, core, identities, n, api_key, model); recommend_title(current_title, keywords, brand, api_key, model) |
 | src/coupang_analytics/kw_metrics.py | 43 | 11 | 2 | 키워드의 쿠팡 1페이지 경쟁 지표. | class KeywordCompetition[rocket_ratio]; page1_competition(browser, keyword) |

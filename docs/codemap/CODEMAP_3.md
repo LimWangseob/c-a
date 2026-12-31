@@ -648,6 +648,7 @@
 | research/ledger_count/count_ledger.py | 86 | 0 | 6 | 관리대장 계정·상품 개수 세기(읽기만 · 2026-12-30 소유자 질문). | main() |
 | research/ledger_count/top_products.py | 37 | 0 | 0 | 한 계정의 판매 상위 상품(쿠팡 월 합계 기록 M: 기준 · 읽기만 · 2026-12-30 소유자 질문). | main(scripts, src, aid, n) |
 | research/ledger_count/top_products_xlsx.py | 118 | 0 | 0 | 한 계정 판매 상위 상품 → 엑셀(읽기만 · 2026-12-30 소유자 질문 "이 10개 상품 엑셀 파일로 만들어줘"). | latest_status(src, aid); main(scripts, src, aid, n, out) |
+| research/registry_copy_261231/summarize.py | 83 | 0 | 0 | 관리대장 사본 구조 요약(조사용 · 읽기만) — 시트·머리 줄·칸별 채움 수·숨김·병합·취소선. | secret(head); head_row(ws, scan); sheet_info(ws, wsf); main() |
 | research/sales_scope_d488/make_port_inputs.py | 49 | 0 | 5 | 이식 시험 입력 만들기(한 번) — tools/sales_sheet.py 용 입력 폴더 4개(기본 · 다른 계정 · 섞인 등록상품ID · 판매기록 손상) · 가명 자료. | make(folder, spec); main() |
 | research/sales_scope_d488/probe1.py | 68 | 0 | 6 | D-488 조사 — 상품명 바뀐 날 관리 상품 매출 누락: 옛 scope vs 새(ever_managed) 계정·달별 A 금액 차이(읽기만). | months(basis); main() |
 | research/sales_scope_d488/probe2.py | 56 | 0 | 6 | D-489 조사 — 새 상품 세는 기준(섞인 몫 포함)(sales_dashboard.product_counts)을 실자료로 계산(읽기만). 옛 범위(D-488 전)·새 범위 둘 다. | main() |
@@ -701,4 +702,3 @@
 | src/coupang_analytics/holiday_kr.py | 132 | 12 | 0 | 한국 공휴일·영업일 (POLICY `HOLIDAY_KR`). SSOT=designs/SETTLEMENT_MODULE.md §2. | class HolidaySourceError; is_business_day(d, holidays); next_business_day(d, holidays); add_business_days(start, n, holidays); substitute_holidays(entries); holidays(year, fetch, cache_dir, extra) |
 | src/coupang_analytics/holiday_source.py | 100 | 12 | 1 | 공휴일 실 소스 — 한국천문연구원 특일정보 API(data.go.kr `getRestDeInfo`). SSOT=designs/SETTLEMENT_MODULE.md §2. | class HolidayApiError; parse_rest_days(payload, year); make_fetch(service_key, http_get, timeout); fetch_from_store(store, **kw) |
 | src/coupang_analytics/human_mouse.py | 158 | 3 | 1 | 사람처럼 마우스 이동·스크롤·호버를 **실제 브라우저 입력**으로 재현(위조 아님, 실제 Input 이벤트). | human_move(page, x, y); human_scroll(page, bursts); approach_search(page); browse_serp(page) |
-| src/coupang_analytics/human_typing.py | 194 | 2 | 1 | 사람처럼 한 글자씩 실제 키보드로 입력 — 붙여넣기(비신뢰 input) 대신 **신뢰 키이벤트**. | human_key_delay(); type_focused(page, text, jamo, delay) |
