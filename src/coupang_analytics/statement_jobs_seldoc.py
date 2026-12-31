@@ -29,11 +29,13 @@ from __future__ import annotations
 import filecmp
 import shutil
 import traceback
+from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 
 from coupang_analytics import judge_core as JC
 from coupang_analytics import judge_seldoc as JS
+from coupang_analytics import judge_seldoc_contracts as JSC
 from coupang_analytics import registry_snapshot as RS
 from coupang_analytics import settlement_seldoc_groups as G
 from coupang_analytics import settlement_seldoc_sheet as SH
@@ -146,6 +148,7 @@ def _load(opts: dict, on_log=print):
     judge, people, contracts = SS.load_judge(inp), SS.load_people(inp, opts.get("people_map")), SS.load_contracts(db)
     judge["유형"] = SS.load_types(inp)
     judge["유형"] = judge_types_for(inp, judge, people, contracts, opts.get("judge_ask"), on_log, bool(opts.get("judge_ai", True)))
+    contracts, judge[LOOSE] = registry_items(inp, registry_contracts(opts), contracts, on_log)
     basis = opts["basis"]
     date.fromisoformat(basis)
     issued = opts.get("issued") or f"{date.today():%Y-%m-%d}"
@@ -281,6 +284,26 @@ def registry_contracts(opts: dict) -> dict:
     return RS.load(Path(opts["ledger"])).get("contracts") or {} if opts.get("ledger") else {}
 
 
+LOOSE = "_관리대장 짝 없음"                 # judge 칸 — 계약 DB 계약과 짝 없는 관리대장 계약 블록 [(계정ID, 블록)](_plan 이 '확인 필요' 줄)
+
+
+def registry_items(inp: Path, reg: dict, contracts: dict, on_log) -> tuple[dict, list]:
+    """관리대장에 있는 계약 = 관리대장 기준(D-497 ②) — 위탁 단계가 정한 짝(보관소 · `judge_seldoc_contracts.stored_pairs`)의 계약 품목 =
+    관리대장 품목 단가·수량(값 하나도 없음 = 계약서 품목 그대로 · D-502) · 계약금액 = 계약서 그대로(③) · 관리대장 밖 계약 = 계약 DB(④)."""
+    if not reg:
+        return contracts, []
+    paired, loose = JSC.stored_pairs(inp, reg)
+    out = dict(contracts)
+    used = 0
+    for doc, (_aid, b) in paired.items():
+        items = JSC.registry_items(b)
+        if doc in out and items is not None:
+            out[doc] = replace(out[doc], items=items)
+            used += 1
+    on_log(f"  {JSC.TAG} 관리대장 계약 블록 짝 {len(paired)}건(품목 단가·수량 = 관리대장 {used}건 · 나머지 = 계약서 품목) · 짝 없음 {len(loose)}건")
+    return out, loose
+
+
 def _block_text(blocks: list) -> str:
     return " · ".join(f"행 {b['행']} 계약일 {b['계약일_값'] or b['계약일'] or '빈 칸'} 계약금 "
                       + (f"{b['계약금_값']:,}" if b['계약금_값'] is not None else (b['계약금'] or '빈 칸')) for b in blocks)
@@ -307,6 +330,11 @@ def _plan(opts: dict, people: dict, contracts: dict, judge: dict, res: _Result, 
     aids = [a for a in aids if a not in bad and a not in ended]
     jobs, skips = SS.plan_isolated(people, contracts, judge, aids)
     _registry_reason(skips, reg)
+    whole = {s.aid for s in skips if not s.doc and s.unsure}
+    for aid, b in judge.get(LOOSE) or []:
+        if aid in aids and aid not in whole:            # 계정 전체 줄('대상 계약 없음'·대응표 없음)이 이미 그 블록을 말함
+            res.skip(aid, f"관리대장{b['행']}행", f"{aid} 관리대장 셀독 계약({_block_text([b])})이 계약 DB 계약과 짝 안 됨 — "
+                     "계약 DB 갱신·계약 판정 필요(D-497 ⑥ · 까닭 = 위탁 단계 로그 '[판정 계약]')", blocking=False, unsure=True)
     held: dict = {}
     for s in skips:
         res.skip(s.aid, s.doc, s.reason, blocking=s.blocking, wait=s.wait, unsure=s.unsure)

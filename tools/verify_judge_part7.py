@@ -172,8 +172,9 @@ def test_judge_account() -> None:
 
 def test_batch_order() -> None:
     seen: list = []
-    real = (JOB.judge_digital, JOB.judge_newcontract, JOB.CTX.judge_source_ai, JSP.judge_products_ai)
+    real = (JOB.judge_contracts, JOB.judge_digital, JOB.judge_newcontract, JOB.CTX.judge_source_ai, JSP.judge_products_ai)
     ctx = SimpleNamespace(tag="⑥ ctx")
+    JOB.judge_contracts = lambda *a, **k: seen.append("계약")             # D-497 셀독 계약 짝 = 판정 단계 맨 앞(8부 시험)
     JOB.judge_digital = lambda *a, **k: seen.append("③")
     JOB.judge_newcontract = lambda *a, **k: seen.append("④")
     JOB.CTX.judge_source_ai = lambda *a, **k: (seen.append("⑥"), ctx)[1]
@@ -185,7 +186,7 @@ def test_batch_order() -> None:
     try:
         logs: list = []
         got = JOB.judge_before(SimpleNamespace(), {"judge_ask": lambda s, u: {}}, logs.append)
-        assert seen == ["③", "④", "⑥", ("⑦", "⑥ ctx")] and got.tag == "⑦ ctx", seen
+        assert seen == ["계약", "③", "④", "⑥", ("⑦", "⑥ ctx")] and got.tag == "⑦ ctx", seen
         seen.clear()
         got = JOB.judge_before(SimpleNamespace(), {"judge_ai": False}, logs.append)
         assert got is None and ("⑦", "⑥ ctx") not in seen, "AI 끔 = ⑥⑦ 안 함"
@@ -197,8 +198,8 @@ def test_batch_order() -> None:
         got = JOB.judge_before(SimpleNamespace(), {"judge_ask": lambda s, u: {}}, logs.append)
         assert got is ctx and any("셀독 상품군 판정 못 함 — RuntimeError" in m or "셀독 상품군 판정 못 함" in m for m in logs), logs
     finally:
-        JOB.judge_digital, JOB.judge_newcontract, JOB.CTX.judge_source_ai, JSP.judge_products_ai = real
-    ok("배치 판정 순서 ③→④→⑥→⑦(⑥ ctx 를 ⑦ 이 받아 돌려줌) · AI 끔 = ⑦ 안 함 · ⑦ 장애 = ⑥ ctx 그대로 + 사유 로그")
+        JOB.judge_contracts, JOB.judge_digital, JOB.judge_newcontract, JOB.CTX.judge_source_ai, JSP.judge_products_ai = real
+    ok("배치 판정 순서 계약 짝(D-497)→③→④→⑥→⑦(⑥ ctx 를 ⑦ 이 받아 돌려줌) · AI 끔 = ⑦ 안 함 · ⑦ 장애 = ⑥ ctx 그대로 + 사유 로그")
 
 
 def main() -> int:

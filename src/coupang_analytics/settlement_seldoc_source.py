@@ -164,7 +164,21 @@ def load_judge(inputs: Path) -> dict:
     j = json.loads(p.read_text(encoding="utf-8"))
     if not isinstance(j.get("계약"), dict):
         raise SeldocInputError(f"시작 전 중단 — 판정표 {p} 에 '계약' 없음")
-    return with_products(inputs, j)
+    return with_contracts(inputs, with_products(inputs, j))
+
+
+# ── 셀독 계약 ↔ 관리대장 계약 블록 짝 보관소(D-497 · D-501 · 판정 = `judge_seldoc_contracts`) ──
+CONTRACT_TABLE = "셀독_계약"
+
+
+def with_contracts(inputs: Path, judge: dict) -> dict:
+    """판정표 복사본 — '계약' = 확정 + 보관소 관리대장 짝(값 = 문서ID → 그 계정 '대상' · 줄마다 '단계') · 확정에 있는 문서 = 확정 그대로(잠금).
+    보관소 없음 = 판정표 그대로."""
+    store = JC.JudgeStore(inputs, CONTRACT_TABLE)
+    fixed = judge.get("계약") or {}
+    add = {rec["값"]: {"계정ID": k.split("|", 1)[0], "판정": "대상", "단계": rec["단계"], "근거": f"[{rec['단계']} · D-497] {rec.get('근거', '')}"}
+           for k, rec in store.auto.items() if rec.get("값") and rec["값"] not in fixed}
+    return {**judge, "계약": {**fixed, **add}} if add else judge
 
 
 # ── ⑦ 상품 → 계약 판정 보관소(D-501 · 확정 = 판정표 '상품' · 규칙·AI = `판정_자동\\셀독_상품군.json` · 판정 = `judge_seldoc_products`) ──

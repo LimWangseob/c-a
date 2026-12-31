@@ -67,7 +67,8 @@ def _db_dates(seldoc_inputs: Path, notes: list) -> dict:
         notes.append(f"계약일 ① 못 읽음 — {seldoc_inputs} 계약 DB {len(dbs)}개(1개여야 함)·판정표 {'있음' if judge.is_file() else '없음'}")
         return {}
     contracts = SSRC.load_contracts(dbs[0])
-    jd = SSRC.with_products(seldoc_inputs, json.loads(judge.read_text(encoding="utf-8")))   # '상품' = 확정 + 보관소 규칙·AI(D-501 ⑦)
+    jd = SSRC.with_contracts(seldoc_inputs, SSRC.with_products(seldoc_inputs, json.loads(judge.read_text(encoding="utf-8"))))
+    # '상품' = 확정 + 보관소 규칙·AI(D-501 ⑦) · '계약' = 확정 + 관리대장 계약 블록 짝(D-497 · 셀독 정산서와 같은 계약)
     by: dict = {}
     amt: dict = {}
     for doc, j in (jd.get("계약") or {}).items():

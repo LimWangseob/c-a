@@ -29,6 +29,7 @@ from coupang_analytics import judge_core as JC
 from coupang_analytics import judge_digital as JD
 from coupang_analytics import judge_names as JNM
 from coupang_analytics import judge_newcontract as JN
+from coupang_analytics import judge_seldoc_contracts as JSC
 from coupang_analytics import judge_seldoc_products as JSP
 from coupang_analytics import judge_source as JS
 from coupang_analytics import settlement_consignor_gsheet as GS
@@ -288,12 +289,27 @@ def judge_products(args: CTX.StatementArgs, opts: dict, on_log, ctx):
         return ctx
 
 
+def judge_contracts(args: CTX.StatementArgs, opts: dict, on_log) -> None:
+    """정산서 읽기 전 셀독 계약 ↔ 관리대장 계약 블록 짝 1번(D-497 · 규칙 → 남는 것 AI · 켜는 조건 = 가전과 같음 · 보관소) —
+    계약일 ①(D-472)·계약 1장(D-473)·셀독 정산서가 같은 '계약'을 읽음. 관리대장 사본 없음(옛 ledger.json 손 실행) = 안 함(로그) ·
+    실패 = 사유 로그(보관소 그대로 · 다음 실행에서 다시)."""
+    if args.ledger is None:
+        on_log(f"  {JSC.TAG} 관리대장 사본 없음(실행 때 읽은 사본만 계약 블록이 있음 · D-495) — 셀독 계약 짝 안 함(보관소 그대로)")
+        return
+    try:
+        JSC.pair_inputs(args.seldoc_inputs or args.inputs.parent / CTX.SELDOC_DIR, args.ledger, CTX.people(args),
+                        judge_ask_maker(opts, on_log), on_log)
+    except Exception as exc:  # noqa: BLE001 — 판정 단계 장애 = 사유 로그(조용히 넘기지 않음) · 정산서는 확정·보관소 판정으로
+        on_log(f"  {JSC.TAG} ⚠ 셀독 계약 짝 못 함 — {_why(exc)} · 보관소 그대로(다음 실행에서 다시)")
+
+
 def judge_before(args: CTX.StatementArgs, opts: dict, on_log):
-    """정산서 읽기 전 판정 단계 ③ 가전 → ④ 신규계약자 짝 → ⑥ 출처 → ⑦ 셀독 상품군(배치·손 실행 같은 순서 · D-504) → 공통 자료 ctx 또는 None.
+    """정산서 읽기 전 판정 단계 셀독 계약 짝(D-497) → ③ 가전 → ④ 신규계약자 짝 → ⑥ 출처 → ⑦ 셀독 상품군(배치·손 실행 같은 순서 · D-504) → 공통 자료 ctx 또는 None.
     ③④ 보관소는 ⑥ 의 `load` 가 읽고 ⑦ 은 그 ctx 의 계약일을 다시 읽으므로 ctx 에 넷 다 들어 있음(새 형식 단계가 이 ctx 를 씀 = 다시 안 읽음) ·
     옛 형식(`_xlsx`)은 스스로 읽으므로 ⑦ 보관소도 읽음."""
     if judge_ask_maker(opts, on_log) is None:
         on_log("  [판정 AI] 끔(opts judge_ai False · 소유자 검증 지시 때만) — 판정 빈 곳 = 확정·규칙 판정만 · 출처·상품군 판정 단계 안 함")
+    judge_contracts(args, opts, on_log)
     judge_digital(args, opts, on_log)
     judge_newcontract(args, opts, on_log)
     return judge_products(args, opts, on_log, judge_source(args, opts, on_log))
