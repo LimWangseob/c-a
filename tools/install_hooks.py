@@ -47,6 +47,11 @@ files=$(git diff --cached --name-only --diff-filter=ACM -- '*.py')
 if [ -n "$files" ]; then
   python -m py_compile $files
 fi
+# 몇 초짜리 전역 커밋 검사(줄 수·코드와 입력 분리·이식 시험 기록)를 먼저 — 막힐 커밋이면 아래 2분 검사를 돌리지 않음.
+quick="$HOME/.claude/hooks/linecap-commit.sh"
+if [ -f "$quick" ]; then
+  out=$(bash "$quick" 2>&1) || {{ printf "%s\\n" "$out"; echo "커밋 막힘 — 위 전역 검사(줄 수·입력 분리·이식 시험)를 먼저 고치세요. 회귀 게이트는 돌리지 않음"; exit 1; }}
+fi
 # 같은 내용이 이미 통과했으면(/session-close 게이트 등) 다시 돌리지 않음 — 내용이 다르면 그대로 검사(D-180).
 # 전체(모든 검사)는 pre-push 에서 1번 — 영향 밖 회귀는 거기서 잡힘(D-493 ④).
 python tools/run_checks.py --impact --skip-if-passed

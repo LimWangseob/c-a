@@ -97,6 +97,9 @@ def p2_pick_rules():
         for changed, why in cases:
             pk = GS.pick(root, changed, checks)
             assert pk.kind == "빠른" and [c[0] for c in pk.checks] == ["가", "나"] and why in pk.notes[0], (changed, pk)
+        port = [("M", "docs/port.toml"), ("A", "tests/port/x/입력.json")]
+        assert GS._cannot([("M", "a.py"), *port]) is None and GS.pick(root, port, checks).kind == "영향"   # 이식 시험 몫 = 안 넓힘
+        assert GS._cannot([("M", "a.py"), *port, ("M", "config.json")]) and not GS.is_port("tests/port/x/a.py")
         saved = GS.HOOKS
         GS.HOOKS = Path(tmp) / "없는폴더"
         try:

@@ -33,6 +33,8 @@ TEST_PREFIXES = ("verify_", "pin_", "simulate_", "test_")
 LEDGER_DOCS = ("STATE.md", "docs/DECISIONS.md", "docs/DECISIONS_INDEX.md", "docs/CURRENT_RULES.md", "docs/START.md",
                "docs/FORBIDDEN.md")
 LEDGER_DIRS = ("docs/decisions/",)
+# 이식 시험(전역 portcheck — 커밋 때 따로 막음)이 맡는 파일 = 영향 고르기에서 뺌(이것 때문에 빠른 전부로 넓히지 않음)
+PORT_DEFINE, PORT_DIR = "docs/port.toml", "tests/port/"
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -77,6 +79,11 @@ def is_doc(path: str) -> bool:
     return path.lower().endswith(DOC_SUFFIXES)
 
 
+def is_port(path: str) -> bool:
+    """이식 시험 정의·입력(.py 는 빼지 않음)."""
+    return path == PORT_DEFINE or (path.startswith(PORT_DIR) and not path.endswith(".py"))
+
+
 def is_test_part(path: str) -> bool:
     """시험 부품(verify_*_part·_common 등) — 영향 결과에 있으면 그것을 import 하는 CHECKS 스크립트를 고른다.
     시험 아닌 파일(src 등)이 문자열·이름만 겹쳐 걸린 경우는 그 파일의 시험까지 넓히지 않는다(12-30 실측: 넓히면 44종 중
@@ -110,7 +117,7 @@ def _rel(root: Path, script: str) -> str:
 
 def _cannot(changed: list[tuple[str, str]]) -> str | None:
     """영향 분석으로 못 고르는 변경이 있으면 그 까닭."""
-    other = [p for s, p in changed if not is_doc(p) and not p.endswith(".py")]
+    other = [p for s, p in changed if not is_doc(p) and not is_port(p) and not p.endswith(".py")]
     if other:
         return f".py·.md 아닌 파일 {len(other)}개({', '.join(other[:3])}{' 외' if len(other) > 3 else ''})"
     gone = [p for s, p in changed if p.endswith(".py") and s not in ("A", "M")]
