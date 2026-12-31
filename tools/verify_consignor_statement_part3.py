@@ -339,7 +339,8 @@ def test_run_job_isolation_and_sheets() -> None:
         buf = io.StringIO()
         with layer, cm, contextlib.redirect_stdout(buf):
             got = J.run_job({"output": str(base), "out": str(out), "basis": "2026-11-24", "issued": "2026-11-24", "sheet": True,
-                             "skip_accounts": {"라-상회-d4": "로그인 막힘"}, "cycle": "x", "run_id": "y"}, print, client_for=client_for)
+                             "skip_accounts": {"라-상회-d4": "로그인 막힘"}, "cycle": "x", "run_id": "y",
+                             "judge_ai": False}, print, client_for=client_for)    # 배치 꼴이지만 가전 AI 끔(실 키·API 안 건드림 · AI = verify_judge_part3)
         log = buf.getvalue()
         assert got["abort"] is None and got["ok"] == ["a1"], got                      # 성공 계정만
         assert all(set(x) == {"id", "account", "contract", "month", "product", "amount", "reason"} for x in got["skipped"]), got["skipped"]

@@ -70,8 +70,32 @@ def recall_types_contract(seldoc: Path) -> JC.Recall | None:
     return JC.measure(exp, decide)
 
 
+def _digital(inputs: Path) -> dict | None:
+    p = inputs / "svc_digital_judge.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else None
+
+
+def recall_digital(inputs: Path) -> JC.Recall | None:
+    """③ 가전 — 쓰는 규칙 = 요율 거름(가전 요율 밖 = 일반 · 지금 코드 `DIGITAL_RATES`) · 가전 요율 상품 = 못 정함(→ AI)."""
+    from coupang_analytics.settlement_statement_context import DIGITAL_RATES
+    d = _digital(inputs)
+    if d is None:
+        return None
+    return JC.measure({k: bool(v["가전"]) for k, v in d.items()}, lambda k: None if d[k]["요율"] in DIGITAL_RATES else False)
+
+
+def recall_digital_rate(inputs: Path) -> JC.Recall | None:
+    """③ 가전 후보(안 씀) — 요율 5.8·6.4 = 가전 · 7.8 = 못 정함(표본 수를 보이려고만 잼)."""
+    d = _digital(inputs)
+    if d is None:
+        return None
+    return JC.measure({k: bool(v["가전"]) for k, v in d.items() if v["요율"] in (5.8, 6.4, 7.8)},
+                      lambda k: True if d[k]["요율"] in (5.8, 6.4) else None)
+
+
 TABLES = {"본인차감": lambda a: recall_own(a.inputs), "계약유형": lambda a: recall_types(a.seldoc),
-          "계약유형(계약 판정표 대상)": lambda a: recall_types_contract(a.seldoc)}
+          "계약유형(계약 판정표 대상)": lambda a: recall_types_contract(a.seldoc),
+          "가전(요율 거름 · 씀)": lambda a: recall_digital(a.inputs), "가전(5.8·6.4 = 가전 · 후보 안 씀)": lambda a: recall_digital_rate(a.inputs)}
 
 
 def main(argv: list[str] | None = None) -> int:

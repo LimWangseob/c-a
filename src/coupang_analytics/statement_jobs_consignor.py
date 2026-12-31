@@ -24,6 +24,8 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
+from coupang_analytics import judge_core as JC
+from coupang_analytics import judge_digital as JD
 from coupang_analytics import settlement_consignor_gsheet as GS
 from coupang_analytics import settlement_consignor_month as CM
 from coupang_analytics import settlement_statement_context as CTX
@@ -206,6 +208,27 @@ def pick_inputs(opts: dict, read=None) -> tuple[CTX.StatementArgs | None, list[s
     return args, notes, None
 
 
+def judge_ask_maker(opts: dict, on_log) -> Callable | None:
+    """가전 판정 AI 켬(D-501 ③) = 배치 꼴(칸 cycle · `statement_batch._job_opts`) 또는 opts judge_ai → 앱 OpenAI 키 ask 를 만드는 함수 ·
+    opts judge_ask = 시험용 가짜 ask · 손 실행 = None(AI 안 부름 · 판정 빈 상품 = 지금처럼 '구분 모름')."""
+    if opts.get("judge_ask") is not None:
+        return lambda: opts["judge_ask"]
+    if opts.get("judge_ai", "cycle" in opts):
+        return lambda: JC.openai_ask_from_store(on_log, JD.TAG)
+    return None
+
+
+def judge_digital(args: CTX.StatementArgs, opts: dict, on_log) -> None:
+    """정산서 읽기 전 가전 판정 빈 곳 AI 1번(보관소에 기록 → 옛·새 형식 정산서가 같은 판정으로 읽음) · 실패 = 그날 판정 없음(그 상품 = 구분 모름)."""
+    make = judge_ask_maker(opts, on_log)
+    if make is None:
+        return
+    try:
+        CTX.judge_digital_ai(args, make, on_log)
+    except Exception as exc:  # noqa: BLE001 — 판정 단계 장애 = 정산서는 지금처럼(판정 빈 상품 = 구분 모름) · 사유 로그(조용히 넘기지 않음)
+        on_log(f"  {JD.TAG} ⚠ 가전 AI 판정 못 함 — {_why(exc)} · 판정 빈 상품 = 구분 모름(다음 실행에서 다시)")
+
+
 def input_record(args: CTX.StatementArgs) -> dict:
     """결과 폴더 `_입력.json` — 같은 입력으로 다시 돌릴 때 쓸 기준일·발행일·입력 경로(D-478)."""
     return {"기준일": args.basis, "발행일": args.issued, "정산집계": str(args.stats), "입력 폴더": str(args.inputs),
@@ -360,6 +383,7 @@ def run_job(opts: dict, on_log: Callable[[str], None], *, client_for=None, read=
     assert args is not None
     for n in notes:
         on_log(n)
+    judge_digital(args, opts, on_log)
     st, abort = _xlsx(args, tuple(skip), on_log)
     if abort:
         return _result([], [], [], abort)

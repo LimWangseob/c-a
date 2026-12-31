@@ -15,7 +15,9 @@ from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Callable
 
+from coupang_analytics import judge_digital as JD
 from coupang_analytics import sales_history, sales_summary
 from coupang_analytics import settlement_contract_start as CS
 from coupang_analytics import settlement_experience as XP
@@ -124,6 +126,23 @@ def _settle_files(base: Path, svc_judge: dict) -> tuple[dict, dict]:
     return files, unj
 
 
+def digital_judged(inputs: Path) -> tuple:
+    """(보관소, 가전 판정 = 확정 `svc_digital_judge.json` + 보관소 AI 판정 · D-501 ③)."""
+    return JD.merged(inputs, json.loads((inputs / "svc_digital_judge.json").read_text(encoding="utf-8")))
+
+
+def judge_digital_ai(a: StatementArgs, make_ask: Callable, log: Callable[[str], None] = print) -> dict:
+    """배치 = 정산서 읽기 전에 1번 — 가전 요율인데 판정 빈 윙 등록상품(only = 그 계정만)을 AI 에(`judge_digital.judge`) →
+    2번 같은 것만 보관소에(뒤 `load` 가 합쳐 읽어 '구분 모름'에서 빠짐) → {등록상품ID: 가전 bool}. 물을 것 없음 = 키·정산집계 안 읽음."""
+    store, judged = digital_judged(a.inputs)
+    pending: dict = {}
+    for p, f in settle_files(a.settle_dir):
+        if f.channel == SF.CH_WING and (not a.only or SRC.aid_of(f.account) in a.only):
+            pending.update({pid: r for pid, r in RF.wing_rates(p) if r in DIGITAL_RATES and pid not in judged})
+    names = JD.product_names(SRC.read_stats(a.stats)["data"]) if pending else {}
+    return JD.judge(store, judged, pending, names, make_ask, log)
+
+
 def _accounts(a: StatementArgs, c: SimpleNamespace) -> None:
     """정산집계·장부·미정산 — 계정 전체 숫자."""
     c.st = SRC.read_stats(a.stats)
@@ -161,7 +180,7 @@ def load(a: StatementArgs) -> SimpleNamespace:
     c.extras = SRC.extras(a.inputs / "쿠팡_별도보상.json")
     _accounts(a, c)
     _managed(a, c)
-    c.svc_judge = json.loads((a.inputs / "svc_digital_judge.json").read_text(encoding="utf-8"))
+    _store, c.svc_judge = digital_judged(a.inputs)     # 확정 + 보관소 AI 판정(D-501 ③ · AI 호출은 배치 `judge_digital_ai` 만)
     oj = a.inputs / OWN_JUDGE          # 선택 파일 · 없으면 빈 판정표 = 감지 항목 전부 '확인 필요' 사유(D-305 · 조용한 대체 아님)
     c.own_judge = json.loads(oj.read_text(encoding="utf-8"))["계정"] if oj.is_file() else {}
     c.files, c.unjudged = _settle_files(a.settle_dir, c.svc_judge)
