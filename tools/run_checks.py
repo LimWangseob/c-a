@@ -100,6 +100,19 @@ CHECKS = [
     ("노출·방문자 아침 보충 앱 연결(1분 타이머·다른 실행 중 기다림·무인 앱 08:00 보충 뒤 종료 D-374)", "tools/verify_ui_morning_offline.py", True),
     ("배포 업데이트(실행 중 앱·정산 멈춤 → 복사 · output·data·config 보존 · 멈추기 실패 = 복사 안 함)", "tools/verify_deploy_update_offline.py", True),
     ("오프라인 실증(워크북·매칭·키워드선정)", "tools/verify_offline.py", False),
+    # T-234 판정표(D-501 · Q-2 소유자 12-31 13:02 부분 개선 · 보관소 = 입력 폴더 밖 D-098 R321)
+    ("판정표 1부(공통 보관소·확정 잠금·지문·입력 폴더 무변경)", "tools/verify_judge_part1.py", True),
+    ("판정표 2부(셀독 계약유형)", "tools/verify_judge_part2.py", True),
+    ("판정표 3부(가전)", "tools/verify_judge_part3.py", True),
+    ("판정표 4부(신규계약자 짝)", "tools/verify_judge_part4.py", True),
+    ("판정표 5부(상품이름 묶기)", "tools/verify_judge_part5.py", True),
+    ("판정표 6부(관리상품 출처)", "tools/verify_judge_part6.py", True),
+    ("판정표 7부(셀독 상품군)", "tools/verify_judge_part7.py", True),
+    ("판정표 8부(셀독 계약 = 관리대장 기준 D-497)", "tools/verify_judge_part8.py", True),
+    # T-235 D-506 금액 차이 까닭 가르기
+    ("정산서 배치 3부(빈·0 비교 = 검증 실패 D-506 ④)", "tools/verify_statement_batch_part3.py", True),
+    ("정산 고정 표본 도구(대조 규칙·예고·입력 해시 D-506)", "tools/verify_settlement_fixed_sample.py", True),
+    ("정산 고정 표본 대조(D-506 ① · 예고 없는 금액 차이 = 막음 · 10~25분 = 푸시 때만)", "tools/settlement_fixed_sample.py", False),
 ]
 
 DEFAULT_JOBS = 3   # 실측(2026-11-08, 22코어 PC): 3개 동시 = 16종 94~149초 · 하나씩 = 약 209초

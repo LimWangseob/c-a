@@ -10,6 +10,9 @@ r"""배포 업데이트(deploy/update.ps1 · 업데이트.bat) 오프라인 검�
   ⑦ 정산서 입력 묶음(소유자 11-25 '1, 2 모두 권장안대로 진행해줘' = 업데이트 하나로 입력까지) : zip 루트·새 폴더의 정산서입력_*.zip →
      output\정산서\입력·입력_셀독 에 더하기만(다른 내용 = 옛 파일 보관 · 같은 내용 = 그대로) · 다시 띄우기 전 · 설치 폴더로는 복사 안 함 ·
      묶음이 깨짐 = 종료코드 4·이유 · 묶음 없음 = 지금 입력 그대로 또는 ⚠ 안내
+  ⑧ 판 번호(T-229 · 소유자 12-31 11:48 '추천 수용, T-229는 다음 zip 때 넣어' = exe 옆 판 번호 기록 + 설치된 판보다 옛 판이면
+     업데이트 멈춤 + 업데이트 결과 파일 로그) : 옛 판 = 종료코드 2·설치 폴더 그대로 · -AllowOlder = 되돌림 · 새 폴더 판 기록 없음 = 멈춤 ·
+     설치된 판 기록 없음 = 비교 없이 진행 · 결과 = output\업데이트_기록\*.log(화면 줄 + 종료코드) · build.bat = [R번호] 커밋 → VERSION.txt
   ⑥ 배포 묶음: build.bat 이 두 파일을 zip 에 넣음 · ps1 = UTF-8 BOM(Windows PowerShell 한글) · bat = chcp 65001 · CRLF
 가짜 프로세스 = 시스템 cmd.exe 를 임시 설치 폴더에 앱·정산 이름으로 복사해 ping 을 자식으로 띄움(실제 앱·계정·네트워크 없음).
 
@@ -41,6 +44,8 @@ APP, SETTLE = "쿠팡애널리틱스.exe", "정산다운로드.exe"
 CMD = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe"
 NO_WIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 FAILS: list[str] = []
+VER = "build=R{0}\nnumber={0}\ncommit=abc1234\nbuilt=2026-12-31 00:00:00\n"
+WRITE_VER = ROOT / "deploy" / "write_version.ps1"
 
 
 def ok(cond: bool, msg: str) -> None:
@@ -54,7 +59,7 @@ def make_fixture(base: Path) -> tuple[Path, Path]:
     src, dst = base / "new" / "coupang-analytics", base / "inst" / "coupang-analytics"
     files_src = {APP: "NEW-APP", SETTLE: "NEW-SETTLE", "_internal/a.txt": "new-a", "_internal/sub/b.txt": "new-b",
                  "install.ps1": "# new", "output/x.txt": "SHOULD-NOT-COPY", "data/y.txt": "SHOULD-NOT-COPY",
-                 "config.json": '{"new": 1}', "proxies.txt": "new-proxy"}
+                 "config.json": '{"new": 1}', "proxies.txt": "new-proxy", "VERSION.txt": VER.format(300)}
     files_dst = {"_internal/a.txt": "old-a", "output/쿠팡데이타분석_통계.xlsx": "OLD-MASTER", "data/prof.txt": "OLD-PROFILE",
                  "config.json": '{"old": 1}', "proxies.txt": "old-proxy", "only_in_target.txt": "keep"}
     for root, files in ((src, files_src), (dst, files_dst)):
@@ -153,6 +158,10 @@ def case_idle(base: Path) -> None:
     ok("실행 중인 프로그램 없음" in out and "[멈춤]" not in out, "멈춘 것 없음 표시")
     ok(read(dst / APP) == "NEW-APP", "exe 새 버전으로 바뀜")
     ok("다시 띄울 것 없음" in out and "[다시 띄우기]" not in out, "다시 띄우기 안 함")
+    ok("설치된 판 기록 없음" in out and read(dst / "VERSION.txt") == VER.format(300), "⑧ 설치된 판 기록 없음 = 비교 없이 진행 · 판 기록도 복사됨")
+    logs = list((dst / "output" / "업데이트_기록").glob("업데이트_*.log"))
+    body = logs[0].read_text(encoding="utf-8-sig") if len(logs) == 1 else ""
+    ok("종료코드 0" in body and "[4/7]" in body and "업데이트 완료" in body, f"⑧ 결과 기록 파일 1개(화면 줄 + 종료코드) (실제 {len(logs)}개)")
     check_preserved(src, dst)
 
 
@@ -210,6 +219,49 @@ def case_refuse(base: Path) -> None:
     ok(unchanged(dst), "설치 폴더 그대로")
     code, out = run_update(dst, dst)
     ok(code == 2 and "새 폴더와 설치 폴더가 같습니다" in out, f"같은 폴더 → 종료코드 2 (실제 {code})")
+
+
+def case_version(base: Path) -> None:
+    print("⑧ 판 번호 — 설치된 판보다 옛 판이면 멈춤 · 되돌리기 = -AllowOlder")
+    src, dst = make_fixture(base / "v1")
+    (dst / "VERSION.txt").write_text(VER.format(301), encoding="utf-8")
+    code, out = run_update(src, dst)
+    ok(code == 2 and "설치된 판 R301 이 새 폴더 판 R300 보다 새것" in out, f"옛 판 = 종료코드 2·이유 (실제 {code})")
+    ok(unchanged(dst) and read(dst / "VERSION.txt") == VER.format(301), "설치 폴더 그대로(exe·판 기록)")
+    logs = list((dst / "output" / "업데이트_기록").glob("*.log"))
+    ok(len(logs) == 1 and "종료코드 2" in logs[0].read_text(encoding="utf-8-sig") and "[중단]" in logs[0].read_text(encoding="utf-8-sig"),
+       "멈춘 것도 결과 기록 파일에 남음")
+    code, out = run_update(src, dst, "-AllowOlder")
+    ok(code == 0 and "옛 판으로 되돌림 R301 → R300" in out and read(dst / APP) == "NEW-APP", f"-AllowOlder = 되돌림 (실제 {code})")
+    src, dst = make_fixture(base / "v2")
+    (dst / "VERSION.txt").write_text(VER.format(299), encoding="utf-8")
+    code, out = run_update(src, dst)
+    ok(code == 0 and "판: 설치 R299 → 새 R300" in out and read(dst / "VERSION.txt") == VER.format(300), f"새 판 = 진행 (실제 {code})")
+    src, dst = make_fixture(base / "v3")
+    (src / "VERSION.txt").unlink()
+    code, out = run_update(src, dst)
+    ok(code == 2 and "새 폴더에 판 기록(VERSION.txt)이 없습니다" in out and unchanged(dst), f"새 폴더 판 기록 없음 = 멈춤 (실제 {code})")
+    (src / "VERSION.txt").write_text("build=R3x\nnumber=3x\n", encoding="utf-8")
+    code, out = run_update(src, dst)
+    ok(code == 2 and "번호가 숫자가 아님" in out and unchanged(dst), f"판 번호가 숫자가 아님 = 멈춤 (실제 {code})")
+
+
+def case_write_version(base: Path) -> None:
+    print("⑧ build.bat 판 번호 = 가장 최근 [R번호] 커밋 → VERSION.txt")
+    repo, out = base / "repo", base / "VERSION.txt"
+    repo.mkdir()
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q"], check=True, creationflags=NO_WIN)
+    ps = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(WRITE_VER), "-Repo", str(repo), "-Out", str(out)]
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "첫 커밋"], check=True, creationflags=NO_WIN)
+    r = subprocess.run(ps, capture_output=True, creationflags=NO_WIN, timeout=60)
+    ok(r.returncode == 1 and not out.exists() and "[R번호]" in r.stdout.decode("utf-8", "replace"), f"[R번호] 커밋 없음 = 종료코드 1·안 씀 (실제 {r.returncode})")
+    for m in ("[R6] 옛", "[R7] 지금 판", "메모리 사본"):
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", m], check=True, creationflags=NO_WIN)
+    head = subprocess.run([*git, "rev-parse", "--short=7", "HEAD"], capture_output=True, text=True, creationflags=NO_WIN).stdout.strip()
+    r = subprocess.run(ps, capture_output=True, creationflags=NO_WIN, timeout=60)
+    lines = out.read_text(encoding="utf-8").splitlines() if out.exists() else []
+    ok(r.returncode == 0 and lines[:3] == ["build=R7", "number=7", f"commit={head}"], f"가장 최근 [R7] · 지금 커밋 (실제 {r.returncode} {lines[:3]})")
 
 
 def make_zip(p: Path, files: dict) -> None:
@@ -290,6 +342,10 @@ def case_package() -> None:
     raw_ap, raw_ab = APPLY.read_bytes(), APPLY_BAT.read_bytes()
     ok(raw_ap.startswith(b"\xef\xbb\xbf") and b"\n" not in raw_ap.replace(b"\r\n", b"")
        and not raw_ab.startswith(b"\xef\xbb\xbf") and b"\n" not in raw_ab.replace(b"\r\n", b""), "inputs_apply.ps1 = BOM·CRLF · 반영 bat = BOM 없음·CRLF")
+    ok('deploy\\write_version.ps1" -Out "dist\\coupang-analytics\\VERSION.txt"' in build
+       and build.index("write_version.ps1") < build.index("[5/5]"), "build.bat: 판 번호 VERSION.txt → 코드 폴더(zip 전)")
+    raw_wv = WRITE_VER.read_bytes()
+    ok(raw_wv.startswith(b"\xef\xbb\xbf") and b"\n" not in raw_wv.replace(b"\r\n", b""), "write_version.ps1 = BOM·CRLF")
     raw_ps1, raw_bat = PS1.read_bytes(), BAT.read_bytes()
     ok(raw_ps1.startswith(b"\xef\xbb\xbf"), "update.ps1 = UTF-8 BOM(Windows PowerShell 5.1 한글)")
     ok(b"chcp 65001" in raw_bat and not raw_bat.startswith(b"\xef\xbb\xbf"), "업데이트.bat = chcp 65001 · BOM 없음")
@@ -310,6 +366,8 @@ def main() -> int:
         case_refuse(base)
         case_inputs(base)
         case_apply_bat(base)
+        case_version(base)
+        case_write_version(base)
     if FAILS:
         print(f"❌ 배포 업데이트 검증 실패 {len(FAILS)}건")
         return 1

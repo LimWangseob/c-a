@@ -135,11 +135,11 @@ reason = "판매 기록 읽기 실패"
 
 [[manual]]
 file = "tools/run_checks.py"
-sha = "504e358ad06d"
-why = "정산서 배치·정산서 명령·표본 도구·게이트 실행기 — 앱 정산 문맥(계정별 쿠팡 정산·판매분석·셀독 계약 DB·판정표, 수백 MB)·자식 프로세스·PC 공용 잠금(LOCALAPPDATA)·구글 관리대장을 써서 빈 폴더 입력으로 못 돎"
-checked = "12-31 T-234 단계 1 — verify_statement_batch_offline·part2(R1~R5)·verify_settlement_sample_offline 6/6·정산서 위탁·셀독 오프라인 시험 통과 · 관리대장 = 가짜 읽기"
-evidence = "tests/port/t234_stage1/실행확인.md"
-evidence_sha = "8a1f0a615770"
+sha = "f11cfdfbb1ff"
+why = "CHECKS 목록(게이트가 부르는 스크립트 목록) — 이식 시험 입력으로 못 돎"
+checked = "12-31 23:35 run_checks --quick 56종 통과 · verify_run_checks_offline·part2 통과"
+evidence = "tests/port/gate/F05_푸시직전_실행확인.md"
+evidence_sha = "365799cc4432"
 
 [[feature]]
 name = "셀독 정산서"
@@ -254,3 +254,27 @@ why = "정산 원본(계정별 쿠팡 정산·판매분석·셀독 계약 DB·�
 checked = "12-31 노트북 6계정 실자료: make 17:53 = 계정 6·금액 칸 1,972·입력 4,284파일·원본=복사본 금액 · check 18:01 = 차이 0·실패 0 · 수정 전 기대와 차이 0 · 겹친 읽기 기록 재현(옛 = 바깥 기록 []) 시험 통과"
 evidence = "tests/port/t235_d506/고정표본_실행확인.md"
 evidence_sha = "466762e393f9"
+
+[[manual]]
+file = "tools/settlement_consignor.py"
+sha = "c2045299d96c"
+why = "손 실행 명령줄 껍데기 — 실 정산 자료·판정 AI 키 필요"
+checked = "12-31 23:2x --help 에 --no-judge-ai 확인 · 본체 = 배치와 같은 코드"
+evidence = "tests/port/gate/F05_푸시직전_실행확인.md"
+evidence_sha = "365799cc4432"
+
+[[manual]]
+file = "tools/settlement_statements.py"
+sha = "45589d1cab98"
+why = "손 실행 명령줄 껍데기 — 실 정산 자료·판정 AI 키 필요"
+checked = "12-31 23:2x --help 에 --no-judge-ai 확인 · 본체 = 배치와 같은 코드"
+evidence = "tests/port/gate/F05_푸시직전_실행확인.md"
+evidence_sha = "365799cc4432"
+
+[[manual]]
+file = "tools/settlement_seldoc.py"
+sha = "195bdc3c62a8"
+why = "셀독 손 실행 명령줄 껍데기 — 실 셀독 입력 필요"
+checked = "12-31 23:2x groups --help 에 --no-judge-ai 확인 · 설명 줄 D-492"
+evidence = "tests/port/gate/F05_푸시직전_실행확인.md"
+evidence_sha = "365799cc4432"

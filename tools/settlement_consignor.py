@@ -26,7 +26,8 @@ from coupang_analytics import settlement_consignor_month as CM  # noqa: E402
 from coupang_analytics import settlement_ledger as SL  # noqa: E402
 from coupang_analytics import settlement_statement_context as CTX  # noqa: E402
 from coupang_analytics.statement_jobs_consignor import (  # noqa: E402,F401 — 본체 = src(exe 에서도 부름 · 시험이 이 이름으로 부름)
-    OUT_DIR, account_months, build_all, input_record, pick_accounts, save, statement_failures, summary_row, write_sheet)
+    OUT_DIR, account_months, build_all, input_record, judge_before, names_hook, pick_accounts, save, statement_failures, summary_row,
+    write_sheet)
 
 
 def _args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -44,6 +45,7 @@ def _args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--accounts", default="", help="쉼표로 나눈 계정ID(비면 정산집계의 전 계정)")
     ap.add_argument("--month", default="", help="판매 달 YYYY-MM(비면 계정의 모든 판매 달)")
     ap.add_argument("--sheet", default="", help="다시 그릴 구글시트 주소·ID(검산 통과 · --month 하나일 때만)")
+    ap.add_argument("--no-judge-ai", action="store_true", help="판정 AI 끔(소유자 검증 지시 때만 · 기본 = 배치와 같이 켬 D-504)")
     a = ap.parse_args(argv)
     date.fromisoformat(a.basis)
     date.fromisoformat(a.issued)
@@ -67,14 +69,16 @@ def main(argv: list[str] | None = None) -> int:
     except AttributeError:
         pass
     a = _args(argv)
+    opts = {"judge_ai": not a.no_judge_ai}          # 판정 AI = 배치와 같은 단계·같은 조건(D-504)
     try:
-        ctx = CTX.load(statement_args(a))            # 정산전용상품 사본 없음 = 시트 한 번 읽어 출력 폴더에 저장 · 못 읽음 = 멈춤(D-478)
+        args = CTX.with_settle_only(statement_args(a))   # 정산전용상품 사본 없음 = 시트 한 번 읽어 출력 폴더에 저장 · 못 읽음 = 멈춤(D-478)
         judge = CM.load_judge(inputs=a.inputs)       # 판정표 2개 없음 = 멈춤(D-478)
+        ctx = judge_before(args, opts, print) or CTX.load(args)   # ③④⑥ 판정 뒤 공통 자료(배치와 같음)
     except FileNotFoundError as exc:
         print(f"❌ 시작 전 중단 — {exc}")
         return 1
     accts = pick_accounts(ctx.accts, [x.strip() for x in a.accounts.split(",") if x.strip()])
-    results, failed = build_all(ctx, accts, a.month, judge)
+    results, failed = build_all(ctx, accts, a.month, judge, names_ai=names_hook(args, opts, print))
     folder = save(results, a.out, input_record(ctx.args))
     bad = [r for r in results if r["failures"]]
     print(f"자료 {len(results)}개 → {folder} · 검산 실패 {len(bad)}개" + (f" · 못 만듦 {len(failed)}건" if failed else ""))

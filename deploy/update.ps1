@@ -7,6 +7,9 @@
 #   6) 정산서 입력 묶음(정산서입력_*.zip — 새 폴더나 그 위 zip 루트에 있으면)을 output\정산서\ 에 더하기만(inputs_apply.ps1 · 다시 띄우기 전)
 #   7) install.ps1(설치.bat 과 같은 단계 — 예약 작업 Y)  8) 정산·무인 앱을 멈췄으면 '재부팅 복구' 예약 작업(--resume)으로 다시 띄움
 #      = 재부팅 때와 같은 길: 오늘 끊긴 단계만 이어서 + 정산 자동 수집 다시 기동(같은 회차 '완료'면 정산은 바로 끝남 D-091).
+# 판 번호(T-229 · 소유자 12-31 11:48): 새 폴더 VERSION.txt(build.bat 이 씀) < 설치된 VERSION.txt = 옛 판 → 덮어쓰지 않음(되돌리기 = -AllowOlder).
+#   새 폴더에 VERSION.txt 없음 = 판을 몰라 멈춤 · 설치된 쪽에 없음(이 기능 전 판) = 비교 없이 진행.
+# 결과 기록: 화면에 낸 줄 + 종료코드를 설치 폴더 output\업데이트_기록\업데이트_<시각>.log 에 남김(설치 폴더를 모르면 새 폴더 쪽 · 지우지 않음).
 # 종료코드: 0 = 업데이트됨 · 4 = 프로그램은 업데이트됨 · 정산서 입력 반영 실패 · 2 = 아무것도 안 바꿈(이유 표시) · 3 = 복사 도중 실패(다시 실행하면 이어서 덮어씀).
 param(
     [string]$Source = '',      # 새 zip 을 푼 coupang-analytics 폴더(기본 = 이 스크립트 폴더)
@@ -14,7 +17,8 @@ param(
     [switch]$Yes,              # 확인 질문 없이 진행(시험·원격용)
     [switch]$NoInstall,        # install.ps1 단계 건너뜀
     [switch]$NoRestart,        # 다시 띄우기 건너뜀(필요 여부만 표시)
-    [int]$StopWaitSec = 30     # 종료 뒤 프로세스가 사라지길 기다리는 최대 초
+    [int]$StopWaitSec = 30,    # 종료 뒤 프로세스가 사라지길 기다리는 최대 초
+    [switch]$AllowOlder        # 설치된 판보다 옛 판으로 되돌리기(사람이 일부러 할 때만 · T-229)
 )
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
@@ -25,13 +29,40 @@ $NEED = @($APP, $SETTLE)                        # 새 폴더에 꼭 있어야 �
 $KEEP_DIRS = @('output', 'data')                # ⛔ 사용자 자료 — 절대 덮어쓰기·삭제 안 함
 $KEEP_FILES = @('config.json', 'proxies.txt')
 $INPUTS_ZIP = '정산서입력_*.zip'                  # 설치 폴더로 복사하지 않음(output\정산서 에 풀기만)
+$VERSION = 'VERSION.txt'                         # 판 번호 기록(build.bat → deploy\write_version.ps1)
+$script:LOG = New-Object System.Collections.Generic.List[string]
+$script:LOGDIR = ''
+$script:STARTED = Get-Date
 
-function Say([string]$m) { Write-Host $m }
+function Say([string]$m) { Write-Host $m; $script:LOG.Add($m) }
+function Finish([int]$code) {
+    # 결과 기록 파일(T-229) — 못 쓰면 화면에 알리고 종료코드는 그대로
+    $dir = $script:LOGDIR
+    if (-not $dir) { $dir = Join-Path $(if ($Source) { $Source } else { $PSScriptRoot }) '업데이트_기록' }
+    try {
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        $f = Join-Path $dir ('업데이트_' + $script:STARTED.ToString('yyMMdd_HHmmss') + '.log')
+        $head = @("시작 $($script:STARTED.ToString('yyyy-MM-dd HH:mm:ss')) · 끝 $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) · 종료코드 $code")
+        [IO.File]::WriteAllLines($f, [string[]]($head + $script:LOG), (New-Object Text.UTF8Encoding $true))
+        Write-Host "  (결과 기록: $f)"
+    } catch { Write-Host "  [경고] 결과 기록 못 씀($dir): $($_.Exception.Message)" }
+    exit $code
+}
 function Stop-Here([string]$m) {
     Say ''
     Say "[중단] $m"
     Say '        설치 폴더는 바뀌지 않았습니다.'
-    exit 2
+    Finish 2
+}
+
+function Read-Version([string]$dir) {
+    # VERSION.txt 의 build·number → @{Build; Number} · 파일 없음 = $null · 번호가 숫자가 아님 = 멈춤(판을 모름)
+    $f = Join-Path $dir $VERSION
+    if (-not (Test-Path -LiteralPath $f)) { return $null }
+    $kv = @{}
+    foreach ($l in [IO.File]::ReadAllLines($f)) { if ($l -match '^\s*(\w+)\s*=\s*(.*?)\s*$') { $kv[$Matches[1]] = $Matches[2] } }
+    if ([string]$kv['number'] -notmatch '^\d+$') { Stop-Here "판 기록을 읽지 못했습니다(번호가 숫자가 아님): $f" }
+    return @{ Build = [string]$kv['build']; Number = [int]$kv['number'] }
 }
 
 function Get-FullPath([string]$p) {
@@ -271,6 +302,8 @@ function Confirm-Go([string]$dst, $procs) {
     if ($ans -notmatch '^[Yy]') { Stop-Here '사람이 취소함.' }
 }
 
+trap { Say "[오류] 예상 못 한 오류: $($_.Exception.Message)"; Finish 1 }   # 결과 기록을 남기고 멈춤(T-229)
+
 # ── 실행 ──────────────────────────────────────────────────────────
 Say '=============================================='
 Say '   쿠팡 애널리틱스 - 업데이트(실행 중인 프로그램 멈춤 → 덮어쓰기 → 설치 → 이어서)'
@@ -286,6 +319,17 @@ $dst = Resolve-Target
 if (-not (Test-Path (Join-Path $dst $APP))) { Stop-Here "설치 폴더에 '$APP' 이 없습니다: $dst" }
 if ($dst -ieq $src) { Stop-Here '새 폴더와 설치 폴더가 같습니다 — 새 zip 을 다른(임시) 폴더에 풀고 그 안의 업데이트.bat 을 실행하세요.' }
 Say "      설치 폴더: $dst"
+$script:LOGDIR = Join-Path $dst 'output\업데이트_기록'
+$newV = Read-Version $src
+if (-not $newV) { Stop-Here "새 폴더에 판 기록($VERSION)이 없습니다 — 판을 알 수 없어 덮어쓰지 않습니다. build.bat 으로 만든 새 zip 을 쓰세요." }
+$oldV = Read-Version $dst
+if (-not $oldV) { Say "      판: 새 $($newV.Build) · 설치된 판 기록 없음(이 기능 전 판) — 비교 없이 진행" }
+elseif ($oldV.Number -gt $newV.Number) {
+    if (-not $AllowOlder) {
+        Stop-Here "설치된 판 $($oldV.Build) 이 새 폴더 판 $($newV.Build) 보다 새것입니다 — 옛 판으로 덮어쓰지 않습니다. 일부러 되돌리려면 update.ps1 -AllowOlder 로 실행하세요."
+    }
+    Say "      판: ⚠ 옛 판으로 되돌림 $($oldV.Build) → $($newV.Build)(-AllowOlder)"
+} else { Say "      판: 설치 $($oldV.Build) → 새 $($newV.Build)" }
 
 Say '[2/7] 설치 폴더에서 실행 중인 프로그램 확인...'
 $running = @(Get-Running $dst)
@@ -316,13 +360,13 @@ $fail = @(Copy-All $list $dst)
 if ($fail.Count) {
     $fail | Select-Object -First 10 | ForEach-Object { Say "    - $_" }
     Say "[실패] 복사 실패 $($fail.Count)개 — 업데이트.bat 을 다시 실행하면 이어서 덮어씁니다."
-    exit 3
+    Finish 3
 }
 $bad = @(Get-Mismatch $list $dst)
 if ($bad.Count) {
     $bad | Select-Object -First 10 | ForEach-Object { Say "    - $_" }
     Say "[실패] 복사 뒤 대조 불일치 $($bad.Count)개 — 업데이트.bat 을 다시 실행하세요."
-    exit 3
+    Finish 3
 }
 Say "  [확인] 복사 $($list.Count)개 · 크기·exe 내용 대조 일치"
 
@@ -341,4 +385,4 @@ Say ''
 Say '=============================================='
 if ($inOk) { Say '  업데이트 완료' } else { Say '  업데이트 완료 — ⚠ 정산서 입력은 안 들어감(위 [실패] 확인)' }
 Say '=============================================='
-if ($inOk) { exit 0 } else { exit 4 }
+if ($inOk) { Finish 0 } else { Finish 4 }

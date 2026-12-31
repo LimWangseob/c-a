@@ -42,6 +42,9 @@ if exist "%~dp0output\_내보내기_기준기록.json" copy /Y "%~dp0output\_내
 rem 정산 다운로드는 예약작업 없음(D-010): 00:10 앱이 ①판매수집 뒤 정산다운로드.exe watch 를 띄우고 다 받으면 종료.
 rem 정산_상태확인.bat = 창 없는 정산 자동 다운로드의 '지금 상태'를 더블클릭으로 보는 모니터링 창(사람용).
 echo.
+rem 판 번호(T-229 · 소유자 12-31 11:48) = 가장 최근 [R번호] 커밋 → VERSION.txt(exe 옆) · 업데이트.bat 이 설치된 판과 비교해 옛 판이면 덮어쓰지 않음.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0deploy\write_version.ps1" -Out "dist\coupang-analytics\VERSION.txt"
+if errorlevel 1 goto :err
 echo [4/5] 이 PC 설정(구글시트 링크·입력소스 + 네이버/OpenAI/구글SA 키) 패키지에 포함...
 echo   * 새 PC에서 추가 입력 없이 쓰도록 담습니다. _설정값.json 은 평문이라 설치 시 자동 삭제됩니다.
 rem 설정 읽는 곳 = 이 저장소의 config.json(보존 폴더) — 안 주면 dist 안 exe 폴더 기준이라 config.json 이 없어 레지스트리만 읽고,

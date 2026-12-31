@@ -1,5 +1,5 @@
 """셀독 정산서 만들기 — 명령줄 껍데기(T-25 4단계 · 본체 = `src/coupang_analytics/statement_jobs_seldoc.py` · 배치 D-399 와 같은 코드).
-계약 1건 = 파일 1개·시트 1장 · 계산 없음: 숫자 = 위탁정산서 결과 파일(D-225 ①).
+계약자(계정)마다 파일 1개 = 전체 요약 + 계약마다 시트 1장(D-492 R323) · 계산 없음: 숫자 = 위탁정산서 결과 파일(D-225 ①).
 
 1) 계약이 여럿인 계정(서달원 등)만 — 계약별 상품군 위탁정산서(D-155 · 위탁정산서와 같은 규칙 · 범위만 상품군):
     python tools/settlement_seldoc.py groups --accounts a,b --out <상품군 정산서 폴더> --managed-output … --settle-dir … --stats …
@@ -36,11 +36,13 @@ def _common(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--basis", required=True)
     ap.add_argument("--issued", default=f"{date.today():%Y-%m-%d}")
     ap.add_argument("--isolate", action="store_true", help="막힌 계약만 건너뛰고 나머지를 만듦(배치와 같음)")
+    ap.add_argument("--no-judge-ai", action="store_true", help="판정 AI 끔(소유자 검증 지시 때만 · 기본 = 배치와 같이 켬 D-504)")
 
 
 def _opts(a, **kw) -> dict:
     return {"root": ROOT, "seldoc_inputs": a.seldoc_inputs, "db": a.db, "basis": a.basis, "issued": a.issued,
-            "accounts": [x.strip() for x in a.accounts.split(",") if x.strip()] or None, "strict": not a.isolate, **kw}
+            "accounts": [x.strip() for x in a.accounts.split(",") if x.strip()] or None, "strict": not a.isolate,
+            "judge_ai": not a.no_judge_ai, **kw}
 
 
 def _report(res: dict) -> int:

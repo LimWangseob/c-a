@@ -20,6 +20,10 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+try:
+    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]  # 게이트(파이프 cp949)에서 ✓ 출력 오류 방지
+except AttributeError:
+    pass
 
 from coupang_analytics import judge_core as JC  # noqa: E402
 from coupang_analytics import judge_source as JS  # noqa: E402
