@@ -97,23 +97,32 @@ def _start(docs: dict, prods: dict) -> Start:
                       f"{' [' + each + ']' if each else ''} · 계약 미배정 상품 = 가장 이른 {day}(문서 {first[:8]})", pdays, dict(docs))
 
 
-def _sheet_dates(inputs: Path, notes: list) -> dict:
-    """② {계정ID: (계약일, 근거)} — 정산서 입력 `신규계약자_계약일.json` '계정'."""
+def confirmed_sheet(inputs: Path, notes: list) -> dict:
+    """② 확정 = 정산서 입력 `신규계약자_계약일.json` '계정' 원문(손 입력 D-500 · 신규계약자 짝 판정의 확정 층 D-501)."""
     p = inputs / INPUT
     if not p.is_file():
         notes.append(f"계약일 ② 파일 없음 — {p}")
         return {}
-    got = json.loads(p.read_text(encoding="utf-8")).get("계정") or {}
-    return {aid: (str(x["계약일"])[:10], str(x.get("근거") or "")) for aid, x in got.items() if len(str(x.get("계약일") or "")) >= 10}
+    return json.loads(p.read_text(encoding="utf-8")).get("계정") or {}
 
 
-def load(seldoc_inputs: Path | None, inputs: Path) -> tuple[dict, list]:
-    """({계정ID: Start}, 못 읽은 출처 안내) — ① → ② 순서 · 둘 다 없는 계정은 사전에 없음(= `of` 가 Start() 계약일 없음)."""
+def _sheet_dates(inputs: Path, notes: list, people: list | None = None) -> dict:
+    """② {계정ID: (계약일, 근거)} — 확정 json '계정' + 신규계약자현황 엑셀(있으면) 규칙·AI 짝 계정(확정에 없는 계정만 · D-501 ④)."""
+    from coupang_analytics import judge_newcontract as JN              # 순환 import 피함(판정 공통 부품)
+    got = confirmed_sheet(inputs, notes)
+    out = {aid: (str(x["계약일"])[:10], str(x.get("근거") or "")) for aid, x in got.items() if len(str(x.get("계약일") or "")) >= 10}
+    out.update(JN.extra_dates(inputs, got, people, notes))
+    return out
+
+
+def load(seldoc_inputs: Path | None, inputs: Path, people: list | None = None) -> tuple[dict, list]:
+    """({계정ID: Start}, 못 읽은 출처 안내) — ① → ② 순서 · 둘 다 없는 계정은 사전에 없음(= `of` 가 Start() 계약일 없음) ·
+    people = [{대표자, 사업자, 계정ID}](신규계약자현황 행 짝 규칙 · None = 엑셀 짝 판정 안 함)."""
     notes: list = []
     out = _db_dates(seldoc_inputs, notes) if seldoc_inputs is not None else {}
     if seldoc_inputs is None:
         notes.append("계약일 ① 셀독 입력 폴더 모름")
-    for aid, (d, why) in _sheet_dates(inputs, notes).items():
+    for aid, (d, why) in _sheet_dates(inputs, notes, people).items():
         out.setdefault(aid, Start(d, f"계약일 {d}(신규계약자현황 E열 · {why})" if why else f"계약일 {d}(신규계약자현황 E열)"))
     return out, notes
 

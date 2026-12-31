@@ -93,15 +93,36 @@ def recall_digital_rate(inputs: Path) -> JC.Recall | None:
                       lambda k: True if d[k]["요율"] in (5.8, 6.4) else None)
 
 
+def recall_newcontract(inputs: Path, xlsx: Path | None, people_csv: Path | None) -> JC.Recall | None:
+    """④ 신규계약자 짝 — 확정 `신규계약자_계약일.json` 근거(계약자·사업자·계약일) → 계정 기대 · 규칙 = 대표자·사업자 이름 같음 한 계정."""
+    import csv
+    from coupang_analytics import judge_newcontract as JN
+    p = inputs / "신규계약자_계약일.json"
+    if not (p.is_file() and xlsx and xlsx.is_file() and people_csv and people_csv.is_file()):
+        return None
+    exp = JN.fixed_pairs(json.loads(p.read_text(encoding="utf-8"))["계정"])
+    rows = {r.key: r for r in JN.read_rows(xlsx, [])}
+    with people_csv.open(encoding="utf-8-sig") as f:
+        people = list(csv.DictReader(f))
+
+    def decide(k: str):
+        v = JN.rule(rows[k], people) if k in rows else None
+        return v.value if v else None
+    return JC.measure(exp, decide)
+
+
 TABLES = {"본인차감": lambda a: recall_own(a.inputs), "계약유형": lambda a: recall_types(a.seldoc),
           "계약유형(계약 판정표 대상)": lambda a: recall_types_contract(a.seldoc),
-          "가전(요율 거름 · 씀)": lambda a: recall_digital(a.inputs), "가전(5.8·6.4 = 가전 · 후보 안 씀)": lambda a: recall_digital_rate(a.inputs)}
+          "가전(요율 거름 · 씀)": lambda a: recall_digital(a.inputs), "가전(5.8·6.4 = 가전 · 후보 안 씀)": lambda a: recall_digital_rate(a.inputs),
+          "신규계약자 짝": lambda a: recall_newcontract(a.inputs, a.newxlsx, a.people)}
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--inputs", type=Path, default=ROOT / "output" / "정산서" / "입력")
     ap.add_argument("--seldoc", type=Path, default=ROOT / "output" / "정산서" / "입력_셀독")
+    ap.add_argument("--newxlsx", type=Path, help="신규계약자현황 엑셀(④ · 입력 폴더 밖 원본)")
+    ap.add_argument("--people", type=Path, help="사업자_대응표.csv(④ · 정산서 실행이 쓴 것)")
     ap.add_argument("--out", type=Path)
     a = ap.parse_args(argv)
     report = {}

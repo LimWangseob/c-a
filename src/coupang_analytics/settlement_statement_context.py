@@ -5,10 +5,12 @@
   사업자_대응표.csv · 체험단_보충.json · 쿠팡_별도보상.json · svc_digital_judge.json(가전 AI 판정 D-161) ·
   ledger.json(관리대장 스냅샷·비밀번호 없음) · 관리상품_출처판정.json(옛 PC 대장·이력원장 상품이력 → 등록상품 AI 판정 · 출처 순위 D-230)
 정산 범위 = 관리대장 기준(D-427): 지금 결과 엑셀에 계정이 없으면 계약 종료 · 누적 시작 = 계약서별 체결일(D-471 · D-472 · ① 셀독 입력 폴더 판정표 대상 계약 + 계약 DB 체결일 →
-② 입력 `신규계약자_계약일.json` → ③ 없음 = 첫 판매부터 · `settlement_contract_start`).
+② 입력 `신규계약자_계약일.json`(+ 있으면 `신규계약자현황*.xlsx` 행 짝 규칙·AI 판정 D-501 ④ `judge_newcontract`) → ③ 없음 = 첫 판매부터 ·
+`settlement_contract_start`).
 """
 from __future__ import annotations
 
+import csv
 import json
 from collections import defaultdict
 from dataclasses import dataclass, replace
@@ -18,6 +20,7 @@ from types import SimpleNamespace
 from typing import Callable
 
 from coupang_analytics import judge_digital as JD
+from coupang_analytics import judge_newcontract as JN
 from coupang_analytics import sales_history, sales_summary
 from coupang_analytics import settlement_contract_start as CS
 from coupang_analytics import settlement_experience as XP
@@ -143,6 +146,30 @@ def judge_digital_ai(a: StatementArgs, make_ask: Callable, log: Callable[[str], 
     return JD.judge(store, judged, pending, names, make_ask, log)
 
 
+def people(a: StatementArgs) -> list[dict]:
+    """신규계약자 짝 규칙·AI 의 계정 목록 [{대표자, 사업자, 계정ID}] = 입력 `사업자_대응표.csv` + 관리대장 계정(배치 = 실행 때 읽은 사본)."""
+    out: dict = {}
+    mp = a.inputs / MAP_CSV
+    if mp.is_file():
+        with mp.open(encoding="utf-8-sig", newline="") as f:
+            for r in csv.DictReader(f):
+                out[(r["계정ID"], r["대표자"], r["사업자"])] = 1
+    for r in json.loads((a.ledger or a.inputs / LEDGER_JSON).read_text(encoding="utf-8"))["accounts"]:
+        out[(str(r.get("id") or ""), str(r.get("rep") or ""), str(r.get("label") or ""))] = 1
+    return [{"계정ID": k[0], "대표자": k[1], "사업자": k[2]} for k in out if k[0]]
+
+
+def judge_newcontract_ai(a: StatementArgs, make_ask: Callable, log: Callable[[str], None] = print) -> dict:
+    """배치 = 정산서 읽기 전에 1번 — 신규계약자현황 엑셀(있으면) 확정·규칙으로 짝 못 정한 행을 AI 에(`judge_newcontract.judge`) →
+    2번 같은 것만 보관소에(뒤 `load` 가 계약일 ② 로 읽음). 엑셀 없음 = 아무것도 안 함(지금과 같음)."""
+    notes: list = []
+    ppl = people(a)
+    ld = JN.load(a.inputs, CS.confirmed_sheet(a.inputs, notes), ppl, notes)
+    for n in notes:
+        log(f"  {JN.TAG} {n}")
+    return {} if ld is None else JN.judge(ld.store, ld.pending, ppl, make_ask, log)
+
+
 def _accounts(a: StatementArgs, c: SimpleNamespace) -> None:
     """정산집계·장부·미정산 — 계정 전체 숫자."""
     c.st = SRC.read_stats(a.stats)
@@ -184,7 +211,7 @@ def load(a: StatementArgs) -> SimpleNamespace:
     oj = a.inputs / OWN_JUDGE          # 선택 파일 · 없으면 빈 판정표 = 감지 항목 전부 '확인 필요' 사유(D-305 · 조용한 대체 아님)
     c.own_judge = json.loads(oj.read_text(encoding="utf-8"))["계정"] if oj.is_file() else {}
     c.files, c.unjudged = _settle_files(a.settle_dir, c.svc_judge)
-    c.cstart, c.cstart_notes = CS.load(a.seldoc_inputs or a.inputs.parent / SELDOC_DIR, a.inputs)
+    c.cstart, c.cstart_notes = CS.load(a.seldoc_inputs or a.inputs.parent / SELDOC_DIR, a.inputs, people(a))
     ps = Path(a.managed_output) / PID_STORE                 # {계정: {VID: 노출상품ID}}(앱 ① 누적) — 계약서별 날짜의 같은 노출상품 이어받기(D-444 · D-472)
     c.pid_store = json.loads(ps.read_text(encoding="utf-8")) if ps.is_file() else None
     return c

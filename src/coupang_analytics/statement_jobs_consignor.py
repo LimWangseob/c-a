@@ -26,6 +26,7 @@ from pathlib import Path
 
 from coupang_analytics import judge_core as JC
 from coupang_analytics import judge_digital as JD
+from coupang_analytics import judge_newcontract as JN
 from coupang_analytics import settlement_consignor_gsheet as GS
 from coupang_analytics import settlement_consignor_month as CM
 from coupang_analytics import settlement_statement_context as CTX
@@ -229,6 +230,18 @@ def judge_digital(args: CTX.StatementArgs, opts: dict, on_log) -> None:
         on_log(f"  {JD.TAG} ⚠ 가전 AI 판정 못 함 — {_why(exc)} · 판정 빈 상품 = 구분 모름(다음 실행에서 다시)")
 
 
+def judge_newcontract(args: CTX.StatementArgs, opts: dict, on_log) -> None:
+    """정산서 읽기 전 신규계약자현황 행 짝 빈 곳 AI 1번(D-501 ④ · 켜는 조건 = 가전과 같음) · 엑셀 없음 = 아무것도 안 함 ·
+    실패 = 그날 판정 없음(그 행 계약일 안 씀 · 다음 실행에서 다시)."""
+    make = judge_ask_maker(opts, on_log)
+    if make is None:
+        return
+    try:
+        CTX.judge_newcontract_ai(args, make, on_log)
+    except Exception as exc:  # noqa: BLE001 — 판정 단계 장애 = 정산서는 확정·규칙 짝만으로 · 사유 로그(조용히 넘기지 않음)
+        on_log(f"  {JN.TAG} ⚠ 신규계약자 짝 AI 판정 못 함 — {_why(exc)} · 짝 못 정한 행 = 계약일 안 씀(다음 실행에서 다시)")
+
+
 def input_record(args: CTX.StatementArgs) -> dict:
     """결과 폴더 `_입력.json` — 같은 입력으로 다시 돌릴 때 쓸 기준일·발행일·입력 경로(D-478)."""
     return {"기준일": args.basis, "발행일": args.issued, "정산집계": str(args.stats), "입력 폴더": str(args.inputs),
@@ -384,6 +397,7 @@ def run_job(opts: dict, on_log: Callable[[str], None], *, client_for=None, read=
     for n in notes:
         on_log(n)
     judge_digital(args, opts, on_log)
+    judge_newcontract(args, opts, on_log)
     st, abort = _xlsx(args, tuple(skip), on_log)
     if abort:
         return _result([], [], [], abort)
