@@ -29,7 +29,7 @@ class NetworkBlocked(RuntimeError):
 class _State:
     installed = False
     net_blocked = False
-    rec: "Reads | None" = None
+    recs: list = []                      # 켜진 Reads(겹쳐 켜면 모두 기록 · 고정 표본 make = 계산 전체 ⊃ 읽기)
 
 
 def _is_write(mode, flags) -> bool:
@@ -41,13 +41,11 @@ def _is_write(mode, flags) -> bool:
 def _hook(event: str, args: tuple) -> None:
     if _State.net_blocked and event in _NET_EVENTS:
         raise NetworkBlocked(f"네트워크 금지(표본 시험 도구) — {event} {args[:2]!r}")
-    rec = _State.rec
-    if rec is None:
-        return
-    if event == "open":
-        rec.on_open(args)
-    elif event in ("os.scandir", "os.listdir"):
-        rec.on_list(args[0] if args else ".")
+    for rec in _State.recs:
+        if event == "open":
+            rec.on_open(args)
+        elif event in ("os.scandir", "os.listdir"):
+            rec.on_list(args[0] if args else ".")
 
 
 def install(block_network: bool = True) -> None:
@@ -92,11 +90,11 @@ class Reads:
 
     def __enter__(self) -> "Reads":
         install()
-        _State.rec = self
+        _State.recs.append(self)
         return self
 
     def __exit__(self, *exc) -> None:
-        _State.rec = None
+        _State.recs.remove(self)
 
     def files(self) -> list[str]:
         return sorted(p for p in self.read - self.written if os.path.isfile(p))

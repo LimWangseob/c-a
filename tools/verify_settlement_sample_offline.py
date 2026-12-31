@@ -251,8 +251,24 @@ def test_real_kit_wiring() -> None:
         pass
 
 
+def test_nested_reads() -> None:
+    """⑦ Reads 를 겹쳐 켜도 바깥 기록이 끊기지 않음(T-235 고정 표본 make = 계산 전체 ⊃ 읽기 · 12-31 JudgeMissing 재현)."""
+    with tempfile.TemporaryDirectory() as td:
+        a, b, c = (Path(td) / n for n in ("load.json", "judge.json", "ad.json"))
+        for f in (a, b, c):
+            f.write_text("{}", encoding="utf-8")
+        with TR.Reads() as outer:
+            with TR.Reads() as inner:
+                a.read_text(encoding="utf-8")
+            b.read_text(encoding="utf-8")          # 안쪽이 끝난 뒤 읽음 = 옛 코드에서 놓친 파일(판정표)
+        c.read_text(encoding="utf-8")              # 둘 다 끝난 뒤 = 기록 안 됨
+        assert inner.files() == [str(a.resolve())], inner.files()
+        assert outer.files() == sorted([str(a.resolve()), str(b.resolve())]), outer.files()
+        assert TR._State.recs == []
+
+
 TESTS = [test_cached_equals_direct, test_source_change_rereads, test_code_change_rereads, test_diff_catches_money, test_guards,
-         test_real_kit_wiring]
+         test_real_kit_wiring, test_nested_reads]
 
 
 def main() -> int:

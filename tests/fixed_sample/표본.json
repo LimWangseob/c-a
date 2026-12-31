@@ -1,0 +1,32 @@
+{
+ "계정": [
+  "robincohs",
+  "ljung0622",
+  "dalbong1849",
+  "wellbing1107",
+  "k2min1201",
+  "bf0621"
+ ],
+ "기준일": "2026-12-22",
+ "만든": {
+  "src": "D:\\coupang-analytics\\src",
+  "날짜": "2026-12-31T17:54:56",
+  "커밋": "2bbf6c5"
+ },
+ "발행일": "2026-12-22",
+ "인자": {
+  "basis": "2026-12-22",
+  "inputs": "입력/입력",
+  "issued": "2026-12-22",
+  "ledger": null,
+  "managed_output": "입력/output",
+  "seldoc_inputs": "입력/입력_셀독",
+  "settle_dir": "입력/output/정산",
+  "settle_only": "입력/입력/정산전용상품_스냅샷.json",
+  "snap": null,
+  "stats": "입력/output/정산/정산집계_261222_132036.xlsx",
+  "supp": null
+ },
+ "입력_파일수": 4284,
+ "입력_해시": "fdf0c6a02595b4b8e80886428391535e60b70362ce123e7f03fc371d2d8d8eb9"
+}

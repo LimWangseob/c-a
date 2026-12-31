@@ -222,7 +222,7 @@ def p77_vat_budget_not_pending():
 
 
 def p78_stats_skip_shared_verify_file():
-    print("[P78] T-192 정산 집계 = 검증자료의 계정 파일만 읽음 — 정산서 배치가 같은 폴더에 쓰는 공용 파일"
+    print("[P78] T-192 정산 집계 = 검증자료의 계정 파일만 읽음 — 옛 판(D-507 전) 정산서 배치가 같은 폴더에 남긴 공용 파일"
           "(결제확정_지연분포.json · 수집일 없음)이 집계를 KeyError '수집일' 로 멈추지 않음(output48 11-27 13:29 실측)")
     import json
     import os
@@ -231,14 +231,14 @@ def p78_stats_skip_shared_verify_file():
     import settlement_dl_core as CORE
     import settlement_dl_stats as STATS
     from coupang_analytics import settlement_store as STORE
-    from coupang_analytics import settlement_statement_pending as PEND
+    OLD_PMF = "결제확정_지연분포.json"                    # D-507 전 판이 정산서 배치 때 쓰던 메모(운용 PC output 에 남음)
     cwd, env_old = os.getcwd(), {k: os.environ.get(k) for k in ("COUPANG_DATA_ROOT", "LOCALAPPDATA")}
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
         for sub in ("파일/비용", "쿠팡지급내역", "검증자료"):
             (t / "output" / "정산" / sub).mkdir(parents=True)
         ver = t / "output" / "정산" / "검증자료"
-        (ver / PEND.PMF_FILE).write_text(json.dumps({"기준 달": "202610", "분포": {"0": 1.0}}), encoding="utf-8")
+        (ver / OLD_PMF).write_text(json.dumps({"기준 달": "202610", "분포": {"0": 1.0}}), encoding="utf-8")
         os.environ["COUPANG_DATA_ROOT"], os.environ["LOCALAPPDATA"] = str(t), str(t)
         os.chdir(t)
         try:
@@ -253,7 +253,7 @@ def p78_stats_skip_shared_verify_file():
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
-        assert PEND.PMF_FILE in STORE.VERIFY_SHARED, "정산서 배치가 쓰는 공용 파일 = 계정 파일 목록에서 뺌"
+        assert OLD_PMF in STORE.VERIFY_SHARED, "옛 판(D-507 전)이 남긴 공용 파일 = 계정 파일 목록에서 뺌"
         (ver / "가-나-a.json").write_text("{}", encoding="utf-8")
         assert [p.name for p in STORE.verify_account_files(ver)] == ["가-나-a.json"]
     ok("공용 파일(지연 분포)이 있어도 정산 집계 끝까지 · 계정 파일만 검증 자료로 읽음")

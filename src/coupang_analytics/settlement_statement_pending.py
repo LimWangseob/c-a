@@ -2,16 +2,16 @@
 
 쿠팡 예정 줄 금액(계정 합계)은 그대로 두고 관리 몫만 나눔(D-279 ① · 나눈 조각 합 = 쿠팡 금액).
 윙(D-269 ①): ① 주문별매출 실제값 → ② B8+환산(D-266 ① · D-267) → ③ ②가 '확인 필요' 조건(0~100% 밖 · 나눌 판매 없음 · 검산 1.5 이상 · 지연 자료 없음)이면
-  빼지 않고 ⓒ2 = 저장해 둔 결제→구매확정 지연 분포 + 윙 정산 파일 환산(이미 확정 주문 빼기 없음) → 그것도 안 되면 ⓑo(D-282) =
+  빼지 않고 ⓒ2 = 결제→구매확정 지연 분포 + 윙 정산 파일 환산(이미 확정 주문 빼기 없음) → 그것도 안 되면 ⓑo(D-282) =
   판매분석 일별 [그 달 1일−30일, 판매 끝] − 이미 확정의 관리 비율 × 쿠팡 예정 → 셋 다 안 되는 금액만 '확인 필요'.
   ①②③④ 모두 기준일에 앱이 가진 자료만(`basis_data` · T-84 · ① = D-292): 주문별매출 = 기준일 전에 받은 달(cut 앞 달 · ① = 그 달이 받은 달일 때만) ·
-  윙 정산 파일 = 정산일 ≤ 기준일 · 지연 분포 = cut 앞 달 · 저장 분포 = '기준 달' ≤ cut 만 · 정산일 모르는 윙 정산 파일이 있으면 '확인 필요'.
+  윙 정산 파일 = 정산일 ≤ 기준일 · 지연 분포 = cut 앞 달 · 정산일 모르는 윙 정산 파일이 있으면 '확인 필요'.
 - ① 그 달(기준일 전에 받은 달) `검증자료/월자료/{계정}/주문별매출_YYYYMM.json` 줄 중 구매확정일이 윙 정산 파일 기간 밖인 줄의 합(판매 = productGmv + deliveryGmv ·
   정산 = apAmount)이 쿠팡 예정과 원 단위 같을 때만 · 상품 없는 줄(배송비·취소) = 같은 주문 상품 줄 수 비율(못 찾으면 그 예정분 관리 비율).
 - ② 윙 B8: 판매분석 일별 윙 순액(결제일) [그 달 1일−30일, E−8일] − 이미 구매확정된 판매(cut 앞 달 주문별매출 productGmv(결제일) + 그 주문 밖 윙
   정산 파일 줄(한 번만 · 구매확정일에서 결제→구매확정 지연 분포로 결제일에 나눔)) · 옵션 합 뒤 음수 0. E = 예정 판매 기간 끝(기준일 전날 또는 그 달 말일 중 이른 날)
   → 진행 중 달 결제 끝 = 기준일−9일(D-267). 환산 = 옵션별 정산대상/판매(cut 앞 달 주문별매출 · 결제일 ≥ 시작−60일 · 없는 옵션 = 계정 비율 · 계정 비율도 없으면 판매 그대로).
-- 지연 분포 = cut 앞 모든 계정 주문별매출 주문 줄 · 계산할 때마다 `검증자료/결제확정_지연분포.json` 에 '기준 달' = cut 으로 저장(더 늦은 달 것이 있으면 그대로 · D-269 ①).
+- 지연 분포 = cut 앞 모든 계정 주문별매출 주문 줄 · 계산 때마다 원 자료에서 새로 만듦 · 파일로 저장·다시 읽지 않음(D-507 · 비면 ⓒ2 = '지연 자료 없음' → ⓑo).
 로켓그로스(D-269 ②): 예정 판매 주마다 그 달 판매분석(기간 M:YYYY-MM · 없으면 그 달 주별 W:) 로켓그로스 판매 비율(T-63 이전 방식) · 기준일 뒤 주도 같음 ·
   주가 달을 걸치면 날짜의 달로 나눔(D-266 ③ · 그 달 날짜들 판매분석 일별 순액 비율) · 그 달 판매 없음·0~100% 밖 = 그 금액만 '확인 필요'.
 나누기 결과 = 옵션별 조각(`Split` · T-178) — 관리 몫 = 그중 관리 옵션 합(`managed` · 옛 엑셀 위탁정산서) · 새 형식 위탁자 정산서(`settlement_consignor_month_calc`)는
@@ -32,7 +32,6 @@ from coupang_analytics.settlement_docs import LAG_DAYS
 
 CHECK_MAX = 1.5                       # 검산(남은 판매 ÷ 쿠팡 판매) 이 값 이상 = 확인 필요(D-266 ②)
 WING_BACK, WING_CUT, RATE_BACK = 30, 8, 60
-PMF_FILE = "결제확정_지연분포.json"           # 저장해 둔 결제→구매확정 지연 분포(D-269 ①)
 WING, RG = "윙", "로켓그로스"
 SD_LAG = LAG_DAYS["주문별매출"]       # 주문별매출 받는 날 = 말일 + 이 날수 뒤(앱 규칙 · D-282 ⓑo 자료 시점)
 
@@ -83,22 +82,6 @@ def lag_pmf(base: str, ym: str) -> tuple:
                     c[(_d(r["confirmDate"]) - _d(r["paidDate"])).days] += 1
     n = sum(c.values())
     return tuple(sorted((k, v / n) for k, v in c.items())) if n else ()
-
-
-def save_pmf(base: Path, ym: str, pmf: tuple) -> None:
-    """지연 분포 저장 — 저장된 것이 더 늦은 달 분포면 그대로(D-269 ①)."""
-    p = Path(base) / "검증자료" / PMF_FILE
-    if not pmf or (p.is_file() and json.loads(p.read_text(encoding="utf-8")).get("기준 달", "") > ym):
-        return
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"기준 달": ym, "분포": [list(x) for x in pmf]}, ensure_ascii=False), encoding="utf-8")
-
-
-def stored_pmf(base: Path, cut: str) -> tuple:
-    """저장해 둔 지연 분포 — 파일 없거나 '기준 달'이 cut 보다 늦으면(기준일 뒤 자료 · T-84) 빈 묶음(그때 ⓒ2 는 '지연 자료 없음')."""
-    p = Path(base) / "검증자료" / PMF_FILE
-    j = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
-    return tuple((int(k), float(v)) for k, v in j.get("분포") or []) if j.get("기준 달", "") <= cut else ()
 
 
 def _conv(pos: dict, rate: dict, acc: float | None) -> dict:
@@ -388,7 +371,7 @@ def split(acct) -> list:
 
 
 def wing_one(base, line: tuple, orders: dict, daily: dict, is_mv, basis: date, files: list) -> Split:
-    """① 실제값 → ② B8+환산 → ③ ⓒ2(저장 지연 분포 + 정산 파일 환산) → ④ ⓑo(운용 시점 그 달 판매 비율 D-282) → 안 되면 확인 필요(D-269 ①)."""
+    """① 실제값 → ② B8+환산 → ③ ⓒ2(지연 분포 + 정산 파일 환산) → ④ ⓑo(운용 시점 그 달 판매 비율 D-282) → 안 되면 확인 필요(D-269 ① · D-507)."""
     ym, s, e = line
     have, why = basis_data(orders, files, base, ym, basis)      # ①·B8·ⓒ2·ⓑo = 기준일에 앱이 가진 자료만(T-84 · D-292)
     if why:
@@ -400,12 +383,11 @@ def wing_one(base, line: tuple, orders: dict, daily: dict, is_mv, basis: date, f
     nxt = date(int(ym[:4]) + (ym[5:] == "12"), int(ym[5:]) % 12 + 1, 1)
     win = (ym, min(nxt - timedelta(days=1), basis - timedelta(days=1)))
     cut, known, wrows, pmf = have
-    save_pmf(base, cut, pmf)
     b8 = wing_b8(daily, known, wrows, pmf, win, s, e, is_mv, ("윙 B8+환산", lambda s0: _known_rates(known, s0)))
     if not b8.why:
         return b8
-    c2 = wing_b8(daily, [], wrows, pmf or stored_pmf(base, cut), win, s, e, is_mv,
-                 ("윙 ⓒ2 저장 지연 분포+정산 파일 환산(B8 확인 필요 조건 — %s)" % b8.why, lambda s0: _file_rates(wrows, s0)))
+    c2 = wing_b8(daily, [], wrows, pmf, win, s, e, is_mv,
+                 ("윙 ⓒ2 지연 분포+정산 파일 환산(B8 확인 필요 조건 — %s)" % b8.why, lambda s0: _file_rates(wrows, s0)))
     if not c2.why:
         return c2
     bo = wing_ops(daily, have, win, s, e, is_mv)

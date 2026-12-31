@@ -4,8 +4,8 @@
   ① 윙 주문별매출 실제값(D-262 ①) — 정산 파일 기간 밖 구매확정 줄 합(판매 = productGmv + deliveryGmv · 정산 = apAmount)이
      쿠팡 예정과 원 단위 같으면 그 줄의 상품(배송비 줄 = 같은 주문 상품)으로 나눔.
   ② 윙 B8+환산(D-266 ① · D-267) — 판매분석 일별 윙 순액 결제일 [그 달 1일−30일, E−8일 = 기준일−9일] − 이미 구매확정된 판매 · 옵션 합 뒤 음수 0.
-  ③ 윙 B8 이 '확인 필요' 조건이면 빼지 않고 ⓒ2 = 저장해 둔 결제→구매확정 지연 분포 + 윙 정산 파일 환산(이미 확정 주문 빼기 없음)으로 채움(D-269 ①) ·
-     지연 분포는 계산할 때마다 저장(검증자료/결제확정_지연분포.json). ⓒ2 도 안 되면 ⓑo(D-282 · 기준일 전에 받은 자료만 · 시나리오 a·b·c)
+  ③ 윙 B8 이 '확인 필요' 조건이면 빼지 않고 ⓒ2 = 결제→구매확정 지연 분포 + 윙 정산 파일 환산(이미 확정 주문 빼기 없음)으로 채움(D-269 ①) ·
+     지연 분포 = 원 자료(주문별매출)에서만 · 메모 파일을 쓰지도 읽지도 않음(D-507 · E8·E10·e·f). ⓒ2 도 안 되면 ⓑo(D-282 · 기준일 전에 받은 자료만 · 시나리오 a·b·c)
      → 그것도 안 되면 그 금액만 '확인 필요'. B8·ⓒ2 도 기준일에 앱이 가진 자료만(T-84 · 시나리오 d·e·f·g).
   ④ 로켓그로스 = 그 달 판매분석 판매 비율(D-269 ② · T-63 이전 방식 · 기준일 뒤 주도 같음) · 주가 달을 걸치면 날짜의 달로 나눔(D-266 ③) ·
      그 달 판매분석 판매 없음·0~100% 밖 = 그 금액만 '확인 필요'.
@@ -172,20 +172,20 @@ def test_pending_split() -> None:
         a.msales = {("윙", "2026-11"): (0.0, 500.0)}
         a.pur, a.wconf, a.S = {"2026-11": 5000.0}, {"2026-11": [500.0, 0.0, 0.0]}, 0.5
         assert a.svc_month("2026-11") == (400.0, 900.0), f"이용료 덜 온 달 = 정산 파일 + 예정분 관리 판매: {a.svc_month('2026-11')}"
-        saved = json.loads((base / "검증자료" / "결제확정_지연분포.json").read_text(encoding="utf-8"))
-        assert saved["분포"] == [[8, 1.0]], f"E8 결제→구매확정 지연 분포 저장(D-269 ①): {saved}"
+        assert not (base / "검증자료" / "결제확정_지연분포.json").exists(), "E8 계산이 입력 폴더에 지연 분포 메모를 쓰지 않음(D-507)"
         test_wing_ops(base)
-        with tempfile.TemporaryDirectory() as td2:                  # 주문별매출 하나도 없음 + 저장한 지연 분포 → ⓒ2 로 채움(D-269 ①)
-            (Path(td2) / "검증자료").mkdir()
-            (Path(td2) / "검증자료" / "결제확정_지연분포.json").write_text(json.dumps(saved), encoding="utf-8")
-            c = _stub(Path(td2), [("윙", "2026-11", 1600, 1280, "쿠팡 계산", "조회", [])])
-            c.files = [_file("윙", date(2026, 11, 2), date(2026, 11, 8), [(9, "2", 50, 45, date(2026, 11, 3)), (10, "1", 100, 70, date(2026, 11, 4))])]
-            c._unsettled_share()
-            assert not c.ucheck, f"E10 ⓒ2 로 채움 = 확인 필요 0: {c.ucheck}"
-            w = _sum(c)[("윙", "2026-11")]
-            assert _near(w[2], 1600 * 1300 / 1450) and _near(w[3], 1280 * 910 / 1045), \
-                f"E10 ⓒ2 관리 판매·정산 = 1,434.48·1,114.64(남은 판매 옵션1 1,300·옵션2 150 · 환산 0.7·0.9): {w}"
-            assert "ⓒ2" in c.ushare[0][7], f"근거 문구 = ⓒ2: {c.ushare[0][7]}"
+        got = []
+        for memo in (False, True):                                  # 주문별매출 하나도 없음 · 옛 판 메모 있음/없음 → 결과 같음(D-507)
+            with tempfile.TemporaryDirectory() as td2:
+                (Path(td2) / "검증자료").mkdir()
+                if memo:
+                    (Path(td2) / "검증자료" / "결제확정_지연분포.json").write_text(json.dumps({"기준 달": "2026-10", "분포": [[8, 1.0]]}), encoding="utf-8")
+                c = _stub(Path(td2), [("윙", "2026-11", 1600, 1280, "쿠팡 계산", "조회", [])])
+                c.files = [_file("윙", date(2026, 11, 2), date(2026, 11, 8), [(9, "2", 50, 45, date(2026, 11, 3)), (10, "1", 100, 70, date(2026, 11, 4))])]
+                c._unsettled_share()
+                got.append((_sum(c), [(x[0], x[1], x[3]) for x in c.ucheck], [x[7] for x in c.ushare]))
+        assert got[0] == got[1], f"E10 옛 판 메모가 있어도 결과 = 없을 때와 같음(메모 안 읽음 D-507): {got[1]} ≠ {got[0]}"
+        assert got[1][1] == [("윙", "2026-11", 1280)], f"E10 지연 자료 없음 = ⓒ2 로 채우지 않고 확인 필요 1,280: {got[1][1]}"
 
 
 def _wing_daily(extra: dict | None, only: dict | None = None) -> dict:
@@ -251,6 +251,7 @@ def _later_orders(base: Path) -> None:
 
 
 def _store(base: Path, ym: str, pmf: list) -> None:
+    """옛 판(D-507 전)이 남긴 지연 분포 메모 — 새 판은 읽지 않아야 함."""
     (base / "검증자료").mkdir(parents=True, exist_ok=True)
     (base / "검증자료" / "결제확정_지연분포.json").write_text(json.dumps({"기준 달": ym, "분포": pmf}), encoding="utf-8")
 
@@ -262,9 +263,8 @@ def test_cut_basis() -> None:
     손 계산(기준일 11-10 · 11월 예정 · 결제 [10-02, 11-09−8일 = 11-01] · 받은 달 끝 = (11-10−14일)의 달 = 10월 → 주문별매출·지연 분포 = 10월 앞 달만):
     d B8 — 자료 없음(빼기 0 · 환산 = 판매 그대로) → 남은 판매 옵션1 600 · 옵션2 400 · 쿠팡 판매 800·정산 640 → 관리 480·384.
       (기준일 뒤 202610 주문별매출 옵션1 600 · 정산일 11-15 윙 파일 옵션2 400 을 섞으면 옵션1 0 → 관리 0 이 되어 틀림)
-    e ⓒ2 — 정산일 11-01 윙 파일 주문 30 옵션2 100(정산 90 · 구매확정 10-25) → B8 = 지연 자료 없음 → 저장 분포(기준 달 2026-09 · 5일)로
-      10-20 옵션2 100 뺌 → 옵션1 600 · 옵션2 300 · 환산 = 파일 비율 0.9(옵션1 = 계정 비율 0.9) → 관리 800×600/900 = 533.33 · 640×540/810 = 426.67.
-    f 저장 분포 기준 달 2026-12(기준일 뒤 자료) = 쓰지 않음 → e 에서 저장 분포 없는 때와 같이 확인 필요.
+    e·f 정산일 11-01 윙 파일 주문 30 옵션2 100(정산 90 · 구매확정 10-25) → B8 = 지연 자료 없음 → ⓒ2 도 지연 자료 없음 → 확인 필요 640.
+      옛 판 메모 파일(기준 달 2026-09 · 2026-12)이 있어도 읽지 않음 = 없을 때와 같음(D-507 · 기준일 뒤 자료를 넣어도 같음).
     g 정산일 모르는 윙 정산 파일(줄 = 결제 시작 전 · d 처럼 B8 은 될 자료) = 확인 필요(ⓑo 와 같은 사유 · 기준일 전 자료인지 모름).
     """
     u: list = [("윙", "2026-11", 800, 640, "쿠팡 계산", "조회", [])]
@@ -276,21 +276,16 @@ def test_cut_basis() -> None:
         _later_orders(Path(t1))
         mixed = _cut_run(Path(t1), [f41], u)
         assert mixed[:2] == alone[:2], f"d 기준일 뒤 받은 주문별매출·기준일 뒤 정산된 윙 파일은 B8 에 안 씀 → 없을 때와 같음: {mixed} ≠ {alone}"
-    with tempfile.TemporaryDirectory() as t0, tempfile.TemporaryDirectory() as t1:
-        _store(Path(t0), "2026-09", [[5, 1.0]])
+    with tempfile.TemporaryDirectory() as t0:
         alone = _cut_run(Path(t0), [f30], u)
-        assert alone[0] == [(800, 640, 533.33, 426.67)] and not alone[1] and "ⓒ2" in alone[2][0], f"e ⓒ2 = 관리 533.33·426.67: {alone}"
-        _store(Path(t1), "2026-09", [[5, 1.0]])
-        _later_orders(Path(t1))
-        f42 = _file("윙", date(2026, 11, 2), date(2026, 11, 8), [(42, "1", 200, 150, date(2026, 11, 3))], settle=date(2026, 11, 15))
-        mixed = _cut_run(Path(t1), [f30, f42], u)
-        assert mixed[:2] == alone[:2], f"e 기준일 뒤 자료를 넣어도 ⓒ2 = 없을 때와 같음: {mixed} ≠ {alone}"
-    with tempfile.TemporaryDirectory() as t0, tempfile.TemporaryDirectory() as t1:
-        alone = _cut_run(Path(t0), [f30], u)
-        assert alone[1] == [("윙", "2026-11", 640)], f"f 저장 분포 없음 = 확인 필요: {alone}"
-        _store(Path(t1), "2026-12", [[5, 1.0]])
-        mixed = _cut_run(Path(t1), [f30], u)
-        assert mixed[:2] == alone[:2], f"f 기준일 뒤 달(2026-12) 저장 분포는 ⓒ2 에 안 씀: {mixed} ≠ {alone}"
+        assert alone[1] == [("윙", "2026-11", 640)], f"e 지연 자료 없음 = 확인 필요: {alone}"
+    for ym in ("2026-09", "2026-12"):
+        with tempfile.TemporaryDirectory() as t1:
+            _store(Path(t1), ym, [[5, 1.0]])
+            _later_orders(Path(t1))
+            f42 = _file("윙", date(2026, 11, 2), date(2026, 11, 8), [(42, "1", 200, 150, date(2026, 11, 3))], settle=date(2026, 11, 15))
+            mixed = _cut_run(Path(t1), [f30, f42], u)
+            assert mixed[:2] == alone[:2], f"f 옛 판 메모(기준 달 {ym})·기준일 뒤 자료를 넣어도 = 없을 때와 같음(D-507): {mixed} ≠ {alone}"
     with tempfile.TemporaryDirectory() as t0:
         nod = _file("윙", date(2026, 9, 14), date(2026, 9, 20), [(43, "2", 10, 9, date(2026, 9, 20))])   # 결제 시작 전 줄 = 빼기에 안 씀(B8 은 됨)
         nod.settle_date = None
@@ -405,7 +400,7 @@ def main() -> int:
     test_actual_cut()
     test_new_form_wing()
     test_new_form_rg_and_excluded()
-    print("✅ 정산 예정분 관리 몫 나누기 시험(D-262 ① 실제값 · 윙 B8 → ⓒ2 → ⓑo 채움(D-282)·지연 분포 저장 D-269 ① · 로켓그로스 그 달 판매 비율 D-269 ② · 쿠팡 예정 금액 그대로 D-279 · 금액 판정 D-281 · 새 형식 = 같은 순서·같은 값·못 나눈 금액만 뺌 T-178) 통과")
+    print("✅ 정산 예정분 관리 몫 나누기 시험(D-262 ① 실제값 · 윙 B8 → ⓒ2 → ⓑo 채움(D-282)·지연 분포 메모 안 씀 D-507 · 로켓그로스 그 달 판매 비율 D-269 ② · 쿠팡 예정 금액 그대로 D-279 · 금액 판정 D-281 · 새 형식 = 같은 순서·같은 값·못 나눈 금액만 뺌 T-178) 통과")
     return 0
 
 

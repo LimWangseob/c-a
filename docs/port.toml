@@ -238,3 +238,19 @@ why = "정산서 배치·정산서 명령·표본 도구·게이트 실행기 �
 checked = "12-31 T-234 단계 1 — verify_statement_batch_offline·part2(R1~R5)·verify_settlement_sample_offline 6/6·정산서 위탁·셀독 오프라인 시험 통과 · 관리대장 = 가짜 읽기"
 evidence = "tests/port/t234_stage1/실행확인.md"
 evidence_sha = "8a1f0a615770"
+
+[[manual]]
+file = "tools/settlement_fixed_sample.py"
+sha = "985a42a98368"
+why = "정산 원본(계정별 쿠팡 정산·판매분석·셀독 계약 DB·판정표, 수백 MB)을 앱 정산 문맥이 읽어야 해서 빈 폴더·가명 자료로 못 돎"
+checked = "12-31 노트북 6계정 실자료: make 17:53 = 계정 6·금액 칸 1,972·입력 4,284파일·원본=복사본 금액 · check 18:01 = 차이 0·실패 0 · 수정 전 기대와 차이 0 · 겹친 읽기 기록 재현(옛 = 바깥 기록 []) 시험 통과"
+evidence = "tests/port/t235_d506/고정표본_실행확인.md"
+evidence_sha = "466762e393f9"
+
+[[manual]]
+file = "tools/settlement_sample_track.py"
+sha = "92ef5f237f88"
+why = "정산 원본(계정별 쿠팡 정산·판매분석·셀독 계약 DB·판정표, 수백 MB)을 앱 정산 문맥이 읽어야 해서 빈 폴더·가명 자료로 못 돎"
+checked = "12-31 노트북 6계정 실자료: make 17:53 = 계정 6·금액 칸 1,972·입력 4,284파일·원본=복사본 금액 · check 18:01 = 차이 0·실패 0 · 수정 전 기대와 차이 0 · 겹친 읽기 기록 재현(옛 = 바깥 기록 []) 시험 통과"
+evidence = "tests/port/t235_d506/고정표본_실행확인.md"
+evidence_sha = "466762e393f9"
