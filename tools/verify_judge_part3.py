@@ -49,7 +49,8 @@ def _ask(verdict_of, calls: list | None = None):
 
 
 def _inputs() -> Path:
-    d = Path(tempfile.mkdtemp())
+    d = Path(tempfile.mkdtemp()) / "입력"
+    d.mkdir()
     (d / "svc_digital_judge.json").write_text(json.dumps(FIXED, ensure_ascii=False), encoding="utf-8")
     return d
 
@@ -132,8 +133,26 @@ def test_ai_stage_then_load_merges() -> None:
         ok("AI 단계 = 가전 요율 + 판정 빈 상품만 물음(확정 111·요율 10.8 666 안 물음) · 뒤 읽기 = 보관소 합쳐 '구분 모름'에서 빠짐")
         made: list = []
         pt.stats_read = 0
-        assert CTX.judge_digital_ai(_args(d), lambda: made.append(1), lambda s: None) == {} and made == [] and pt.stats_read == 0
-        ok("다음 실행 = 물을 것 없음 → 키·정산집계 안 읽음")
+        assert CTX.judge_digital_ai(_args(d), lambda: made.append(1), lambda s: None) == {} and made == [] and pt.stats_read == 1
+        ok("다음 실행 = 근거(상품명·요율) 같음 → 키 안 읽음 · 지문 대조에 정산집계 1번(R321 · D-098 ①)")
+        old_stats = dict(STATS)
+        STATS["상품별 월별"] = (STATS["상품별 월별"][0], [["가-x1", "333", "USB 충전 손난로 2세대"], *STATS["상품별 월별"][1][1:]])
+        try:
+            logs: list = []
+            calls3: list = []
+            got3 = CTX.judge_digital_ai(_args(d), lambda: _ask(lambda n, k: "가전", calls3), logs.append)
+            assert got3 == {"333": True} and len(calls3) == 2 and calls3[0].count("id=P") == 1 and "2세대" in calls3[0], calls3
+            assert any("근거 바뀐 보관소 판정 1건" in x for x in logs), logs
+            STATS["상품별 월별"] = (STATS["상품별 월별"][0], [["가-x1", "333", "USB 충전 손난로 3세대"], *old_stats["상품별 월별"][1][1:]])
+            logs.clear()
+            CTX.judge_digital_ai(_args(d), lambda: None, logs.append)          # 다시 못 물음(키 없음) = 그 줄 지움
+            _st, judged3 = CTX.digital_judged(d)
+            assert "333" not in judged3 and "333" in CTX.unjudged(Path("w1"), judged3) and any("근거 바뀜" in x for x in logs), logs
+        finally:
+            STATS.clear()
+            STATS.update(old_stats)
+        assert not (d / JC.AUTO_DIR).exists(), "입력 폴더 그대로"
+        ok("상품명 바뀜 = 그 상품만 다시 물음 · 다시 못 물음 = 보관소 줄 지움(구분 모름 · 옛 값 안 씀) · 입력 폴더 그대로")
         d2 = _inputs()
         calls2: list = []
         CTX.judge_digital_ai(_args(d2, ("x2",)), lambda: _ask(lambda n, k: "가전", calls2), lambda s: None)
@@ -155,7 +174,7 @@ def test_batch_switch() -> None:
     with _Patch():
         CTX.SRC.read_stats = lambda _p: (_ for _ in ()).throw(OSError("정산집계 잠김"))
         JOB.judge_digital(_args(d), {"judge_ask": fake}, logs.append)
-    assert any("가전 AI 판정 못 함" in x for x in logs) and not (d / JC.AUTO_DIR / "가전.json").exists()
+    assert any("가전 AI 판정 못 함" in x for x in logs) and not (JC.auto_dir(d) / "가전.json").exists()
     ok("배치·손 실행 꼴 = AI 켬(D-504) · judge_ai False = 끔 · 판정 단계 장애 = 사유 로그 · 기록 없음(정산서는 구분 모름 그대로)")
 
 

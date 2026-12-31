@@ -31,6 +31,8 @@ def name_groups(st: MonthState, active: list) -> dict:
     if miss:
         st.j.append(f"상품명 묶기 판정 없음 — 등록상품ID {', '.join(miss)} 이(가) 상품이름 판정표에 없어 혼자 한 줄(후보 = _근거 '상품명 판정 후보')")
         st.missing = {p: candidate(st, p) for p in miss}
+    ai = {str(p) for x in tbl for p in (x.get("AI 덧붙임") or {})}     # 앱 AI 판정(보관소) 상품 = 근거 원문도(근거 지문 대조 · D-098 ①)
+    st.ai_kept = {p: candidate(st, p) for p in active if p in ai}
     groups: dict = {}
     for p in active:
         groups.setdefault(pid2[p]["표시 이름"] if p in pid2 else _single(st, p), []).append(p)

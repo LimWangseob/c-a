@@ -40,7 +40,8 @@ def ok(msg: str) -> None:
 
 
 def _inputs() -> Path:
-    d = Path(tempfile.mkdtemp())
+    d = Path(tempfile.mkdtemp()) / "입력"
+    d.mkdir()
     for n, body in ((CM.NAMES_FILE, FIXED), (CM.ADDED_FILE, {})):
         (d / n).write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
     return d
@@ -81,7 +82,7 @@ def test_no_store_same() -> None:
     d = _inputs()
     j = CM.load_judge(inputs=d)
     assert j.names == {AID: FIXED[AID]} and j.names_fixed == j.names
-    assert not (d / JC.AUTO_DIR).exists()
+    assert not JC.auto_dir(d).exists()
     ok("보관소 없음 = 판정표가 확정과 똑같음(지금 결과 그대로)")
 
 
@@ -120,7 +121,13 @@ def test_merged_and_lines() -> None:
     assert g[_label("105")]["등록상품ID"] == ["104", "105"] and g[_label("105")]["단계"] == JC.AI and g[_label("105")]["판정"] == "합침"
     assert g[_label("106")]["판정"] == "혼자"
     st = SimpleNamespace(aid=AID, judge=j, j=[], names=NAMES, missing={})
-    groups = NM.name_groups(st, ["101", "103", "104", "105", "106"])
+    real = NM.candidate
+    NM.candidate = lambda _st, p: _cand(p)
+    try:
+        groups = NM.name_groups(st, ["101", "103", "104", "105", "106"])
+    finally:
+        NM.candidate = real
+    assert set(st.ai_kept) == {"103", "104", "105", "106"}, st.ai_kept      # 보관소 AI 상품 = 근거 원문(지문 대조 · 확정 101 없음)
     assert groups == {"보냉백 BG001": ["101", "103"], _label("105"): ["104", "105"], _label("106"): ["106"]}, groups
     assert not any("판정 없음" in x for x in st.j)
     st.ext_used, st.added = set(), []
@@ -128,6 +135,32 @@ def test_merged_and_lines() -> None:
     assert any("(Claude 판정): '보냉백 BG001'" in x and "103 = 앱 AI 판정(D-501)으로 덧붙임 — 가짜 103" in x for x in lines), lines
     assert any(x.startswith(f"상품 이름 합침(앱 AI 판정 · D-501): '{_label('105')}' = 104, 105") for x in lines), lines
     ok("합친 판정표 = 확정 묶음에 덧붙임('AI 덧붙임') + 새 AI 묶음 · 상품 줄 묶음·판단 줄 단계 표시(확정 = Claude 판정 · AI = 앱 AI 판정)")
+
+
+def test_kept_basis() -> None:
+    """R321 · D-098 ① — 보관소 AI 상품의 근거(월 자료 '상품명 AI 판정 근거')가 같으면 안 물음 · 바뀌면 다시 물음 · 못 하면 지움."""
+    d = _inputs()
+    fixed = CM.load_judge(inputs=d).names_fixed
+    store = JNM.store_for(d, fixed)
+    JNM.judge_account(store, AID, fixed[AID], {"103": _cand("103")}, NAMES, _ask(_pick, []), print)
+    assert store.auto[f"{AID}|103"]["지문"]
+    assert JNM.todo(store, AID, {}, NAMES, {"103": _cand("103")}) == ({}, {}), "근거 같음 = 안 물음"
+    moved = {**_cand("103"), "알려진 이름": {"정산집계 상품별 월별": ["다른 이름 상품"], "상품조회": None}}
+    asks, stale = JNM.todo(store, AID, {}, NAMES, {"103": moved})
+    assert set(asks) == {"103"} and set(stale) == {f"{AID}|103"}
+    calls: list = []
+    JNM.judge_account(store, AID, fixed[AID], {}, NAMES, _ask(_pick, calls), print, {"103": moved})
+    assert len(calls) == 2 and "다른 이름 상품" in calls[0][1] and not store.stale(f"{AID}|103", stale[f"{AID}|103"]), "다시 물어 새 지문"
+    moved2 = {**_cand("103"), "알려진 이름": {"정산집계 상품별 월별": ["또 다른 이름"], "상품조회": None}}
+
+    def broken(system: str, user: str) -> dict:
+        raise TimeoutError("응답 없음")
+    logs: list = []
+    assert JNM.judge_account(store, AID, fixed[AID], {}, NAMES, broken, logs.append, {"103": moved2}) == 1
+    assert f"{AID}|103" not in store.auto and any("근거 바뀜" in x for x in logs), logs
+    assert f"{AID}|103" not in json.loads((JC.auto_dir(d) / f"{JNM.TABLE}.json").read_text(encoding="utf-8"))["판정"]
+    assert not (d / JC.AUTO_DIR).exists(), "입력 폴더 그대로"
+    ok("보관소 AI 상품 = 근거 같음 안 물음 · 바뀜 = 다시 물어 새 지문 · 다시 못 함 = 지움(로그 · 옛 값 안 씀) · 입력 폴더 그대로")
 
 
 def test_hook_and_rebuild() -> None:
@@ -153,7 +186,7 @@ def test_hook_and_rebuild() -> None:
     assert [(r["month"], bool(r["data"]["_근거"])) for r in out] == [("2026-11", False), ("2026-12", False)], out
     assert seen == [("2026-11", 2), ("2026-12", 2), ("2026-11", 0), ("2026-12", 0)] and not failed and len(calls) == 2
     assert any("다시 만듦" in x for x in logs)
-    assert json.loads((d / JC.AUTO_DIR / f"{JNM.TABLE}.json").read_text(encoding="utf-8"))["판정"][f"{AID}|103"]["값"] == "보냉백 BG001"
+    assert json.loads((JC.auto_dir(d) / f"{JNM.TABLE}.json").read_text(encoding="utf-8"))["판정"][f"{AID}|103"]["값"] == "보냉백 BG001"
     ok("배치 꼴 = 후보 있는 계정만 물음(2번) → 기록되면 그 계정만 새 판정표로 다시 만듦(월 자료 중복 없음) · 끔 = 안 부름(D-504)")
 
 
@@ -166,7 +199,7 @@ def test_hook_failure_keeps() -> None:
     hook = JOB.names_hook(SimpleNamespace(inputs=d), {"judge_ask": broken}, logs.append)
     res = [{"data": {"_근거": {"상품명 판정 후보": {"103": _cand("103")}}}}]
     assert hook([{"aid": AID, "prows": [], "inventory": {}}], res, CM.load_judge(inputs=d)) is None
-    assert any("그날 판정 없음" in x for x in logs) and not (d / JC.AUTO_DIR).exists()
+    assert any("그날 판정 없음" in x for x in logs) and not JC.auto_dir(d).exists()
     ok("AI 호출 실패 = 기록 없음 · 사유 로그 · 그 계정 그대로(판정 없는 상품 = 혼자 한 줄)")
 
 
@@ -174,6 +207,7 @@ def main() -> int:
     test_no_store_same()
     test_judge_account_layers()
     test_merged_and_lines()
+    test_kept_basis()
     test_hook_and_rebuild()
     test_hook_failure_keeps()
     print("판정표 5부(상품이름) 오프라인 검증 통과")

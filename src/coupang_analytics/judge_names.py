@@ -40,8 +40,9 @@ def store_for(inputs: Path, names: dict, today: str | None = None) -> JC.JudgeSt
 
 
 def with_store(names: dict, inputs: Path) -> dict:
-    """판정표 읽을 때(`settlement_consignor_month.load_judge`) — 보관소 파일이 있을 때만 합침 · 없음 = 확정 표 그대로(지금 길 그대로)."""
-    if not (Path(inputs) / JC.AUTO_DIR / f"{TABLE}.json").is_file():
+    """판정표 읽을 때(`settlement_consignor_month.load_judge`) — 보관소 파일이 있을 때만 합침 · 없음 = 확정 표 그대로(지금 길 그대로).
+    근거 지문 대조 = 배치 판정(`judge_account` · 월 자료 '상품명 AI 판정 근거')에서만 · AI 끔 실행 = 보관소 그대로 읽음."""
+    if not JC.has_store(inputs, TABLE):
         return names
     return merged(names, store_for(inputs, names))
 
@@ -115,29 +116,46 @@ def _resolve(verdict: dict, own: dict, pending: set) -> dict:
     return out
 
 
+def todo(store: JC.JudgeStore, aid: str, cands: dict, names: dict, kept: dict | None = None) -> tuple[dict, dict]:
+    """({등록상품ID: 근거 원문} 물을 것, {보관소 키: 지금 근거 글} 근거 바뀐 보관소 줄) — 판정 없는 후보 + kept(보관소 AI 상품의
+    월 자료 '상품명 AI 판정 근거') 중 근거 지문이 지금과 다른 것(D-098 ①)."""
+    ask = {p: c for p, c in cands.items() if f"{aid}|{p}" not in store.fixed and f"{aid}|{p}" not in store.auto}
+    stale = {}
+    for p, c in (kept or {}).items():
+        b = _question(p, own_label(names, p), c)
+        if store.stale(f"{aid}|{p}", b):
+            ask[p], stale[f"{aid}|{p}"] = c, b
+    return ask, stale
+
+
 def judge_account(store: JC.JudgeStore, aid: str, groups: list, cands: dict, names: dict,
-                  ask: Callable[[str, str], dict] | None, log: Callable[[str], None] = print) -> int:
-    """계정 하나 — cands {등록상품ID: 근거 원문} 를 AI 에 물어 정한 것만 보관소에 넣음 → 넣은 수."""
-    pending = sorted(p for p in cands if f"{aid}|{p}" not in store.fixed and f"{aid}|{p}" not in store.auto)
+                  ask: Callable[[str, str], dict] | None, log: Callable[[str], None] = print, kept: dict | None = None) -> int:
+    """계정 하나 — cands {등록상품ID: 근거 원문}(+ kept 중 근거 바뀐 것) 를 AI 에 물어 정한 것만 보관소에 넣음 ·
+    근거 바뀐 줄을 다시 판정 못 함 = 지움 → 넣은 수 + 지운 수(0 = 판정표 그대로)."""
+    asks, stale = todo(store, aid, cands, names, kept)
+    pending = sorted(asks)
     if not pending:
         return 0
+    cands = asks
     own = {own_label(names, p): p for p in pending}
     choices = list(dict.fromkeys([g["표시 이름"] for g in groups] + list(own)))
     ids = {f"P{n}": p for n, p in enumerate(pending, 1)}
     items = {i: _question(p, own_label(names, p), cands[p]) for i, p in ids.items()}
+    q_of = {p: items[i] for i, p in ids.items()}                 # 근거 지문의 근거 글 = 묻는 줄
     system = SYSTEM + "\n고를 수 있는 줄 이름(글자 그대로):\n" + "\n".join(f"- {c}" for c in choices)
     res = JC.ask_twice(ask, system, items, set(choices), log, f"{TAG} {aid}")
     verdict = {ids[i]: v for i, (v, _w) in res.agreed.items()}
     why = {ids[i]: w for i, (_v, w) in res.agreed.items()}
     put = 0
     for p, name in sorted(_resolve(verdict, own, set(pending)).items()):
-        if store.put(f"{aid}|{p}", JC.Verdict(JC.AI, name, why.get(p, ""))):
+        if store.put(f"{aid}|{p}", JC.Verdict(JC.AI, name, why.get(p, "")), q_of[p]):
             put += 1
             log(f"  {TAG} [AI] {aid} {p} → '{name}' — {why.get(p, '')}")
     differ = {ids[i]: w for i, w in res.differ.items()}
     for p in pending:
-        if f"{aid}|{p}" not in store.auto:
+        if f"{aid}|{p}" not in store.auto or f"{aid}|{p}" in stale and store.stale(f"{aid}|{p}", stale[f"{aid}|{p}"]):
             reason = res.failed or differ.get(p) or ("묶을 짝 판정 없음·기존 줄 둘 이상" if p in verdict else "답 없음")
             log(f"  {TAG} {aid} {p} 판정 없음 — {reason}(기록 안 함 · 그 상품 = 혼자 한 줄 · 다음 실행에서 다시)")
+    put += len(JC.drop_stale(store, stale, log, f"{TAG} {aid}"))
     store.save()
     return put

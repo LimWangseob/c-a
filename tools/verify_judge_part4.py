@@ -50,7 +50,8 @@ def ok(msg: str) -> None:
 
 
 def _inputs(with_xlsx: bool = True) -> Path:
-    d = Path(tempfile.mkdtemp())
+    d = Path(tempfile.mkdtemp()) / "입력"
+    d.mkdir()
     (d / CS.INPUT).write_text(json.dumps(CONFIRMED, ensure_ascii=False), encoding="utf-8")
     with (d / CTX.MAP_CSV).open("w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
@@ -129,7 +130,7 @@ def test_layers_ai_and_dates() -> None:
     got = JN.judge(ld.store, ld.pending, ppl, lambda: _ask(_answer, calls), logs.append)
     assert len(calls) == 2 and "accA: 대표자 김가" in JN.system_text(ppl)
     assert got == {"박다|다온상회|2026-05-14": "accC", "홍길|길상사|2026-02-02": JN.NONE}, got
-    auto = json.loads((d / JC.AUTO_DIR / f"{JN.TABLE}.json").read_text(encoding="utf-8"))["판정"]
+    auto = json.loads((JC.auto_dir(d) / f"{JN.TABLE}.json").read_text(encoding="utf-8"))["판정"]
     assert set(auto) == set(got) and all(v["단계"] == JC.AI for v in auto.values()), auto   # 규칙 판정·다름 = 보관소에 없음
     assert any("확인 필요 8행" in x for x in logs), logs
     assert _sha(d / CS.INPUT) == before
@@ -153,7 +154,7 @@ def test_contract_start_load() -> None:
     assert "신규계약자현황" in got["accB"].how and "[규칙 · D-501]" in got["accB"].how, got["accB"]
     d2 = _inputs(with_xlsx=False)
     none_x, _ = CS.load(sel, d2, CTX.people(_args(d2)))
-    assert set(none_x) == {"accA"} and not (d2 / JC.AUTO_DIR).exists(), none_x   # 엑셀 없음 = 지금과 같음
+    assert set(none_x) == {"accA"} and not JC.auto_dir(d2).exists(), none_x   # 엑셀 없음 = 지금과 같음
     d3 = _inputs()
     (d3 / "신규계약자현황_옛.xlsx").write_bytes((d3 / XLSX).read_bytes())
     two, notes3 = CS.load(sel, d3, CTX.people(_args(d3)))
@@ -165,16 +166,16 @@ def test_batch_switch() -> None:
     d = _inputs()
     calls: list = []
     JOB.judge_newcontract(_args(d), {"run_id": "x"}, print)                       # 손 실행 = AI 안 부름
-    assert not (d / JC.AUTO_DIR).exists()
+    assert not JC.auto_dir(d).exists()
     JOB.judge_newcontract(_args(d), {"judge_ask": _ask(_answer, calls)}, print)
-    assert len(calls) == 2 and (d / JC.AUTO_DIR / f"{JN.TABLE}.json").is_file()
+    assert len(calls) == 2 and (JC.auto_dir(d) / f"{JN.TABLE}.json").is_file()
     d2 = _inputs()
     logs: list = []
 
     def boom(system: str, user: str) -> dict:
         raise OSError("연결 끊김")
     JOB.judge_newcontract(_args(d2), {"judge_ask": boom}, logs.append)
-    assert any("그날 판정 없음" in x for x in logs) and not (d2 / JC.AUTO_DIR).exists(), logs
+    assert any("그날 판정 없음" in x for x in logs) and not JC.auto_dir(d2).exists(), logs
     assert JOB.judge_ask_maker({"cycle": "1"}, print) is not None and JOB.judge_ask_maker({}, print) is not None
     assert JOB.judge_ask_maker({"judge_ai": False}, print) is None
     ok("배치·손 실행 꼴 = AI 켬(D-504) · judge_ai False = 끔 · 호출 실패 = 사유 로그 · 기록 없음")

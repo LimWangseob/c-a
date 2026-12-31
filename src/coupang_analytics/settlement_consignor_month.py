@@ -60,7 +60,7 @@ def _table(p: Path | None, what: str) -> dict:
 
 def load_judge(inputs: Path | None = None, added: Path | None = None, names: Path | None = None) -> ConsignorJudge:
     """판정표 경로 = 인자 → 없으면 입력 폴더(inputs)의 고정 이름. 파일이 없으면 JudgeMissing(시작 전 중단 · D-478).
-    상품이름 = 확정 표 + 입력 폴더 보관소 `판정_자동\\상품이름.json` AI 판정(D-501 ⑤ · 확정에 없는 등록상품만 · 보관소 없음 = 확정 그대로)."""
+    상품이름 = 확정 표 + 입력 폴더 옆 보관소 `판정_자동\\상품이름.json` AI 판정(D-501 ⑤ · 확정에 없는 등록상품만 · 보관소 없음 = 확정 그대로)."""
     added = added or (inputs / ADDED_FILE if inputs else None)
     names = names or (inputs / NAMES_FILE if inputs else None)
     a = _table(added, "관리 상품 추가")

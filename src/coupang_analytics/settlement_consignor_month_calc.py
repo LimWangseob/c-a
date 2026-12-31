@@ -103,6 +103,7 @@ class MonthState:
         self.fast = {"계정 전체": 0.0, "관리 몫": 0.0, "지급일": []}
         self.own: Counter = Counter()                         # 위탁자 본인 차감(D-312 ② · 관리 몫 0) — 항목 → 계정 금액
         self.missing: dict = {}
+        self.ai_kept: dict = {}                               # 앱 AI 판정(보관소) 상품의 근거 원문 — 근거 지문 대조(D-501 ⑤ · D-098 ①)
         self.settle_by_ch = {"윙": Counter(), "로켓그로스": Counter()}
 
     def _vid_map(self) -> None:

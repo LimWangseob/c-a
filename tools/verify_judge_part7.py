@@ -101,10 +101,10 @@ def test_store_lock_and_merge() -> None:
         assert SS.load_judge(d)["상품"] == JUDGE["상품"], "보관소 없음 = 판정표 그대로"
         st = SS.product_store(d, JUDGE["상품"])
         for k in ("p-fixed", "p-check", "p-out"):
-            assert not st.put(SS.product_key("acc1", k), JC.Verdict(JC.AI, D2, "덮어쓰기 시도")), f"확정 {k} 잠금"
-        assert st.put(SS.product_key("acc1", "p-new"), JC.Verdict(JC.AI, D2, "AI 근거"))
-        assert st.put(SS.product_key("acc1", "p-rule"), JC.Verdict(JC.RULE, D3, "규칙 근거"))
-        assert not st.put(SS.product_key("acc1", "p-unsure"), JC.Verdict(JC.AI, JC.CHECK, "x")), "확인 필요 = 기록 안 함"
+            assert not st.put(SS.product_key("acc1", k), JC.Verdict(JC.AI, D2, "덮어쓰기 시도"), "b"), f"확정 {k} 잠금"
+        assert st.put(SS.product_key("acc1", "p-new"), JC.Verdict(JC.AI, D2, "AI 근거"), "b")
+        assert st.put(SS.product_key("acc1", "p-rule"), JC.Verdict(JC.RULE, D3, "규칙 근거"), "b")
+        assert not st.put(SS.product_key("acc1", "p-unsure"), JC.Verdict(JC.AI, JC.CHECK, "x"), "b"), "확인 필요 = 기록 안 함"
         st.save()
         got = SS.load_judge(d)["상품"]["acc1"]
         assert {k: got[k] for k in ("p-fixed", "p-check", "p-out")} == JUDGE["상품"]["acc1"], "확정 값 1건도 안 바뀜"
@@ -148,7 +148,7 @@ def test_judge_account() -> None:
         assert got == {"p-r": D1, "p-a": D1}, got
         assert len(calls) == 2 and "C1: 체결 2026-01-01" in calls[0][0] and "아기수영장 HW016 / 이큐나라 → C1" in calls[0][0], calls[0][0]
         assert "p-r" not in calls[0][1] and "유아 풀장 대형" in calls[0][1] and "모르는" in calls[0][1], "규칙 판정·이름 없음 = 안 물음"
-        auto = json.loads((d / JC.AUTO_DIR / f"{SS.PRODUCT_TABLE}.json").read_text(encoding="utf-8"))["판정"]
+        auto = json.loads((JC.auto_dir(d) / f"{SS.PRODUCT_TABLE}.json").read_text(encoding="utf-8"))["판정"]
         assert {k: v["단계"] for k, v in auto.items()} == {"acc1|p-r": JC.RULE, "acc1|p-a": JC.AI}, auto
         assert any("확인 필요 acc1 p-b" in m for m in logs) and any("확인 필요 acc1 p-c" in m for m in logs), logs
         assert any("이름 없는 관리 상품 1개" in m for m in logs), logs
@@ -157,7 +157,17 @@ def test_judge_account() -> None:
             raise AssertionError("물을 상품이 없는데 ask 를 만듦")
         st2 = SS.product_store(d, JUDGE["상품"])
         assert JSP.judge_account(st2, "acc1", [D1, D2, D3], CONTRACTS, pool, {}, {"p-r2": (["HW016 수영장"], "")}, boom, logs.append) == {"p-r2": D1}
-    ok("규칙 판정 = AI 안 물음 · AI = 2번 같은 계약만 기록 · 다름·확인 필요·이름 없음 = 기록 안 함 · 물을 것 없으면 ask 안 만듦")
+        # 근거 지문(R321 · D-098 ①) = 이름·등록일·대상 계약 목록 · 같으면 stale 아님 · 바뀌고 다시 못 물음 = 지움
+        st3 = SS.product_store(d, JUDGE["상품"])
+        assert not st3.stale("acc1|p-a", JSP.basis(["유아 풀장 대형"], "2026-02-03", [D1, D2, D3], CONTRACTS))
+        assert st3.stale("acc1|p-a", JSP.basis(["유아 풀장 대형"], "2026-02-03", [D1, D2], CONTRACTS)), "계약 목록 바뀜"
+        logs.clear()
+        got3 = JSP.judge_account(st3, "acc1", [D1, D2, D3], CONTRACTS, pool, {}, {"p-a": (["유아 풀장 대형 신형"], "2026-02-03")},
+                                 lambda: None, logs.append)
+        assert got3 == {"p-a": None} and "acc1|p-a" not in st3.auto and any("근거 바뀜" in m for m in logs), (got3, logs)
+        assert "acc1|p-a" not in json.loads((JC.auto_dir(d) / f"{SS.PRODUCT_TABLE}.json").read_text(encoding="utf-8"))["판정"]
+        assert not (d / JC.AUTO_DIR).exists(), "입력 폴더 그대로"
+    ok("규칙 판정 = AI 안 물음 · AI = 2번 같은 계약만 기록 · 다름·확인 필요·이름 없음 = 기록 안 함 · 물을 것 없으면 ask 안 만듦 · 근거 바뀜·못 물음 = 지움")
 
 
 def test_batch_order() -> None:

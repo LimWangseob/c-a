@@ -301,7 +301,7 @@ def judge_before(args: CTX.StatementArgs, opts: dict, on_log):
 
 def names_hook(args: CTX.StatementArgs, opts: dict, on_log) -> Callable | None:
     """상품이름 판정 AI(D-501 ⑤ · 켜는 조건 = 가전과 같음 · 끔(opts judge_ai False) = None · D-504) → build_all 의 names_ai.
-    계정마다 월 자료 '상품명 판정 후보'(판정 없는 등록상품)만 물음 · 키 = 물을 상품이 처음 나올 때 1번 읽음 ·
+    계정마다 월 자료 '상품명 판정 후보'(판정 없는 등록상품) + '상품명 AI 판정 근거' 중 근거 지문 다른 것만 물음 · 키 = 물을 상품이 처음 나올 때 1번 읽음 ·
     새 판정 기록 = 새 판정표(확정 + 보관소) 돌려줌 · 없음·실패 = None(그 상품 = 지금처럼 혼자 한 줄 · 다음 실행에서 다시)."""
     make = judge_ask_maker(opts, on_log)
     if make is None:
@@ -310,20 +310,27 @@ def names_hook(args: CTX.StatementArgs, opts: dict, on_log) -> Callable | None:
 
     def hook(srcs: list, results: list, judge: CM.ConsignorJudge) -> CM.ConsignorJudge | None:
         cands: dict = {}
+        kept: dict = {}                     # 보관소 AI 상품의 근거 원문(근거 지문 대조 · D-098 ①)
         for r in results:
-            cands.update((r["data"].get("_근거") or {}).get("상품명 판정 후보") or {})
-        if not cands:
+            ev = r["data"].get("_근거") or {}
+            cands.update(ev.get("상품명 판정 후보") or {})
+            kept.update(ev.get("상품명 AI 판정 근거") or {})
+        if not cands and not kept:
             return None
         aid = srcs[0]["aid"]
         fixed = judge.names if judge.names_fixed is None else judge.names_fixed
         try:
             if "store" not in held:
-                held["store"], held["ask"] = JNM.store_for(args.inputs, fixed), make()
+                held["store"] = JNM.store_for(args.inputs, fixed)
             names: dict = {}
             for s in srcs:
                 for k, v in CALC.product_names(s).items():
                     names.setdefault(k, v)
-            put = JNM.judge_account(held["store"], aid, judge.names.get(aid, []), cands, names, held["ask"], on_log)
+            if not JNM.todo(held["store"], aid, cands, names, kept)[0]:
+                return None
+            if "ask" not in held:
+                held["ask"] = make()
+            put = JNM.judge_account(held["store"], aid, judge.names.get(aid, []), cands, names, held["ask"], on_log, kept)
         except Exception as exc:  # noqa: BLE001 — 판정 단계 장애 = 그 계정 지금처럼(판정 없는 상품 = 혼자 한 줄) · 사유 로그
             on_log(f"  {JNM.TAG} ⚠ {aid} 상품이름 AI 판정 못 함 — {_why(exc)} · 판정 없는 상품 = 혼자 한 줄(다음 실행에서 다시)")
             return None

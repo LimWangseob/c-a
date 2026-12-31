@@ -1,14 +1,18 @@
 """판정표 공통 부품(D-501 ⑤ · T-234 단계 2) — 판정 보관소 · AI 판정기 · AI 답 검사기 · 재현율 측정.
 
 층(D-501 ②) = 확정(지금 판정 json · 소유자 확정 · 읽기만 · 전역 D-088) → 규칙(파이썬) → AI(앱 안 호출).
-- 확정 json 은 이 모듈이 절대 쓰지 않는다. 규칙·AI 판정은 같은 입력 폴더 `판정_자동\\<표 이름>.json` 에만 덧붙인다
-  (배포 입력 묶음에 없는 파일 = 업데이트가 덮지 않음 · 확정 json 에 이미 있는 키는 덧붙이지 않음 = 확정 잠금).
+- 확정 json 은 이 모듈이 절대 쓰지 않는다. 규칙·AI 판정은 보관소 `판정_자동\\<표 이름>.json` 에만 덧붙인다 — 자리 =
+  입력 폴더 옆(`output\\정산서\\판정_자동\\` · 입력·입력_셀독 공통) · 이식 시험·손 실행 도구는 `use_dir` 로 `{output}` 아래 ·
+  앱은 입력 폴더를 바꾸지 않음(전역 D-098 ① · R321) · 업데이트는 입력·입력_셀독에만 더하므로 안 덮음 · 확정 json 에 있는 키 = 덧붙이지 않음(확정 잠금).
+- 기록마다 근거 지문(그 줄을 정할 때 AI 에 물은 글·규칙에 쓴 글의 해시 · 전역 D-098 ① '같은 입력일 때만 다시 씀'):
+  판정기가 물을 것을 고를 때 지금 근거와 지문이 다르면(`stale`) 다시 판정 · 다시 판정 못 함 = 그 줄 지움(`drop_stale` · 옛 값 안 씀).
 - 줄마다 단계(확정·규칙·AI) 표시(D-501 ②).
 - AI = 2번 물어 같은 답일 때만 기록 · 다르면 '확인 필요'(기록 안 함 → 다음 실행에서 다시) · 호출 실패·답 꼴 틀림 =
   그날 판정 없음(기록 안 함 · 사유 로그 · 조용히 넘기지 않음 전역 D-049).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from dataclasses import dataclass, field
@@ -32,11 +36,34 @@ class Verdict:
         return f"[{self.stage}] {self.why}".strip()
 
 
+_DIR: Path | None = None
+
+
+def use_dir(path: Path | str | None) -> None:
+    """보관소 폴더를 정함(이식 시험·손 실행 도구 = 결과 `{output}` 아래 · None = 기본 = 입력 폴더 옆)."""
+    global _DIR
+    _DIR = Path(path) if path else None
+
+
+def auto_dir(inputs: Path | str) -> Path:
+    """보관소 폴더 = `use_dir` 로 정한 곳 · 없으면 입력 폴더 옆(`output\\정산서\\입력` → `output\\정산서\\판정_자동` · 전역 D-098 ①)."""
+    return _DIR if _DIR is not None else Path(inputs).parent / AUTO_DIR
+
+
+def has_store(inputs: Path | str, table: str) -> bool:
+    return (auto_dir(inputs) / f"{table}.json").is_file()
+
+
+def fingerprint(basis: str) -> str:
+    """근거 지문 = 근거 글(AI 에 물은 줄·규칙에 쓴 글)의 해시 12자."""
+    return hashlib.sha1(str(basis).encode("utf-8")).hexdigest()[:12]
+
+
 class JudgeStore:
-    """판정 보관소 — fixed = 확정 층 {키: 값}(읽기만) · 덧붙인 규칙·AI 판정 = `판정_자동\\<table>.json`."""
+    """판정 보관소 — folder = 입력 폴더(자리는 `auto_dir`) · fixed = 확정 층 {키: 값}(읽기만) · 덧붙인 규칙·AI 판정 = 줄마다 단계·근거 지문."""
 
     def __init__(self, folder: Path | str, table: str, fixed: dict | None = None, today: str | None = None):
-        self.path = Path(folder) / AUTO_DIR / f"{table}.json"
+        self.path = auto_dir(folder) / f"{table}.json"
         self.table = table
         self.fixed = dict(fixed or {})
         self.today = today or date.today().isoformat()
@@ -52,15 +79,26 @@ class JudgeStore:
         rec = self.auto.get(key)
         return Verdict(rec["단계"], rec["값"], rec.get("근거", "")) if rec else None
 
-    def put(self, key: str, v: Verdict) -> bool:
-        """규칙·AI 판정 덧붙임 · 확정 키·확정 단계·확인 필요는 넣지 않음(False)."""
+    def stale(self, key: str, basis: str) -> bool:
+        """보관소 줄이 있는데 근거 지문이 지금 근거와 다름(지문 없는 줄 포함) = 다시 판정할 것."""
+        rec = self.auto.get(key)
+        return rec is not None and rec.get("지문") != fingerprint(basis)
+
+    def put(self, key: str, v: Verdict, basis: str) -> bool:
+        """규칙·AI 판정 덧붙임(근거 지문과 함께) · 확정 키·확정 단계·확인 필요는 넣지 않음(False)."""
         if key in self.fixed or v.stage not in (RULE, AI) or v.value == CHECK:
             return False
         old = self.auto.get(key)
-        rec = {"단계": v.stage, "값": v.value, "근거": v.why, "날짜": self.today}
-        if old and {k: old.get(k) for k in ("단계", "값", "근거")} == {k: rec[k] for k in ("단계", "값", "근거")}:
+        rec = {"단계": v.stage, "값": v.value, "근거": v.why, "지문": fingerprint(basis), "날짜": self.today}
+        if old and {k: old.get(k) for k in ("단계", "값", "근거", "지문")} == {k: rec[k] for k in ("단계", "값", "근거", "지문")}:
             return False
         self.auto[key] = rec
+        self.dirty = True
+        return True
+
+    def drop(self, key: str) -> bool:
+        if self.auto.pop(key, None) is None:
+            return False
         self.dirty = True
         return True
 
@@ -68,12 +106,21 @@ class JudgeStore:
         if not self.dirty:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        body = {"_설명": f"D-501 규칙·AI 판정(확정 판정표 '{self.table}' 에 없는 것만 · 앱이 덧붙임 · 줄마다 단계)",
+        body = {"_설명": f"D-501 규칙·AI 판정(확정 판정표 '{self.table}' 에 없는 것만 · 앱이 덧붙임 · 줄마다 단계·근거 지문)",
                 "판정": dict(sorted(self.auto.items()))}
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(body, ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(tmp, self.path)
         self.dirty = False
+
+
+def drop_stale(store: JudgeStore, stale: dict[str, str], log: Callable[[str], None], tag: str) -> list[str]:
+    """stale {키: 지금 근거} 중 이번에 다시 판정 못 한 키(아직 지문 다름) = 보관소에서 지움(옛 값 안 씀 · 다음 실행에서 다시) → 지운 키."""
+    out = [k for k, b in stale.items() if store.stale(k, b) and store.drop(k)]
+    if out:
+        log(f"  {tag} 근거 바뀜 · 다시 판정 못 함 {len(out)}건 = 옛 판정 지움(안 씀 · 다음 실행에서 다시) {', '.join(out[:8])}"
+            f"{' …' if len(out) > 8 else ''}")
+    return out
 
 
 class AnswerError(ValueError):

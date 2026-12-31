@@ -54,7 +54,8 @@ def _store(tmp: Path) -> JC.JudgeStore:
 
 def test_rule_and_lock() -> None:
     with tempfile.TemporaryDirectory() as t:
-        tmp = Path(t)
+        tmp = Path(t) / "입력"
+        tmp.mkdir()
         store = _store(tmp)
         ev = JS.evidence(JS.SJ.history_rows(HIST_GRID).get(AID, []))
         assert [e[0] for e in ev] == ["H7", "H8"], ev
@@ -64,7 +65,7 @@ def test_rule_and_lock() -> None:
         assert got == {"101": SCOPE.HIST, "102": SCOPE.HIST}, got
         assert not calls, "규칙으로 다 정하면 AI 안 부름"
         assert JS.key(AID, "900") not in store.auto, "확정 키는 보관소에 안 씀"
-        rec = json.loads((tmp / JC.AUTO_DIR / f"{JS.TABLE}.json").read_text(encoding="utf-8"))["판정"]
+        rec = json.loads((JC.auto_dir(tmp) / f"{JS.TABLE}.json").read_text(encoding="utf-8"))["판정"]
         assert rec[JS.key(AID, "101")]["단계"] == JC.RULE and rec[JS.key(AID, "101")]["값"] == SCOPE.HIST
         merged = JS.merged(CONFIRMED, JS.store_for(tmp, CONFIRMED))
         assert merged[AID]["900"] == CONFIRMED[AID]["900"], "확정 줄 그대로"
@@ -76,7 +77,8 @@ def test_rule_and_lock() -> None:
 
 def test_ai_layers() -> None:
     with tempfile.TemporaryDirectory() as t:
-        tmp = Path(t)
+        tmp = Path(t) / "입력"
+        tmp.mkdir()
         store = _store(tmp)
         ev = JS.evidence(JS.SJ.history_rows(HIST_GRID).get(AID, []))
         targets = {"201": {"보냉 가방 BG001 대용량"}, "202": {"우산"}, "203": {"요가 매트 두꺼운"}, "204": {"전자기기"},
@@ -91,25 +93,34 @@ def test_ai_layers() -> None:
         assert got == {"201": SCOPE.HIST}, got
         auto = store.auto
         assert auto[JS.key(AID, "201")]["단계"] == JC.AI
-        assert auto[JS.key(AID, "202")]["값"] == JS.NONE and "지문" in auto[JS.key(AID, "202")]["근거"]
+        assert auto[JS.key(AID, "202")]["값"] == JS.NONE and auto[JS.key(AID, "202")]["지문"] == JC.fingerprint(
+            JS.basis(targets["202"], JS.fingerprint(ev)))                       # 근거 지문 = 묻는 줄 + 근거 줄 지문(R321)
         for pid in ("203", "204", "205"):
             assert JS.key(AID, pid) not in auto, pid     # 없는 근거 줄 · 확인 필요 · 2번 다름 = 기록 안 함
         fp = JS.fingerprint(ev)
         assert set(JS.pending(store, AID, targets, fp)) == {"203", "204", "205"}
         ev2 = ev + [("H10", SCOPE.HIST, "새 상품")]
         assert "202" in JS.pending(store, AID, targets, JS.fingerprint(ev2)), "근거 줄 바뀜 = '없음'도 다시 물음"
+        moved = {**targets, "201": {"보냉 가방 BG001 신형"}}            # 쿠팡 이름 바뀜(R321) = '관리'도 다시 판정
+        assert "201" in JS.pending(store, AID, moved, fp)
+        logs: list = []
+        JS.judge_account(store, AID, {"201": moved["201"]}, ev, lambda: None, logs.append)      # 다시 못 물음(키 없음)
+        assert JS.key(AID, "201") not in store.auto and any("근거 바뀜" in x for x in logs), logs
+        assert "201" not in JS.merged({}, store).get(AID, {}), "지운 줄 = '관리'로 안 읽음"
+        assert not (tmp / JC.AUTO_DIR).exists(), "입력 폴더 그대로"
     ok("AI = 남는 것만 · 2번 같음 · '관리'는 근거 줄 표시 확인 · '없음' 지문 기록 · 확인 필요·다름·없는 줄 = 기록 안 함")
 
 
 def test_ai_failure_no_record() -> None:
     with tempfile.TemporaryDirectory() as t:
-        tmp = Path(t)
+        tmp = Path(t) / "입력"
+        tmp.mkdir()
         store = _store(tmp)
         ev = JS.evidence(JS.SJ.history_rows(HIST_GRID).get(AID, []))
         logs: list = []
         got = JS.judge_account(store, AID, {"301": {"모자"}}, ev, lambda: None, logs.append)
         assert got == {} and not store.auto and any("키 없음" in x for x in logs), logs
-        assert not (tmp / JC.AUTO_DIR / f"{JS.TABLE}.json").exists()
+        assert not (JC.auto_dir(tmp) / f"{JS.TABLE}.json").exists()
     ok("키 없음·실패 = 기록 없음 · 사유 로그(그 상품 = 금액 밖 · 다음 실행에서 다시)")
 
 

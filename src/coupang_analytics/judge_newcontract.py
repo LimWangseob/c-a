@@ -112,11 +112,16 @@ def rule(row: Row, people: list[dict]) -> JC.Verdict | None:
     return JC.Verdict(JC.RULE, hits[0], f"대표자·사업자 이름 같음({row.person} · {row.company})")
 
 
+def question(r: Row) -> str:
+    """AI 에 묻는 줄 = 근거 지문의 근거 글."""
+    return f"계약자 '{r.person}' · 사업자 '{r.company}' · 계약일 {r.day}"
+
+
 def verdicts(store: JC.JudgeStore, rows: list[Row], people: list[dict]) -> tuple[dict, list[Row]]:
-    """({짝 키: Verdict}, AI 에 물을 행) — 확정 → 보관소(AI) → 규칙 순."""
+    """({짝 키: Verdict}, AI 에 물을 행) — 확정 → 보관소(AI · 근거 지문이 지금 행과 같을 때만 · D-098 ①) → 규칙 순."""
     got, pending = {}, []
     for r in rows:
-        v = store.get(r.key) or rule(r, people)
+        v = (None if store.stale(r.key, question(r)) else store.get(r.key)) or rule(r, people)
         if v is None:
             pending.append(r)
         else:
@@ -141,18 +146,20 @@ def judge(store: JC.JudgeStore, pending: list[Row], people: list[dict],
         log(f"  {TAG} 신규계약자현황 행 짝 판정 빈 곳 없음(보관소 AI {len(store.auto)})")
         return {}
     ids = {f"R{n}": r for n, r in enumerate(pending, 1)}
-    items = {i: f"계약자 '{r.person}' · 사업자 '{r.company}' · 계약일 {r.day}" for i, r in ids.items()}
+    items = {i: question(r) for i, r in ids.items()}
+    stale = {r.key: items[i] for i, r in ids.items() if r.key in store.auto}
     allowed = {p["계정ID"] for p in people if p.get("계정ID")} | {NONE}
     res = JC.ask_twice(make_ask(), system_text(people), items, allowed, log, TAG)
     got = {}
     for i, (v, why) in res.agreed.items():
         r = ids[i]
-        store.put(r.key, JC.Verdict(JC.AI, v, why))
+        store.put(r.key, JC.Verdict(JC.AI, v, why), items[i])
         got[r.key] = v
         log(f"  {TAG} [AI] {r.no}행 {r.person} · {r.company} = {v} — {why}")
     for i, why in res.differ.items():
         r = ids[i]
         log(f"  {TAG} 확인 필요 {r.no}행 {r.person} · {r.company} — {why}(기록 안 함 · 그 행 = 짝 없음 · 다음 실행에서 다시)")
+    JC.drop_stale(store, stale, log, TAG)
     store.save()
     return got
 

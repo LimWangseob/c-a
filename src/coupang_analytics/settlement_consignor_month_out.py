@@ -277,6 +277,8 @@ def evidence(st: MonthState, merged: dict, names: list) -> dict:
           "상품 등록상품ID": {n: merged[n] for n in names}}
     if st.missing:
         ev["상품명 판정 후보"] = st.missing
+    if st.ai_kept:
+        ev["상품명 AI 판정 근거"] = st.ai_kept
     if getattr(st, "expect", None):
         ev["예상값(T-121)"] = st.expect
     return ev

@@ -139,11 +139,12 @@ def judge_digital_ai(a: StatementArgs, make_ask: Callable, log: Callable[[str], 
     """배치 = 정산서 읽기 전에 1번 — 가전 요율인데 판정 빈 윙 등록상품(only = 그 계정만)을 AI 에(`judge_digital.judge`) →
     2번 같은 것만 보관소에(뒤 `load` 가 합쳐 읽어 '구분 모름'에서 빠짐) → {등록상품ID: 가전 bool}. 물을 것 없음 = 키·정산집계 안 읽음."""
     store, judged = digital_judged(a.inputs)
-    pending: dict = {}
+    cand: dict = {}                                      # 판정 없음 + 보관소 줄(근거 지문 대조 · D-098 ①)
     for p, f in settle_files(a.settle_dir):
         if f.channel == SF.CH_WING and (not a.only or SRC.aid_of(f.account) in a.only):
-            pending.update({pid: r for pid, r in RF.wing_rates(p) if r in DIGITAL_RATES and pid not in judged})
-    names = JD.product_names(SRC.read_stats(a.stats)["data"]) if pending else {}
+            cand.update({pid: r for pid, r in RF.wing_rates(p) if r in DIGITAL_RATES and (pid not in judged or pid in store.auto)})
+    names = JD.product_names(SRC.read_stats(a.stats)["data"]) if cand else {}
+    pending = {pid: r for pid, r in cand.items() if pid not in judged or store.stale(pid, JD.question(pid, r, names))}
     return JD.judge(store, judged, pending, names, make_ask, log)
 
 

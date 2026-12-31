@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import openpyxl  # noqa: E402
 
+from coupang_analytics import judge_core as JC  # noqa: E402
 from coupang_analytics import settlement_seldoc_groups as G  # noqa: E402
 from coupang_analytics import settlement_seldoc_source as SS  # noqa: E402
 from coupang_analytics import statement_jobs_seldoc as JOB  # noqa: E402
@@ -92,6 +93,7 @@ def main() -> None:
     ap.add_argument("--output", type=Path, required=True)
     args = ap.parse_args()
     inp, out = args.input, args.output
+    JC.use_dir(out / JC.AUTO_DIR)          # 판정 보관소 = 결과 쪽(입력 `{input}` 은 안 바꿈 · 전역 D-098 ①)
     with log.start("셀독 정산서", VERSION, out) as run:
         cfg = _settings(inp)
         draft = out / DRAFT

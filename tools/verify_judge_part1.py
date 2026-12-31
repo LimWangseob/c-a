@@ -1,7 +1,7 @@
 """판정표 1부 — 공통 부품(판정 보관소·AI 판정기·AI 답 검사기·재현율) + ① 본인차감 규칙(D-501 · T-234 단계 2).
 
 기대(원장 D-501 ①②④⑤ · 전역 D-088 · 통제 시작문 T-234):
-  보관소 = 확정 키는 확정 값 그대로·덧붙이지 않음 · 확정 json 파일 안 고침 · 규칙·AI 만 `판정_자동` 에 단계와 함께
+  보관소 = 확정 키는 확정 값 그대로·덧붙이지 않음 · 확정 json 파일 안 고침 · 규칙·AI 만 입력 폴더 밖 `판정_자동` 에 단계·근거 지문과 함께(입력 폴더 그대로 D-098 · R321)
   AI = 2번 같을 때만 기록 · 다르면 확인 필요(기록 안 함) · 호출 실패·답 꼴 틀림·키 없음 = 그날 판정 없음
   재현율 = 다름 0 이어야 '규칙 씀'
   본인차감 = 확정 판정표 항목은 경고·근거 줄 둘 다 없음 · 표에 없는 감지 항목 = 규칙 근거 줄([규칙]) · 경고 없음
@@ -29,16 +29,18 @@ def ok(msg: str) -> None:
 
 
 def test_store_lock() -> None:
-    with tempfile.TemporaryDirectory() as d:
-        fixed_p = Path(d) / "확정.json"
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td) / "입력"
+        d.mkdir()
+        fixed_p = d / "확정.json"
         fixed_p.write_text(json.dumps({"A": "대상"}, ensure_ascii=False), encoding="utf-8")
         before = hashlib.sha256(fixed_p.read_bytes()).hexdigest()
         s = JC.JudgeStore(d, "시험표", json.loads(fixed_p.read_text(encoding="utf-8")), today="2026-12-31")
         assert s.get("A").stage == JC.FIXED and s.get("A").value == "대상"
-        assert not s.put("A", JC.Verdict(JC.RULE, "제외", "규칙")), "확정 키 덧붙임"
-        assert not s.put("B", JC.Verdict(JC.FIXED, "대상")), "확정 단계는 앱이 못 씀"
-        assert not s.put("C", JC.Verdict(JC.AI, JC.CHECK)), "확인 필요는 기록 안 함"
-        assert s.put("B", JC.Verdict(JC.RULE, "제외", "낱말 규칙"))
+        assert not s.put("A", JC.Verdict(JC.RULE, "제외", "규칙"), "A"), "확정 키 덧붙임"
+        assert not s.put("B", JC.Verdict(JC.FIXED, "대상"), "B"), "확정 단계는 앱이 못 씀"
+        assert not s.put("C", JC.Verdict(JC.AI, JC.CHECK), "C"), "확인 필요는 기록 안 함"
+        assert s.put("B", JC.Verdict(JC.RULE, "제외", "낱말 규칙"), "B 근거")
         s.save()
         assert hashlib.sha256(fixed_p.read_bytes()).hexdigest() == before, "확정 json 바뀜"
         s2 = JC.JudgeStore(d, "시험표", {"A": "대상"})
@@ -47,7 +49,46 @@ def test_store_lock() -> None:
         # 나중에 확정 판정표에 생긴 키 = 덧붙인 판정은 무시(확정 우선)
         s3 = JC.JudgeStore(d, "시험표", {"A": "대상", "B": "대상"})
         assert s3.get("B").stage == JC.FIXED and s3.get("B").value == "대상"
-    ok("보관소 = 확정 잠금 · 확정 json 해시 그대로 · 규칙 판정만 단계와 함께 덧붙음 · 확정이 늘 우선")
+        assert s.path == Path(td) / JC.AUTO_DIR / "시험표.json" and sorted(p.name for p in d.iterdir()) == ["확정.json"], \
+            "보관소 = 입력 폴더 옆 · 입력 폴더엔 아무것도 안 생김(전역 D-098 ①)"
+    ok("보관소 = 확정 잠금 · 확정 json 해시 그대로 · 규칙 판정만 단계와 함께 덧붙음 · 확정이 늘 우선 · 입력 폴더 그대로")
+
+
+def test_store_place_and_basis() -> None:
+    """R321 · 전역 D-098 ① — 보관소 = 입력 폴더 밖(입력 폴더 옆 · use_dir 로 정한 곳) · 기록마다 근거 지문 · 근거 바뀜 = stale · 못 하면 지움."""
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td) / "입력"
+        d.mkdir()
+        (d / "확정.json").write_text("{}", encoding="utf-8")
+        before = {q.name: hashlib.sha256(q.read_bytes()).hexdigest() for q in d.rglob("*")}
+        s = JC.JudgeStore(d, "시험표", {})
+        assert s.put("K", JC.Verdict(JC.AI, "대상", "근거"), "상품명 '가' · 요율 7.8%")
+        s.save()
+        after = {q.name: hashlib.sha256(q.read_bytes()).hexdigest() for q in d.rglob("*")}
+        assert after == before and not (d / JC.AUTO_DIR).exists(), "입력 폴더에 파일 생김(재현 = 고치기 전 `입력\\판정_자동\\시험표.json`)"
+        assert s.path == Path(td) / JC.AUTO_DIR / "시험표.json" and s.path.is_file()
+        rec = json.loads(s.path.read_text(encoding="utf-8"))["판정"]["K"]
+        assert rec["지문"] == JC.fingerprint("상품명 '가' · 요율 7.8%"), rec
+        s2 = JC.JudgeStore(d, "시험표", {})
+        assert not s2.stale("K", "상품명 '가' · 요율 7.8%") and s2.stale("K", "상품명 '나' · 요율 7.8%")
+        assert not s2.stale("없는 키", "x"), "보관소에 없는 키 = stale 아님(판정 없음)"
+        logs: list[str] = []
+        assert JC.drop_stale(s2, {"K": "상품명 '가' · 요율 7.8%"}, logs.append, "[시험]") == [] and not logs, "근거 같음 = 그대로"
+        assert JC.drop_stale(s2, {"K": "상품명 '나' · 요율 7.8%"}, logs.append, "[시험]") == ["K"] and "근거 바뀜" in logs[0]
+        s2.save()
+        assert JC.JudgeStore(d, "시험표", {}).get("K") is None, "지운 줄 = 다음 실행에서 안 씀"
+        with tempfile.TemporaryDirectory() as od:
+            JC.use_dir(Path(od) / JC.AUTO_DIR)
+            try:
+                s3 = JC.JudgeStore(d, "시험표", {})
+                s3.put("Z", JC.Verdict(JC.AI, "대상", "근거"), "z")
+                s3.save()
+                assert s3.path == Path(od) / JC.AUTO_DIR / "시험표.json" and s3.path.is_file()
+            finally:
+                JC.use_dir(None)
+        assert JC.auto_dir(d) == Path(td) / JC.AUTO_DIR
+        assert {q.name: hashlib.sha256(q.read_bytes()).hexdigest() for q in d.rglob("*")} == before
+    ok("보관소 = 입력 폴더 밖(옆 · use_dir = 결과 쪽) · 입력 폴더 해시 그대로 · 기록마다 근거 지문 · 근거 바뀜 = 다시 판정 · 못 하면 지움")
 
 
 def _ask_seq(*answers):
@@ -108,6 +149,7 @@ def test_own_deduct() -> None:
 
 def main() -> int:
     test_store_lock()
+    test_store_place_and_basis()
     test_ask_twice()
     test_measure()
     test_own_deduct()
