@@ -34,6 +34,23 @@ def own_deduct(item: str) -> Verdict | None:
     return Verdict(RULE, hit[0], hit[1]) if hit else None
 
 
+# ② 셀독 계약유형(유형 판정표 `셀독_계약유형_판정.json` = 확정 · 지금 낱말 규칙 `settlement_seldoc_source.contract_kind` 밖 유형만)
+# 계약 DB 분류 칸(문서종류·계약유형(대))만 봄 — 계약서가 아닌 문서 · 판매 정산이 아닌 대분류 = 제외 · 그 밖 = 못 정함(→ AI).
+# '유통·제휴·운영위탁'·'제품공급(일반 OEM·납품)' 은 관리대상 계약이 있는 대분류라 규칙으로 제외하지 않음(재현율 조사 12-31).
+TYPE_NOT_SALES = ("주식·배당", "용역·콘텐츠·광고", "물품거래·증빙")
+TYPE_TARGET, TYPE_OUT = "대상", "제외"
+
+
+def contract_type(doc_kind: str, big: str) -> Verdict | None:
+    """계약 DB '문서종류'·'계약유형(대)' → 규칙 유형 판정(제외만 · 못 정함 = None)."""
+    d, b = str(doc_kind or "").strip(), str(big or "").strip()
+    if d and "계약서" not in d:
+        return Verdict(RULE, TYPE_OUT, f"문서종류 '{d}' = 계약서 아님(견적·명세·확인·부대합의 문서 · 정산서는 원계약으로)")
+    if b in TYPE_NOT_SALES:
+        return Verdict(RULE, TYPE_OUT, f"계약유형(대) '{b}' = 판매 정산 계약 아님")
+    return None
+
+
 def own_lines(judged: dict, watch: dict, where: str = "") -> tuple[list[str], list[str]]:
     """감지 금액 {항목: 원} → (확인 필요 줄, 규칙 판정 근거 줄). 확정 판정표(judged)에 있는 항목은 둘 다 아님."""
     check, notes = [], []

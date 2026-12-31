@@ -15,6 +15,8 @@ from pathlib import Path
 
 import openpyxl
 
+from coupang_analytics import judge_core as JC
+from coupang_analytics import judge_rules as JR
 from coupang_analytics.settlement_scope_judge import _norm
 from coupang_analytics.settlement_statement_context import MAP_CSV
 from coupang_analytics.settlement_statement_sheets import SHIP_LABEL
@@ -59,13 +61,20 @@ def contract_kind(kind: str) -> str:
 
 def target_kind(c: "Contract", types: dict | None = None) -> str:
     """DB '관리대상'(신규셀독 관리대상 계약) = 유형 글자와 관계없이 '대상'(D-398 · 소유자 '53건 전부') · 그 밖 = contract_kind ·
-    규칙 밖 = 유형 판정표(TYPES)가 있으면 그 판정('대상'|'제외'|'확인 필요')."""
+    규칙 밖 = D-501 층 순서: 유형 판정표 확정('대상'|'제외'|'확인 필요') → DB 분류 규칙(`judge_rules.contract_type`) →
+    AI 판정(types 줄 '단계' = AI · `statement_jobs_seldoc.judge_types_for` 가 합침) · 다 없으면 '규칙 밖'."""
     if c.managed:
         return "대상"
     kind = contract_kind(c.kind)
-    if kind == "규칙 밖" and types and str(c.kind).strip() in types:
-        return types[str(c.kind).strip()]["판정"]
-    return kind
+    if kind != "규칙 밖":
+        return kind
+    got = (types or {}).get(str(c.kind).strip())
+    if got and got.get("단계", JC.FIXED) == JC.FIXED:
+        return got["판정"]
+    rule = JR.contract_type(c.doc_kind, c.big)
+    if rule is not None:
+        return rule.value
+    return got["판정"] if got else kind
 
 
 def goal_total(amount: int, profit: int | None) -> int:
@@ -95,6 +104,10 @@ class Contract:
     company: str
     items: list = field(default_factory=list)       # [(품목명(원문), 단가|None, 수량|None)]
     managed: bool = False                           # DB '관리대상' 칸 = '관리대상'(D-398)
+    doc_kind: str = ""                              # DB '문서종류'(계약유형 규칙 D-501)
+    big: str = ""                                   # DB '계약유형(대)'(계약유형 규칙 D-501)
+    pay: str = ""                                   # DB '지급 구조'(계약유형 AI 질문 글)
+    basis: str = ""                                 # DB '수익 산정 방법(계약서 조항 요약, T-3)'(계약유형 AI 질문 글)
 
 
 def _num_or_none(v):
@@ -123,7 +136,9 @@ def load_contracts(db: Path) -> dict:
             out[doc] = Contract(doc, str(g("계약유형(소)") or ""), str(g("계약일(서명일)") or "")[:10], str(g("계약종료일") or "")[:10],
                                 _int(g("계약금액(원금)")), _num_or_none(g("수익금")), _num_or_none(g("수익률(%)")),
                                 str(g("문서제목(원문)") or ""), str(g("계약자 명칭") or ""), str(g("계약자 대표") or ""), str(g("회사측 명칭") or ""),
-                                managed=str(g("관리대상") or "").strip() == "관리대상")
+                                managed=str(g("관리대상") or "").strip() == "관리대상", doc_kind=str(g("문서종류") or ""),
+                                big=str(g("계약유형(대)") or ""), pay=str(g("지급 구조") or ""),
+                                basis=str(g("수익 산정 방법(계약서 조항 요약, T-3)") or ""))
     for r in irows:
         c = out.get(str(r[ih["문서ID"]] or ""))
         if c is not None:

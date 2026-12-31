@@ -31,7 +31,47 @@ def recall_own(inputs: Path) -> JC.Recall | None:
     return JC.measure(exp, decide)
 
 
-TABLES = {"본인차감": lambda a: recall_own(a.inputs)}
+def _seldoc(seldoc: Path):
+    from coupang_analytics import settlement_seldoc_source as SS
+    from coupang_analytics import statement_jobs_seldoc as JOB
+    return SS, SS.load_contracts(JOB.find_db(seldoc))
+
+
+def recall_types(seldoc: Path) -> JC.Recall | None:
+    """② 계약유형 — 확정 유형 36개(대상·제외·확인 필요) 기대 · 유형의 관리대상 아닌 계약마다 DB 분류 규칙 → 모두 같은 값일 때만 그 값."""
+    p = seldoc / "셀독_계약유형_판정.json"
+    if not p.is_file():
+        return None
+    SS, contracts = _seldoc(seldoc)
+    exp = {k.strip(): v["판정"] for k, v in json.loads(p.read_text(encoding="utf-8"))["유형"].items()}
+
+    def decide(t: str):
+        got = {(v.value if (v := JR.contract_type(c.doc_kind, c.big)) else None)
+               for c in contracts.values() if c.kind.strip() == t and not c.managed}
+        return got.pop() if len(got) == 1 else None
+    return JC.measure(exp, decide)
+
+
+def recall_types_contract(seldoc: Path) -> JC.Recall | None:
+    """② 계약유형 보조 — 계약 판정표가 '대상'으로 둔 계약(사람 확정)을 규칙이 '제외'로 뒤집지 않는지(관리대상·낱말 규칙 계약 = 규칙 안 닿음)."""
+    p = seldoc / "셀독_계약상품군_판정.json"
+    if not p.is_file():
+        return None
+    SS, contracts = _seldoc(seldoc)
+    judged = json.loads(p.read_text(encoding="utf-8"))["계약"]
+    exp = {d: "대상" for d, j in judged.items() if j.get("판정") == "대상" and d in contracts}
+
+    def decide(d: str):
+        c = contracts[d]
+        if c.managed or SS.contract_kind(c.kind) != "규칙 밖":
+            return None
+        v = JR.contract_type(c.doc_kind, c.big)
+        return v.value if v else None
+    return JC.measure(exp, decide)
+
+
+TABLES = {"본인차감": lambda a: recall_own(a.inputs), "계약유형": lambda a: recall_types(a.seldoc),
+          "계약유형(계약 판정표 대상)": lambda a: recall_types_contract(a.seldoc)}
 
 
 def main(argv: list[str] | None = None) -> int:
