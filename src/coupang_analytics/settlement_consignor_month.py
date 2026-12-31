@@ -15,6 +15,7 @@ import json
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from coupang_analytics import judge_names as JNM
 from coupang_analytics import settlement_ledger as SL
 from coupang_analytics import settlement_statement_account as AC
 from coupang_analytics import settlement_statement_source as SRC
@@ -38,6 +39,7 @@ class ConsignorJudge:
     names: dict = field(default_factory=dict)
     added_path: str = ""
     names_path: str = ""
+    names_fixed: dict | None = None      # 상품이름 확정 표 그대로(D-501 ⑤ 보관소 확정 잠금 키 · None = names 가 곧 확정)
 
 
 class JudgeMissing(FileNotFoundError):
@@ -57,12 +59,14 @@ def _table(p: Path | None, what: str) -> dict:
 
 
 def load_judge(inputs: Path | None = None, added: Path | None = None, names: Path | None = None) -> ConsignorJudge:
-    """판정표 경로 = 인자 → 없으면 입력 폴더(inputs)의 고정 이름. 파일이 없으면 JudgeMissing(시작 전 중단 · D-478)."""
+    """판정표 경로 = 인자 → 없으면 입력 폴더(inputs)의 고정 이름. 파일이 없으면 JudgeMissing(시작 전 중단 · D-478).
+    상품이름 = 확정 표 + 입력 폴더 보관소 `판정_자동\\상품이름.json` AI 판정(D-501 ⑤ · 확정에 없는 등록상품만 · 보관소 없음 = 확정 그대로)."""
     added = added or (inputs / ADDED_FILE if inputs else None)
     names = names or (inputs / NAMES_FILE if inputs else None)
     a = _table(added, "관리 상품 추가")
-    n = _table(names, "상품이름(상품명 묶기)")
-    return ConsignorJudge(added=a, names=n, added_path=str(added or ""), names_path=str(names or ""))
+    fixed = _table(names, "상품이름(상품명 묶기)")
+    n = JNM.with_store(fixed, inputs) if inputs is not None else fixed
+    return ConsignorJudge(added=a, names=n, added_path=str(added or ""), names_path=str(names or ""), names_fixed=fixed)
 
 
 def _file_rows(files: list) -> list:

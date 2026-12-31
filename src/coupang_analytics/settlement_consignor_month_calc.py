@@ -54,6 +54,17 @@ def month_end(m: str) -> date:
     return date(y + (mo == 12), mo % 12 + 1, 1) - timedelta(days=1)
 
 
+def product_names(d: dict) -> dict:
+    """{등록상품ID: 상품명} — 정산집계 '상품별 월별' 가장 늦은 달 이름 → 없으면 상품조회 이름(상품 줄 표시 · 상품이름 판정 AI 질문 · D-501 ⑤)."""
+    names = {}
+    for p in sorted(d["prows"], key=lambda r: str(r["월(매출인식)"])):
+        if p["상품명"]:
+            names[str(p["등록상품ID"])] = p["상품명"]
+    for pid, p in d["inventory"].items():
+        names.setdefault(str(pid), p["name"])
+    return names
+
+
 class MonthState:
     """계정 1개 × 판매 달 1개 계산 상태. src = `settlement_consignor_month.account_source()` 결과."""
 
@@ -110,13 +121,7 @@ class MonthState:
                 self.is_mv[v] = True
 
     def _names(self) -> dict:
-        names = {}
-        for p in sorted(self.d["prows"], key=lambda r: str(r["월(매출인식)"])):
-            if p["상품명"]:
-                names[str(p["등록상품ID"])] = p["상품명"]
-        for pid, p in self.d["inventory"].items():
-            names.setdefault(str(pid), p["name"])
-        return names
+        return product_names(self.d)
 
     # ── 공통 도구 ──
     def managed(self, pid: str) -> bool:

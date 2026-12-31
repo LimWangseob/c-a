@@ -21,14 +21,17 @@ import io
 import json
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
 from coupang_analytics import judge_core as JC
 from coupang_analytics import judge_digital as JD
+from coupang_analytics import judge_names as JNM
 from coupang_analytics import judge_newcontract as JN
 from coupang_analytics import settlement_consignor_gsheet as GS
 from coupang_analytics import settlement_consignor_month as CM
+from coupang_analytics import settlement_consignor_month_calc as CALC
 from coupang_analytics import settlement_statement_context as CTX
 from coupang_analytics import settlement_statement_contracts as CT
 from coupang_analytics import settlement_statement_source as SRC
@@ -83,11 +86,14 @@ def _sources(ctx, acct: str) -> list[dict]:
 
 
 def build_all(ctx, accts: list[str], month: str, judge: CM.ConsignorJudge, log=print,
-              empty: list | None = None) -> tuple[list[dict], list[tuple]]:
+              empty: list | None = None, names_ai: Callable | None = None) -> tuple[list[dict], list[tuple]]:
     """계정(계약 1장) × 판매 달 → ([{account, contract, month, data, failures}], [(계정ID, 달 또는 '', 사유)]) — 계약 장마다 기존 계산 1번.
     계정(또는 그 달) 하나의 예외 = 그 계정(달)만 실패 목록에 · 나머지는 계속(계정별 격리) ·
-    empty = 판매 달이 없어 월 자료 0개인 장 [(계정ID, 문서ID, 사유)](사유 없이 0개로 끝내지 않음 · T-231)."""
-    out, failed = [], []
+    empty = 판매 달이 없어 월 자료 0개인 장 [(계정ID, 문서ID, 사유)](사유 없이 0개로 끝내지 않음 · T-231) ·
+    names_ai = 상품이름 AI 판정(D-501 ⑤ · `names_hook`) — 계정의 월 자료에 '상품명 판정 후보'가 있으면 불러 새 판정이 기록되면
+    그 계정 월 자료만 새 판정표로 다시 만듦(기존 계산 결과 src 그대로 · 금액 같음 · 상품 줄 묶음만) · None = 안 물음(손 실행)."""
+    out: list = []
+    failed: list = []
     for acct in accts:
         try:
             srcs = _sources(ctx, acct)
@@ -95,8 +101,18 @@ def build_all(ctx, accts: list[str], month: str, judge: CM.ConsignorJudge, log=p
             failed.append((SRC.aid_of(acct), "", _why(exc)))
             log(f"❌ {SRC.aid_of(acct)} 위탁자정산서 못 만듦 — {_why(exc)}")
             continue
+        mark = (len(out), len(failed), len(empty) if empty is not None else 0)
         for src in srcs:
             _months(src, month, judge, out, failed, log, empty)
+        new = names_ai(srcs, out[mark[0]:], judge) if names_ai is not None and srcs else None
+        if new is not None:
+            judge = new
+            del out[mark[0]:], failed[mark[1]:]
+            if empty is not None:
+                del empty[mark[2]:]
+            log(f"  {JNM.TAG} {srcs[0]['aid']} 새 판정 기록 → 이 계정 위탁자정산서 다시 만듦(상품 줄 묶음만 바뀜)")
+            for src in srcs:
+                _months(src, month, judge, out, failed, log, empty)
     return out, failed
 
 
@@ -242,6 +258,38 @@ def judge_newcontract(args: CTX.StatementArgs, opts: dict, on_log) -> None:
         on_log(f"  {JN.TAG} ⚠ 신규계약자 짝 AI 판정 못 함 — {_why(exc)} · 짝 못 정한 행 = 계약일 안 씀(다음 실행에서 다시)")
 
 
+def names_hook(args: CTX.StatementArgs, opts: dict, on_log) -> Callable | None:
+    """상품이름 판정 AI(D-501 ⑤ · 켜는 조건 = 가전과 같음 · 손 실행 = None) → build_all 의 names_ai.
+    계정마다 월 자료 '상품명 판정 후보'(판정 없는 등록상품)만 물음 · 키 = 물을 상품이 처음 나올 때 1번 읽음 ·
+    새 판정 기록 = 새 판정표(확정 + 보관소) 돌려줌 · 없음·실패 = None(그 상품 = 지금처럼 혼자 한 줄 · 다음 실행에서 다시)."""
+    make = judge_ask_maker(opts, on_log)
+    if make is None:
+        return None
+    held: dict = {}
+
+    def hook(srcs: list, results: list, judge: CM.ConsignorJudge) -> CM.ConsignorJudge | None:
+        cands: dict = {}
+        for r in results:
+            cands.update((r["data"].get("_근거") or {}).get("상품명 판정 후보") or {})
+        if not cands:
+            return None
+        aid = srcs[0]["aid"]
+        fixed = judge.names if judge.names_fixed is None else judge.names_fixed
+        try:
+            if "store" not in held:
+                held["store"], held["ask"] = JNM.store_for(args.inputs, fixed), make()
+            names: dict = {}
+            for s in srcs:
+                for k, v in CALC.product_names(s).items():
+                    names.setdefault(k, v)
+            put = JNM.judge_account(held["store"], aid, judge.names.get(aid, []), cands, names, held["ask"], on_log)
+        except Exception as exc:  # noqa: BLE001 — 판정 단계 장애 = 그 계정 지금처럼(판정 없는 상품 = 혼자 한 줄) · 사유 로그
+            on_log(f"  {JNM.TAG} ⚠ {aid} 상품이름 AI 판정 못 함 — {_why(exc)} · 판정 없는 상품 = 혼자 한 줄(다음 실행에서 다시)")
+            return None
+        return replace(judge, names=JNM.merged(fixed, held["store"]), names_fixed=fixed) if put else None
+    return hook
+
+
 def input_record(args: CTX.StatementArgs) -> dict:
     """결과 폴더 `_입력.json` — 같은 입력으로 다시 돌릴 때 쓸 기준일·발행일·입력 경로(D-478)."""
     return {"기준일": args.basis, "발행일": args.issued, "정산집계": str(args.stats), "입력 폴더": str(args.inputs),
@@ -298,9 +346,10 @@ def _xlsx(args: CTX.StatementArgs, skip: tuple, on_log) -> tuple[dict | None, st
         w.flush()
 
 
-def _consignor(args: CTX.StatementArgs, skip: tuple, on_log, empty: list) -> tuple[list, list, dict, str | None]:
+def _consignor(args: CTX.StatementArgs, skip: tuple, on_log, empty: list,
+               names_ai: Callable | None = None) -> tuple[list, list, dict, str | None]:
     """(결과, 실패, {계정ID: 정산집계 계정 이름}, abort) — skip = 정산 받기 실패 계정 + 계약 종료 계정(옛 형식 '정산서 없음' · D-427) ·
-    empty = 판매 달 없는 장(build_all)."""
+    empty = 판매 달 없는 장(build_all) · names_ai = 상품이름 AI 판정(`names_hook` · D-501 ⑤)."""
     try:
         ctx = CTX.load(args)
         judge = CM.load_judge(inputs=args.inputs)
@@ -308,7 +357,7 @@ def _consignor(args: CTX.StatementArgs, skip: tuple, on_log, empty: list) -> tup
         return [], [], {}, f"위탁자정산서 공통 자료 못 읽음 — {_why(exc)}"
     on_log(CTX.cstart_line(ctx))
     accts = [a for a in ctx.accts if (not args.only or SRC.aid_of(a) in args.only) and SRC.aid_of(a) not in skip]
-    results, failed = build_all(ctx, accts, "", judge, log=on_log, empty=empty)
+    results, failed = build_all(ctx, accts, "", judge, log=on_log, empty=empty, names_ai=names_ai)
     return results, failed, {SRC.aid_of(a): a for a in ctx.accts}, None
 
 
@@ -406,7 +455,7 @@ def run_job(opts: dict, on_log: Callable[[str], None], *, client_for=None, read=
     ended = tuple(aid for aid, _why in st["none"])     # 계약 종료(D-427) = 옛 형식과 같은 판정 · 새 형식도 안 만듦(확인 필요 아님)
     pmap, made = str(args.out / CTX.MAP_CSV), list(st["made_ids"])       # 셀독 단계가 읽음(T-231)
     empty: list = []
-    results, failed, names, abort = _consignor(args, tuple(skip) + ended, on_log, empty)
+    results, failed, names, abort = _consignor(args, tuple(skip) + ended, on_log, empty, names_hook(args, opts, on_log))
     if abort:
         return _result([], [], st["files"], abort, accounts_dir=acc, people_map=pmap, made_accounts=made)
     folder = save(results, args.out, input_record(args))

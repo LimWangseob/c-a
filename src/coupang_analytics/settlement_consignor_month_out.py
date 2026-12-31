@@ -205,7 +205,12 @@ def _judge_tables(st: MonthState) -> list:
         j.append(f"관리 상품 추가(판정표 {st.judge.added_path}): {x['등록상품ID']} {st.names.get(str(x['등록상품ID']), '')} — {x['근거']}")
     for x in getattr(st, "name_used", []):
         if len(x["등록상품ID"]) > 1 or "확인 필요" in x["판정"]:
-            j.append(f"상품 이름 {x['판정']}(Claude 판정): '{x['표시 이름']}' = {', '.join(x['등록상품ID'])} — {x['근거']} (판정표 {st.judge.names_path})")
+            ai = x.get("AI 덧붙임") or {}
+            if x.get("단계") == "AI":          # D-501 ⑤ 앱 AI 판정(보관소 `판정_자동\\상품이름.json`)
+                j.append(f"상품 이름 {x['판정']}(앱 AI 판정 · D-501): '{x['표시 이름']}' = {', '.join(x['등록상품ID'])} — {x['근거']}")
+                continue
+            more = "".join(f" · {p} = 앱 AI 판정(D-501)으로 덧붙임 — {w}" for p, w in ai.items())
+            j.append(f"상품 이름 {x['판정']}(Claude 판정): '{x['표시 이름']}' = {', '.join(x['등록상품ID'])} — {x['근거']} (판정표 {st.judge.names_path}){more}")
     return j
 
 
