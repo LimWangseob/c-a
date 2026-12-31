@@ -1,0 +1,11 @@
+C:\Python314\Lib\site-packages\openpyxl\styles\stylesheet.py:237: UserWarning: Workbook contains no default style, apply openpyxl's default
+  warn("Workbook contains no default style, apply openpyxl's default")
+다시 읽음 — 읽기 코드 다름(ctx_1.pkl · coupang_analytics/judge_core.py, coupang_analytics/judge_digital.py, coupang_analytics/judge_newcontract.py, coupang_analytics/judge_source.py, coupang_analytics/settlement_contract_start.py …) / 읽기 코드 다름(ctx_2.pkl · coupang_analytics/judge_core.py, coupang_analytics/judge_digital.py, coupang_analytics/judge_newcontract.py, coupang_analytics/judge_source.py, coupang_analytics/settlement_contract_start.py …) / 읽기 코드 다름(ctx_3.pkl · coupang_analytics/judge_core.py, coupang_analytics/judge_digital.py, coupang_analytics/judge_newcontract.py, coupang_analytics/judge_rules.py, coupang_analytics/judge_source.py …) / 파이썬 판 다름(ctx_4.pkl · 3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]) / 읽기 코드 다름(ctx_5.pkl · coupang_analytics/settlement_seldoc_source.py)
+읽기 819.6s · 저장 ctx_6.pkl 173MB · 원래 파일 2950개 · 폴더 68개
+불러오기 2.3s
+계산 old 258.8s · 6건 · 오류 0
+불러오기 2.3s
+계산 new 434.7s · 44건 · 오류 0
+고정 표본 대조 2026-12-31 21:51:36 · 차이 0칸 · 실패 0
+✅ 고정 표본 통과
+exit=0

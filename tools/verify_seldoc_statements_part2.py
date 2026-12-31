@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from verify_seldoc_statements_common import (  # noqa: E402
     CONTRACTS, DOC_A, DOC_B1, DOC_B2, DOC_B3, DOC_ZS, INTERNAL, JUDGE, _assert_page, _batch_dir, _cells,
-    _contract, _find, _raises, _reasons, _right_of, _run, make_db, make_inputs)
+    _contract, _find, _raises, _reasons, _right_of, _run, _sheets, _v, make_db, make_inputs)
 
 import inspect
 import json
@@ -89,15 +89,16 @@ def test_decision_invest_note() -> None:
     judge["계약"][DOC_B1]["비고"] = "2026-06-19 조기 종료된 계약의 정산종료금액 26,000,000원을 이 계약 계약금에서 상계함"
     with tempfile.TemporaryDirectory() as d:
         res = JOB.run_job(_batch_dir(Path(d), judge), lambda _m: None)
-        assert res["abort"] is None and len(res["files"]) == 5, res
-        sheets = {openpyxl.load_workbook(f).active["F13"].value: openpyxl.load_workbook(f).active for f in res["files"]}
+        assert res["abort"] is None and len(res["files"]) == 2 and len(res["ok"]) == 5, res
+        sheets = {ws["F13"].value: ws for ws in _sheets(res["files"])}
         ws = sheets["2026-05-14"]                                                         # 투자형 = 카드 약정·지급 완료·지급율·남은 지급
         c = _cells(ws)
         assert (ws["A4"].value, ws["F4"].value, ws["K4"].value, ws["P4"].value) == ("약정 지급 총액", "지급 완료", "지급율", "남은 지급")
-        assert (ws["A5"].value, ws["F5"].value, ws["P5"].value) == (10_000_000, 8_000_000, 2_000_000) and abs(ws["K5"].value - .8) < 1e-12
-        assert ws["A8"].value == "지급율  80.0%" and "약정 지급 총액" in c.values() and "목표 정산 총액" not in c.values()
+        assert (_v(ws, "A5"), _v(ws, "F5"), _v(ws, "P5")) == (10_000_000, 8_000_000, 2_000_000) and abs(_v(ws, "K5") - .8) < 1e-12
+        assert _v(ws, "A8") == "지급율  80.0%" and "약정 지급 총액" in c.values() and "목표 정산 총액" not in c.values()
         assert _right_of(ws, _find(c, "정산 기준 실적", 12), "Q") == 4_000_000                 # 쿠팡 정산 요약은 그대로(따로 나란히)
-        _assert_page(openpyxl.load_workbook(res["files"][0]))
+        for f in res["files"]:
+            _assert_page(openpyxl.load_workbook(f))
         b1 = sheets["2026-03-27"]
         cb = _cells(b1)
         assert _right_of(b1, _find(cb, "비고"), "F") == judge["계약"][DOC_B1]["비고"] and b1["A4"].value == "목표 정산 총액"
@@ -147,21 +148,21 @@ def test_decision_invest_left_check() -> None:
     with tempfile.TemporaryDirectory() as d:
         opts = _batch_dir(Path(d), judge)
         res = JOB.run_job(opts, lambda _m: None)
-        assert res["abort"] is None and len(res["files"]) == 4 and f"ga1:{DOC_A}" not in res["ok"], res
-        assert all(openpyxl.load_workbook(f).active["F13"].value != "2026-05-14" for f in res["files"]), res["files"]
+        assert res["abort"] is None and len(res["files"]) == 1 and len(res["ok"]) == 4 and f"ga1:{DOC_A}" not in res["ok"], res
+        assert all(ws["F13"].value != "2026-05-14" for ws in _sheets(res["files"])), res["files"]
         for f in res["files"]:                                                    # 만든 정산서 어디에도 내부용 글자 없음
-            vals = [str(v) for v in _cells(openpyxl.load_workbook(f).active).values()]
+            vals = [str(v) for ws in openpyxl.load_workbook(f).worksheets for v in _cells(ws).values()]
             assert not any(w in v for v in vals for w in INTERNAL), (f, [v for v in vals if any(w in v for w in INTERNAL)])
         row = next(x for x in res["skipped"] if x["id"] == f"ga1:{DOC_A}")
         assert row["kind"] == "확인 필요" and why in row["사유"] and row["doc_id"] == DOC_A and len(res["skipped"]) == 1, res["skipped"]
         strict = JOB.run_job({**opts, "strict": True, "out": Path(d) / "o2"}, lambda _m: None)
         assert strict["abort"] and why in strict["abort"] and strict["files"] == [], strict
-    assert "left_check" not in inspect.signature(SH.write).parameters                # 시트에 사유 글자를 쓰는 길 자체가 없음
+    assert "left_check" not in inspect.signature(SH.draw).parameters                 # 시트에 사유 글자를 쓰는 길 자체가 없음
     judge["계약"][DOC_A].pop("남은지급확인")
     with tempfile.TemporaryDirectory() as d:                                       # 사유 없음 = 남은 지급 금액 그대로(예전과 같음)
         res = JOB.run_job(_batch_dir(Path(d), judge), lambda _m: None)
-        ws = next(openpyxl.load_workbook(f).active for f in res["files"] if openpyxl.load_workbook(f).active["F13"].value == "2026-05-14")
-        assert ws["P5"].value == 198_000 and res["skipped"] == [], res
+        ws = next(ws for ws in _sheets(res["files"]) if ws["F13"].value == "2026-05-14")
+        assert _v(ws, "P5") == 198_000 and res["skipped"] == [], res
     print("test_decision_invest_left_check OK")
 
 
@@ -211,7 +212,7 @@ def test_batch_contract() -> None:
         why = _reasons(res)
         assert "받기 실패" in why["da1"] and not any(x.startswith("da1") for x in res["ok"]), why
         assert len(res["files"]) == 1 and Path(res["files"][0]).parent == Path(bo["out"]), res      # ga1 한 장(위탁 결과 폴더에서)
-        assert len(solo["files"]) == 5 and solo["abort"] is None, solo                                # 실패 계정 없으면 5장(상품군도 배치 칸에서)
+        assert len(solo["files"]) == 2 and len(solo["ok"]) == 5 and solo["abort"] is None, solo      # 실패 계정 없으면 계약 5장 = 파일 2개(상품군도 배치 칸에서)
         for bad in ({"abort": "정산집계 없음"}, {"state": "중단", "out": str(opts["statements"])}, {},
                     {"state": "정상", "out": str(opts["statements"])}):        # 마지막 = 계정별 폴더 칸 없는 꼴 → 옛 자리 안 찾고 중단(D-470)
             got = JOB.run_job({**bo, "consignor": bad, "out": str(base / "o3")}, lambda _m: None)

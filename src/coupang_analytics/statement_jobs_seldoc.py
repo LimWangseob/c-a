@@ -1,6 +1,8 @@
 """셀독 정산서 배치 작업(D-399 레인 D · T-25 4단계) — 상품군 위탁정산서(groups) → 셀독 정산서(make) 를 한 번에.
 
-`run_job(opts, on_log) -> {"ok": [id], "skipped": [건너뜀], "files": [경로], "group_files": [경로], "abort": str|None}`
+`run_job(opts, on_log) -> {"ok": [id], "skipped": [건너뜀], "files": [경로], "sheets": [시트], "group_files": [경로], "abort": str|None}`
+- 파일 = 계약자(계정)마다 1개(D-492 · `settlement_seldoc_book`): 첫 시트 '전체 요약' + 계약마다 1장 양식 시트(진행 중 먼저·종료 뒤) ·
+  ok = 만든 계약(계정ID:문서ID) · files = 파일 · sheets = {"id", "file", "sheet", "state"}(계약마다 어느 파일 어느 시트인지).
 - 건너뜀 = {"id", "reason", "kind"(건너뜀|확인 필요), "aid", "doc_id", "product_id", "상품명", "금액", "사유"} — 로그를 읽지 않아도
   운용자가 알 수 있게(소유자 11-24 '확인필요는 로그를 분석해야 만 인식됨') · 관리대장에 없는 상품 등 = 상품 단위 줄(id = 계정ID:상품:등록상품ID).
 - 계약 종료 계정(D-427 · 관리기준 폴더 groups.managed_output 의 지금 결과 엑셀에 계정 없음) = 셀독 정산서 안 만들고 건너뜀·확인 필요 줄도
@@ -29,6 +31,7 @@ from __future__ import annotations
 import filecmp
 import shutil
 import traceback
+from collections import Counter
 from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
@@ -37,8 +40,8 @@ from coupang_analytics import judge_core as JC
 from coupang_analytics import judge_seldoc as JS
 from coupang_analytics import judge_seldoc_contracts as JSC
 from coupang_analytics import registry_snapshot as RS
+from coupang_analytics import settlement_seldoc_book as BK
 from coupang_analytics import settlement_seldoc_groups as G
-from coupang_analytics import settlement_seldoc_sheet as SH
 from coupang_analytics import settlement_seldoc_source as SS
 from coupang_analytics import settlement_statement_account as AC
 from coupang_analytics import settlement_statement_context as CTX
@@ -94,6 +97,7 @@ class _Result:
         self.ok: list[str] = []
         self.skipped: list[dict] = []
         self.files: list[str] = []
+        self.sheets: list[dict] = []          # 계약마다 {"id", "file", "sheet", "state"}(D-492 파일 1개 안 시트)
         self.group_files: list[str] = []
         self.blocked: list[str] = []          # 막는 사유(strict = 이게 있으면 아무것도 안 씀) — 원래 문장
 
@@ -116,7 +120,8 @@ class _Result:
             self.blocked.append(reason)
 
     def out(self, abort: str | None = None) -> dict:
-        return {"ok": self.ok, "skipped": self.skipped, "files": self.files, "group_files": self.group_files, "abort": abort}
+        return {"ok": self.ok, "skipped": self.skipped, "files": self.files, "sheets": self.sheets, "group_files": self.group_files,
+                "abort": abort}
 
 
 def _batch(opts: dict) -> dict:
@@ -234,31 +239,31 @@ def _perf(opts: dict, job, made: dict | None):
     return pf                   # 계약이 여럿인 계정의 쿠팡 별도 보상 = 위탁정산서 계약 장이 나눈 그 계약 몫 그대로(D-475)
 
 
-def file_name(job, basis: str, stamp: str) -> str:
-    """셀독정산서_{계약자}_{계약일 yymmdd}_{첫 품목}[외N]_{기준일}기준_{stamp}.xlsx (이름 규칙 그대로)."""
-    c = job.contract
-    first = safe_name(c.items[0][0])[:14] if c.items else "품목없음"
-    tag = f"{c.signed[2:].replace('-', '')}_{first}" + (f"외{len(c.items) - 1}" if len(c.items) > 1 else "")
-    who = safe_name(job.people[1] or job.people[0])
-    return f"셀독정산서_{who}_{tag}_{basis.replace('-', '')}기준_{stamp}.xlsx"
+def book_name(who: str, basis: str, stamp: str) -> str:
+    """셀독정산서_{계약자}_{기준일}기준_{stamp}.xlsx — 계약자(계정)마다 1개(D-492 ①)."""
+    return f"셀독정산서_{safe_name(who)}_{basis.replace('-', '')}기준_{stamp}.xlsx"
 
 
-def _names(ready: list, out: Path, basis: str, stamp: str, res: _Result) -> list:
-    """같은 이름이 되는 계약 = 모두 skipped(이름 규칙 그대로 · 어느 쪽이 그 이름인지 모름) · 이미 있는 파일 = skipped(덮지 않음)."""
+def _who(job) -> str:
+    return job.people[1] or job.people[0]
+
+
+def _books(ready: list, out: Path, basis: str, stamp: str, res: _Result) -> list:
+    """계정마다 파일 1개 → [(이름, 계정ID, [(Job, Perf)])] · 계약자 이름이 같은 계정이 둘 이상 = 이름에 _계정ID 붙임(겹침 없음) ·
+    이미 있는 파일 = 그 계정 계약 모두 skipped(덮지 않음)."""
     by: dict = {}
     for j, pf in ready:
-        by.setdefault(file_name(j, basis, stamp), []).append((j, pf))
+        by.setdefault(j.aid, []).append((j, pf))
+    whos = Counter(_who(g[0][0]) for g in by.values())
     keep = []
-    for name, group in by.items():
-        if len(group) > 1:
-            docs = ", ".join(j.contract.doc_id[:8] for j, _ in group)
+    for aid, group in by.items():
+        who = _who(group[0][0])
+        name = book_name(who if whos[who] == 1 else f"{who}_{aid}", basis, stamp)
+        if (out / name).exists():
             for j, _ in group:
-                res.skip(j.aid, j.contract.doc_id, f"{j.aid} 계약 {j.contract.doc_id} 셀독 정산서 이름이 계약 {len(group)}건({docs})과 같음 — {name}")
-        elif (out / name).exists():
-            j = group[0][0]
-            res.skip(j.aid, j.contract.doc_id, f"{j.aid} 계약 {j.contract.doc_id} 같은 이름 파일 있음(덮지 않음) — {out / name}")
-        else:
-            keep.append((name,) + group[0])
+                res.skip(aid, j.contract.doc_id, f"{aid} 계약 {j.contract.doc_id} 같은 이름 파일 있음(덮지 않음) — {out / name}")
+            continue
+        keep.append((name, aid, group))
     return keep
 
 
@@ -343,18 +348,25 @@ def _plan(opts: dict, people: dict, contracts: dict, judge: dict, res: _Result, 
     return jobs, held
 
 
-def _write(ready: list, out: Path, basis: str, issued: str, res: _Result, on_log) -> None:
-    for name, j, pf in ready:
+def _write(books: list, out: Path, basis: str, issued: str, res: _Result, on_log) -> None:
+    """계정마다 파일 1개(전체 요약 + 계약 시트 · 진행 중 먼저) · 로그 = 계약마다 한 줄(상태·목표·실적·도달율·남은 금액 → 파일 [시트])."""
+    for name, aid, group in books:
+        parts = BK.order([BK.Part(j.contract, pf, SS.state(j.contract, basis), j.note, j.paid if j.form == SS.INVEST else None)
+                          for j, pf in group])
+        p = out / name
         try:
-            p = SH.write(out / name, j.contract, pf, basis, issued, note=j.note, paid=j.paid if j.form == SS.INVEST else None)
+            sheets = BK.write(p, group[0][1].label, parts, basis, issued)
         except FileExistsError as exc:
-            res.skip(j.aid, j.contract.doc_id, f"{j.aid} 계약 {j.contract.doc_id} 같은 이름 파일 있음(덮지 않음) — {exc}")
+            for j, _ in group:
+                res.skip(aid, j.contract.doc_id, f"{aid} 계약 {j.contract.doc_id} 같은 이름 파일 있음(덮지 않음) — {exc}")
             continue
-        c = j.contract
-        target = SS.goal_total(c.amount, c.profit)
-        on_log(f"{j.aid} {c.doc_id[:8]} {c.signed} 목표 {target:,} · 실적 {pf.result:,} · 도달율 {SS.reach(pf.result, c.amount, c.profit):.1%}"
-               f" · 남은 {max(target - pf.result, 0):,} → {p}")
-        res.ok.append(_sid(j.aid, c.doc_id))
+        for part, sheet in zip(parts, sheets):
+            c, pf = part.contract, part.perf
+            target = SS.goal_total(c.amount, c.profit)
+            on_log(f"{aid} {c.doc_id[:8]} {c.signed} {part.state} 목표 {target:,} · 실적 {pf.result:,} · 도달율 {SS.reach(pf.result, c.amount, c.profit):.1%}"
+                   f" · 남은 {max(target - pf.result, 0):,} → {p} [{sheet}]")
+            res.ok.append(_sid(aid, c.doc_id))
+            res.sheets.append({"id": _sid(aid, c.doc_id), "file": str(p), "sheet": sheet, "state": part.state})
         res.files.append(str(p))
 
 
@@ -405,11 +417,11 @@ def run_job(opts: dict, on_log=print) -> dict:
         return s or res.out()
     out = Path(opts["out"])
     stamp = opts.get("stamp") or datetime.now().strftime("%y%m%d_%H%M%S")      # 이식 시험 = 입력이 정한 값(같은 입력 = 같은 이름)
-    ready = _names(_read_all(opts, jobs, made, res, on_log), out, basis, stamp, res)
+    ready = _books(_read_all(opts, jobs, made, res, on_log), out, basis, stamp, res)
     if (s := stop()) is not None:                                     # 모두 읽고 맞는지 본 뒤에만 파일을 씀
         return s
     _write(ready, out, basis, issued, res, on_log)
-    on_log(f"셀독 정산서 {len(res.files)}개 → {out} · 건너뜀 {len(res.skipped)}건")
+    on_log(f"셀독 정산서 파일 {len(res.files)}개(계약 {len(res.ok)}장) → {out} · 건너뜀 {len(res.skipped)}건")
     return res.out()
 
 

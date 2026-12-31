@@ -88,6 +88,14 @@ def reach(result: int, amount: int, profit: int | None) -> float:
     return result / total if total else 0.0
 
 
+ENDED, LIVE = "종료", "진행 중"
+
+
+def state(c: "Contract", basis: str) -> str:
+    """계약 상태(D-492 ②) = 계약종료일이 기준일 앞이면 '종료' · 종료일 없음·같은 날·뒤 = '진행 중'."""
+    return ENDED if c.end and c.end < basis else LIVE
+
+
 # ── 계약서 분석 DB ──
 @dataclass
 class Contract:
@@ -108,6 +116,7 @@ class Contract:
     big: str = ""                                   # DB '계약유형(대)'(계약유형 규칙 D-501)
     pay: str = ""                                   # DB '지급 구조'(계약유형 AI 질문 글)
     basis: str = ""                                 # DB '수익 산정 방법(계약서 조항 요약, T-3)'(계약유형 AI 질문 글)
+    amount_set: bool = True                         # DB '계약금액(원금)'에 숫자 있음 — 빈 계약 = 계약금액 칸이 품목 합계 수식(D-502)
 
 
 def _num_or_none(v):
@@ -138,7 +147,8 @@ def load_contracts(db: Path) -> dict:
                                 str(g("문서제목(원문)") or ""), str(g("계약자 명칭") or ""), str(g("계약자 대표") or ""), str(g("회사측 명칭") or ""),
                                 managed=str(g("관리대상") or "").strip() == "관리대상", doc_kind=str(g("문서종류") or ""),
                                 big=str(g("계약유형(대)") or ""), pay=str(g("지급 구조") or ""),
-                                basis=str(g("수익 산정 방법(계약서 조항 요약, T-3)") or ""))
+                                basis=str(g("수익 산정 방법(계약서 조항 요약, T-3)") or ""),
+                                amount_set=_num_or_none(g("계약금액(원금)")) is not None)
     for r in irows:
         c = out.get(str(r[ih["문서ID"]] or ""))
         if c is not None:

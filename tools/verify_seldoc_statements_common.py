@@ -163,23 +163,51 @@ def _right_of(ws, coord: str, col: str):
 
 
 def _assert_page(wb):
-    """1장 · A4 세로 1쪽 · 20열 × 4.6 · 내부용 글자 없음(D-221 ② · D-224)."""
-    assert wb.sheetnames == ["셀독 정산서"]
-    ws = wb.active
-    ps = ws.page_setup
-    assert (ps.orientation, str(ps.paperSize), ps.fitToWidth, ps.fitToHeight, ws.sheet_properties.pageSetUpPr.fitToPage) == (
-        "portrait", "9", 1, 1, True)
-    assert ws.print_area == f"'셀독 정산서'!$A$1:$T${ws.max_row}"
-    assert [ws.column_dimensions[chr(65 + i)].width for i in range(20)] == [4.6] * 20 and "A1:T1" in ws.merged_cells
-    assert not [v for v in _cells(ws).values() if isinstance(v, str) and any(w in v for w in INTERNAL)], "내부용 글자"
-    rs = list(ws.merged_cells.ranges)                                   # 병합이 겹치면 엑셀이 '읽을 수 없는 내용' 복구 창을 띄움
-    overlap = [(str(a), str(b)) for i, a in enumerate(rs) for b in rs[i + 1:]
-               if not (a.max_row < b.min_row or b.max_row < a.min_row or a.max_col < b.min_col or b.max_col < a.min_col)]
-    assert not overlap, overlap
-    return ws
+    """파일 = 첫 시트 '전체 요약' + 계약마다 1장(D-492) · 계약 시트 = A4 세로 1쪽 · 20열 × 4.6 · 내부용 글자 없음(D-221 ② · D-224)
+    → 첫 계약 시트."""
+    assert wb.sheetnames[0] == "전체 요약" and len(wb.sheetnames) >= 2, wb.sheetnames
+    assert not [v for v in _cells(wb.worksheets[0]).values() if isinstance(v, str) and any(w in v for w in INTERNAL)], "내부용 글자(요약)"
+    for ws in wb.worksheets[1:]:
+        ps = ws.page_setup
+        assert (ps.orientation, str(ps.paperSize), ps.fitToWidth, ps.fitToHeight, ws.sheet_properties.pageSetUpPr.fitToPage) == (
+            "portrait", "9", 1, 1, True)
+        assert ws.print_area.endswith(f"!$A$1:$T${ws.max_row}") and ws.title in ws.print_area, ws.print_area
+        assert [ws.column_dimensions[chr(65 + i)].width for i in range(20)] == [4.6] * 20 and "A1:T1" in ws.merged_cells
+        assert ws["A1"].value == "셀독 정산서"
+        assert not [v for v in _cells(ws).values() if isinstance(v, str) and any(w in v for w in INTERNAL)], "내부용 글자"
+        rs = list(ws.merged_cells.ranges)                               # 병합이 겹치면 엑셀이 '읽을 수 없는 내용' 복구 창을 띄움
+        overlap = [(str(a), str(b)) for i, a in enumerate(rs) for b in rs[i + 1:]
+                   if not (a.max_row < b.min_row or b.max_row < a.min_row or a.max_col < b.min_col or b.max_col < a.min_col)]
+        assert not overlap, overlap
+    return wb.worksheets[1]
 
 
-# ── 6. 입구(명령줄) — 계약 1건 = 1파일 · 판정표 없음/계약 못 찾음/상품군 정산서 없음 = 시작 전 중단 ──
+def _sheets(files) -> list:
+    """결과 파일들의 계약 시트(첫 시트 '전체 요약' 뺌 · D-492)."""
+    out = []
+    for f in files:
+        wb = openpyxl.load_workbook(f)
+        assert wb.sheetnames[0] == "전체 요약", wb.sheetnames
+        out += wb.worksheets[1:]
+    return out
+
+
+def _v(ws, cell: str):
+    """수식 칸 = 파이썬 재계산 값(verify_seldoc_formula · D-502) · 값 칸 = 그대로."""
+    from verify_seldoc_formula import Book
+    return Book(ws.parent).value(ws.title, cell)
+
+
+def _bar(ws) -> int:
+    """도달율 막대(9행) 보라 칸 수 = 조건부 서식 수식을 칸마다 계산."""
+    from verify_seldoc_formula import Book
+    rules = [r for cf in ws.conditional_formatting for r in cf.rules if str(cf.sqref) == "A9:T9"]
+    assert len(rules) == 1, rules
+    ev = Book(ws.parent)
+    return sum(1 for k in range(1, 21) if ev.formula(ws.title, rules[0].formula[0].replace("A9", f"{chr(64 + k)}9")))
+
+
+# ── 6. 입구(명령줄) — 계약자 1명 = 1파일(계약 1건 = 시트 1장) · 판정표 없음/계약 못 찾음/상품군 정산서 없음 = 시작 전 중단 ──
 def _run(argv) -> tuple[int, str]:
     import settlement_seldoc as T
     buf = io.StringIO()

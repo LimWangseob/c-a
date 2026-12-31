@@ -1,4 +1,4 @@
-"""셀독 정산서 만들기 — 입력 폴더 하나 → 셀독 정산서(계약 1건 = 파일 1개). 본체 = `statement_jobs_seldoc.run_job` make 단계(배치 D-399 와 같은 코드).
+"""셀독 정산서 만들기 — 입력 폴더 하나 → 셀독 정산서(계약자(계정)마다 파일 1개 = 전체 요약 + 계약 1건 시트 1장 · D-492). 본체 = `statement_jobs_seldoc.run_job` make 단계(배치 D-399 와 같은 코드).
 계산 없음: 숫자 = 위탁정산서 계약 1장 파일(D-225 ① · D-473). 이식 시험(`docs/port.toml`)과 손 실행이 같이 쓴다.
 
 입력 폴더:
@@ -9,7 +9,8 @@
   입력_셀독/     = 사업자_대응표.csv · 셀독_계약상품군_판정.json · 계약서_정밀분석_DB*.xlsx 1개
 막는 사유(판정 없음·DB 에 없는 계약·위탁정산서 없음·입력 파일 없음 등)가 하나라도 있으면 파일을 만들지 않고 이유를 알리고 멈춘다.
 결과는 '_검산전' 폴더에 먼저 쓰고, 검산이 모두 맞을 때만 결과 폴더로 옮긴다(틀린 결과를 완성본 자리에 두지 않음).
-검산(만든 파일을 다시 읽음): ① 만든 파일 = 대상 계약(빠짐·겹침 없음) ② 실적·입금 완료·예정·보류 = 그 계약 위탁정산서 값.
+검산(만든 파일을 다시 읽음): ① 만든 계약 시트 = 대상 계약(빠짐·겹침 없음) · 파일 = 계정마다 1개 · 첫 시트 = 전체 요약(계약 줄 수 = 시트 수)
+② 계약 시트 실적·입금 완료·예정·보류 = 그 계약 위탁정산서 값.
 
     python tools/seldoc_statements.py --input <입력 폴더> --output <결과 폴더>
 """
@@ -26,12 +27,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import openpyxl  # noqa: E402
 
 from coupang_analytics import judge_core as JC  # noqa: E402
+from coupang_analytics import settlement_seldoc_book as BK  # noqa: E402
 from coupang_analytics import settlement_seldoc_groups as G  # noqa: E402
 from coupang_analytics import settlement_seldoc_source as SS  # noqa: E402
 from coupang_analytics import statement_jobs_seldoc as JOB  # noqa: E402
 from coupang_analytics.core import log  # noqa: E402
 
-VERSION = "R303"
+VERSION = "R323"
 SETTINGS = "설정.json"
 DRAFT = "_검산전"
 SETTLE = ("입금 완료", "입금 예정", "보류")     # 셀독 정산서 '쿠팡 정산 요약' 칸 이름(settlement_seldoc_sheet) · 값 = 같은 줄 Q열
@@ -57,11 +59,11 @@ def _source(inp: Path, sid: str) -> Path:
     return found[0]
 
 
-def _made_values(path: Path) -> dict:
-    """만든 셀독 정산서에서 실적(F5)·정산 요약 칸(12행부터 · Q열)을 읽음."""
+def _made_values(path: Path, sheet: str) -> dict:
+    """만든 셀독 정산서 계약 시트에서 실적(F5)·정산 요약 칸(12행부터 · Q열)을 읽음."""
     wb = openpyxl.load_workbook(path)
     try:
-        ws = wb.active
+        ws = wb[sheet]
         out = {"실적": ws["F5"].value}
         for row in ws.iter_rows(min_row=12):
             for c in row:
@@ -72,19 +74,41 @@ def _made_values(path: Path) -> dict:
     return out
 
 
+def _book_shape(files: list[Path], sheets: list[dict]) -> list:
+    """파일마다 [첫 시트 이름, 요약 계약 줄 수, 계약 시트 수, 계정 수] 가 [전체 요약, n, n, 1] 이 아닌 파일."""
+    bad = []
+    for f in files:
+        mine = [s for s in sheets if Path(s["file"]) == f]
+        wb = openpyxl.load_workbook(f)
+        try:
+            names, ws = wb.sheetnames, wb.worksheets[0]
+            total = next((r for r in range(5, ws.max_row + 1) if str(ws.cell(r, 1).value or "").startswith("합계")), None)
+            rows = None if total is None else total - 5            # 요약 계약 줄 = 5행 ~ 합계 앞
+        finally:
+            wb.close()
+        got = [names[0], rows, len(names) - 1, len({s["id"].split(":", 1)[0] for s in mine})]
+        if got != [BK.SUMMARY, len(mine), len(mine), 1] or names[1:] != [s["sheet"] for s in mine]:
+            bad.append((f.name, got))
+    return bad
+
+
 def _checks(inp: Path, res: dict) -> list:
     """[(무엇, 본 값, 맞음)] — 만든 파일을 다시 읽어 위탁정산서와 대조."""
     files = [Path(f) for f in res["files"]]
-    same_count = len(files) == len(res["ok"]) == len(set(res["ok"])) and all(f.is_file() for f in files)
+    sheets = res["sheets"]
+    same_count = ([s["id"] for s in sheets] == res["ok"] and len(res["ok"]) == len(set(res["ok"])) and all(f.is_file() for f in files)
+                  and len(files) == len({sid.split(":", 1)[0] for sid in res["ok"]}))
     bad = []
-    for sid, f in zip(res["ok"], files):
-        pf = SS.read_statement(_source(inp, sid))
+    for s in sheets:
+        pf = SS.read_statement(_source(inp, s["id"]))
         want = {"실적": pf.result, "입금 완료": pf.done, "입금 예정": pf.due, "보류": pf.hold}
-        got = _made_values(f)
+        got = _made_values(Path(s["file"]), s["sheet"])
         if got != want:
-            bad.append((sid, got, want))
-    return [("만든 셀독 정산서 = 대상 계약(빠짐·겹침 없음)", f"계약 {len(res['ok'])}건 · 파일 {len(files)}개", same_count),
-            ("셀독 정산서 실적·입금 완료·예정·보류 = 그 계약 위탁정산서 값", f"{len(files)}장 대조 · 다름 {bad}", not bad)]
+            bad.append((s["id"], got, want))
+    shape = _book_shape(files, sheets)
+    return [("만든 셀독 정산서 = 대상 계약(빠짐·겹침 없음) · 파일 = 계정마다 1개", f"계약 {len(res['ok'])}건 · 파일 {len(files)}개", same_count),
+            ("파일 첫 시트 = 전체 요약(계약 줄 = 계약 시트)", f"{len(files)}개 · 다름 {shape}", not shape),
+            ("셀독 정산서 실적·입금 완료·예정·보류 = 그 계약 위탁정산서 값", f"{len(sheets)}장 대조 · 다름 {bad}", not bad)]
 
 
 def main() -> None:
@@ -111,8 +135,8 @@ def main() -> None:
         checks = _checks(inp, res)
         for what, seen, ok in checks:
             run.check(what, seen, ok)
-        for sid, f in zip(res["ok"], res["files"]):
-            run.done(sid, Path(f).name)
+        for s in res["sheets"]:
+            run.done(s["id"], f"{Path(s['file']).name} [{s['sheet']}]")
         if all(ok for _, _, ok in checks):
             for f in res["files"]:
                 shutil.move(f, out / Path(f).name)

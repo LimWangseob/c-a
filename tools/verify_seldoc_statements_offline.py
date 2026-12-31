@@ -9,6 +9,7 @@
 - 대상 계약(준비 문서 3절): '셀독 상품공급 OEM'·'보냉백 OEM 생산공급' = 대상 · 제로리스크·투자·위임 = 제외
 - D-397 ①(D-206 ③) 제로셀 계약 = 대상(유형 이름에 '제로셀' · 계정별 최종 = 판정표 · 판정 없으면 중단 = 빠뜨리지 않음)
 - D-155 서달원 = 계약별 상품군 · D-229 개별 판정 = 판정표 파일 · 판정표 없거나 계약 못 찾으면 시작 전 중단(fallback 금지)
+- D-502 입력 칸 → 품목 금액·합계 → 빈 계약금액 → 목표·도달율·남은 금액·막대·요약 수식 · D-492 계약자마다 파일 1개(전체 요약 + 계약 시트 · 진행 중 먼저)
 - D-399 배치(레인 D): 판정 없는 계약 = 그 계약만 건너뛰고 보고 · 입력 자체 없음만 중단 · 같은 이름 = 덮지 않음 · 입력 기본 = output\정산서\입력_셀독
 
     python tools/verify_seldoc_statements_offline.py
@@ -25,6 +26,8 @@ from verify_seldoc_statements_part2 import (  # noqa: E402
     test_decision_invest_note, test_decision_products_structured, test_decision_types,
     test_groups_judge_marks, test_t189_contract_ended_seldoc, test_t201_block_contract,
     test_t201_group_pending_sum, test_t201_inherit_same_listing, test_t231_batch_people_map)
+from verify_seldoc_statements_part3 import (  # noqa: E402
+    test_book_summary_order, test_input_chain_amount_fixed, test_input_chain_blank_amount)
 
 
 def main() -> int:
@@ -58,10 +61,13 @@ def main() -> int:
     test_t201_inherit_same_listing()
     test_t201_group_pending_sum()
     test_t201_block_contract()
-    print("✅ 셀독 정산서 시험 26종 통과(규칙·읽기·대상 계약·관리대상 계약·상품군·양식 1장·목표수익금·입구·칸 이름"
+    test_input_chain_blank_amount()
+    test_input_chain_amount_fixed()
+    test_book_summary_order()
+    print("✅ 셀독 정산서 시험 29종 통과(규칙·읽기·대상 계약·관리대상 계약·상품군·양식 1장·목표수익금·입구·칸 이름"
           "·배치 꼴·계약별 격리·상품군 격리·입력 없음 중단·이름 겹침·입력 준비·유형 판정·투자형 카드·비고·상품 단위 확인 필요"
           "·투자형 남은 지급 근거 없음 = 정산서 안 만듦·배치 꼴 그대로·판정 제외와 판정표 갱신 필요·계약 종료 계정 D-427"
-          "·같은 노출상품 판정 이어받기 D-444·묶음 합 = 계정(정산 예정분 확인 필요 판정 = 계정 전체)·관리대장 블록 계약금 → 계약 D-447)")
+          "·같은 노출상품 판정 이어받기 D-444·묶음 합 = 계정(정산 예정분 확인 필요 판정 = 계정 전체)·관리대장 블록 계약금 → 계약 D-447·입력 칸 수식 사슬 D-502 2종·계약자 파일 요약·순서 D-492)")
     return 0
 
 

@@ -1,20 +1,21 @@
-"""셀독 정산서 1장 그리기 — 견본 4차(D-224 · `셀독정산서_연다인_20261103기준_v4_261112_153302.xlsx`) 구성 그대로.
+"""셀독 정산서 1장(계약 1건 = 시트 1장) 그리기 — 견본 4차(D-224 · `셀독정산서_연다인_20261103기준_v4_261112_153302.xlsx`) 구성 그대로.
 
 20열 × 폭 4.6 · A4 세로 1쪽(가로·세로 1쪽 맞춤) · 제목 → 카드 4개 → 도달율 막대 → 계약 내용 → 쿠팡 판매 요약(왼쪽)·쿠팡 정산 요약(오른쪽)
 따로 나란히(D-218) → 상품별 → '세부는 위탁정산서' 한 줄. 내부용 글자(출처·확인 필요·D번호) 없음(D-221 ②).
 4차와 다른 칸(자료가 위탁정산서뿐이라 바꿈 · D-225): 월별 '수량' 칸 → '정산'(끝남·정산 중) · 판매수량 = 정산 끝난 판매 수량 ·
 품목·월·상품 줄 수 = 자료 줄 수(아래 줄이 그만큼 밀림) · 계약 = DB 문서 제목 + 계약자·회사 명칭.
+수식 사슬(D-502): 입력 칸(단가·수량) → 품목 금액·합계 → (계약금액이 빈 계약만) 계약금액 → 목표 정산 총액 → 카드(목표·도달율·남은 금액)
+·도달율 글·막대(조건부 서식)·'실적 / 목표' 글. 계약금액이 있는 계약 = 계약서 금액 그대로(D-497 ③) · 실적 = 위탁정산서 값.
+파일 묶음(계약자마다 파일 1개 + 전체 요약 · D-492) = `settlement_seldoc_book`.
 """
 from __future__ import annotations
 
 import math
-from pathlib import Path
 
-import openpyxl
 from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from coupang_analytics.settlement_seldoc_source import Contract, Perf, goal_total, reach
+from coupang_analytics.settlement_seldoc_source import Contract, Perf
 
 SHEET = "셀독 정산서"
 PURPLE, GRAY, BLACK, LIGHT, LINE = "5B3FA0", "595959", "000000", "EDE7F6", "D0C8E6"
@@ -54,25 +55,29 @@ def put(ws, r: int, c1: int, c2: int, v=None, *, size=10, bold=False, color=BLAC
     return x
 
 
-def _head(ws, c: Contract, pf: Perf, basis: str, issued: str, paid: int | None = None) -> None:
+REFS = {"goal": "A5", "result": "F5", "rate": "K5", "left": "P5"}     # 카드 칸(전체 요약 시트가 가리킴 · D-492)
+
+
+def _head(ws, pf: Perf, basis: str, issued: str, goal: str, paid: int | None = None) -> None:
+    """카드 4개·도달율 글·막대·'실적 / 목표' 글 — 목표 = 계약 내용의 목표 정산 총액 칸(goal) 수식 · 실적 = 위탁정산서 값(투자형 = 지급 완료)
+    · 도달율·남은 금액 = 수식(D-502 · 계산 = reach·goal_total 과 같은 식)."""
     put(ws, 1, 1, 20, SHEET, size=20, bold=True, color=PURPLE)
     put(ws, 2, 1, 20, f"계약자  {pf.label}     기준일  {basis}     발행일  {issued}", color=GRAY)
-    target = goal_total(c.amount, c.profit)
-    result = pf.result if paid is None else paid
-    rate = reach(result, c.amount, c.profit)
-    vals = (target, result, rate, max(target - result, 0))
+    g, f, k5 = REFS["goal"], REFS["result"], REFS["rate"]
+    vals = (f"={goal}", pf.result if paid is None else paid, f"=IF({g}=0,0,{f}/{g})", f"=MAX({g}-{f},0)")
     cards, word = (CARDS, "목표 도달율") if paid is None else (CARDS_INVEST, "지급율")
     for k, ((title, note, color, fmt), v) in enumerate(zip(cards, vals)):
         c1 = 1 + 5 * k
         put(ws, 4, c1, c1 + 4, title, size=9, bold=True, color=GRAY, fill=LIGHT, align="center", border=CARD)
         put(ws, 5, c1, c1 + 4, v, size=16, bold=True, color=color, fill=LIGHT, fmt=fmt, align="center", border=CARD)
         put(ws, 6, c1, c1 + 4, note, size=8, color=GRAY, fill=LIGHT, align="center", border=CARD)
-    put(ws, 8, 1, 20, f"{word}  {rate:.1%}", size=11, bold=True)
-    filled = min(BAR, max(0, round(rate * BAR)))
-    for k in range(1, BAR + 1):
-        ws.cell(9, k).fill = PatternFill("solid", fgColor=PURPLE if k <= filled else LIGHT)
+    put(ws, 8, 1, 20, f'="{word}  "&TEXT({k5},"0.0%")', size=11, bold=True)
+    for k in range(1, BAR + 1):                                         # 막대 = 칸 k 가 ROUND(도달율 × 20) 이하면 보라(조건부 서식 · 입력하면 따라 바뀜)
+        ws.cell(9, k).fill = PatternFill("solid", fgColor=LIGHT)
+    ws.conditional_formatting.add(f"A9:{chr(64 + BAR)}9", FormulaRule(formula=[f"ROUND(${k5[0]}${k5[1:]}*{BAR},0)>=COLUMN(A9)"],
+                                                                     fill=PatternFill("solid", start_color=PURPLE, end_color=PURPLE)))
     put(ws, 10, 1, 5, "0", size=8, color=GRAY)
-    put(ws, 10, 6, 15, f"{result:,}원 / {target:,}원", size=8, color=GRAY, align="center")
+    put(ws, 10, 6, 15, f'=TEXT({f},"#,##0")&"원 / "&TEXT({g},"#,##0")&"원"', size=8, color=GRAY, align="center")
     put(ws, 10, 16, 20, "100%", size=8, color=GRAY, align="right")
     for r, h in ((1, 34), (4, 18), (5, 30), (6, 16), (9, 20)):
         ws.row_dimensions[r].height = h
@@ -124,7 +129,12 @@ def _goal_text(c: Contract) -> str:
     return f"{rate}  ·  " + (f"{c.profit:,}원" if c.profit is not None else "없음")
 
 
-def _contract(ws, r: int, c: Contract, note: str = "", invest: bool = False) -> int:
+def _num(v):
+    return int(v) if isinstance(v, float) and v.is_integer() else v
+
+
+def _contract(ws, r: int, c: Contract, note: str = "", invest: bool = False) -> tuple[int, str]:
+    """계약 내용 → (다음 행, 목표 정산 총액 칸). 계약금액 = 계약서 금액(D-491 ③ · D-497 ③) · DB 에 계약금액이 빈 계약만 품목 합계 수식(D-502)."""
     _section(ws, r, 1, 20, "계약 내용")
     r = _row(ws, r + 1, "계약 체결일", c.signed or "없음")
     r = _row(ws, r, "계약", f"{c.title or '없음'} (계약자 {c.party or c.rep or '없음'} · 회사 {c.company or '없음'})")
@@ -133,10 +143,14 @@ def _contract(ws, r: int, c: Contract, note: str = "", invest: bool = False) -> 
         ws.row_dimensions[r].height = _name_height(note, per_line=40)
         r = _row(ws, r, "비고", note)
     r, _ = item_table(ws, r, c.items)
-    r = _row(ws, r, "계약금액", c.amount, fmt=WON_VAT)                    # 계약금액 = 늘 계약서 금액(소유자 12-30 · 품목 합계로 안 바꿈)
+    total = f"P{r - 1}"                                                 # 품목 합계 칸(item_table 끝 줄)
+    amount = c.amount if c.amount_set else f"=IF(ISNUMBER({total}),{total},0)"
+    at = r
+    r = _row(ws, r, "계약금액", amount, fmt=WON_VAT)                      # 계약금액 = 늘 계약서 금액(소유자 12-30 · 품목 합계로 안 바꿈)
     r = _row(ws, r, "약정 수익률 · 수익금" if invest else "목표수익률 · 목표수익금", _goal_text(c))
-    return _row(ws, r, "약정 지급 총액" if invest else "목표 정산 총액", goal_total(c.amount, c.profit),
-                fmt=WON_INVEST if invest else WON_GOAL, bold=True)
+    goal = f"F{r}"                                                      # 목표 정산 총액 = 계약금액 + 목표수익금(빈 칸 = 0 · goal_total 과 같은 식)
+    return _row(ws, r, "약정 지급 총액" if invest else "목표 정산 총액", f"=F{at}+{_num(c.profit or 0)}",
+                fmt=WON_INVEST if invest else WON_GOAL, bold=True), goal
 
 
 def _month_label(ym: str, basis: str) -> str:
@@ -216,21 +230,14 @@ def _page(ws, last: int) -> None:
     ws.sheet_view.showGridLines = False
 
 
-def write(path: Path, c: Contract, pf: Perf, basis: str, issued: str, note: str = "", paid: int | None = None) -> Path:
-    """계약 1건 = 셀독 정산서 1장(새 파일 · 있으면 덮어쓰지 않고 FileExistsError) · note = 비고 줄 · paid = 투자형 지급 완료(카드 바뀜)."""
-    if path.exists():
-        raise FileExistsError(path)
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = SHEET
+def draw(ws, c: Contract, pf: Perf, basis: str, issued: str, note: str = "", paid: int | None = None) -> dict:
+    """계약 1건 = 시트 1장(ws 에 그림) · note = 비고 줄 · paid = 투자형 지급 완료(카드 바뀜) → 칸 위치 {goal·result·rate·left·amount}."""
     for k in range(20):
         ws.column_dimensions[chr(65 + k)].width = 4.6
-    _head(ws, c, pf, basis, issued, paid)
-    r = _contract(ws, 12, c, note, paid is not None) + 1
-    r = max(_sales(ws, r, pf, basis), _settle(ws, r, pf)) + 1
+    r, goal = _contract(ws, 12, c, note, paid is not None)
+    _head(ws, pf, basis, issued, goal, paid)
+    r = max(_sales(ws, r + 1, pf, basis), _settle(ws, r + 1, pf)) + 1
     r = _products(ws, r, pf) + 1
     put(ws, r, 1, 20, FOOT, size=9, color=GRAY, align="center")
     _page(ws, r)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    wb.save(path)
-    return path
+    return {**REFS, "amount": f"F{int(goal[1:]) - 2}"}

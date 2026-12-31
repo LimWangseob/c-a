@@ -1,12 +1,12 @@
-"""셀독 정산서 검증 — test_rules ~ test_batch_names (14개).
+"""셀독 정산서 검증 — test_rules ~ test_batch_names (14개) · 결과 = 계약자마다 파일 1개(전체 요약 + 계약 시트 · D-492).
 
 verify_seldoc_statements_offline.py 에서 분리(800줄 상한 D-068 · 행동 불변). 실행은 verify_seldoc_statements_offline.py 하나로 한다(게이트 목록도 그 파일).
 """
 from __future__ import annotations
 
 from verify_seldoc_statements_common import (  # noqa: E402
-    CONTRACTS, DOC_A, DOC_B1, DOC_B2, DOC_B3, DOC_Z, DOC_ZS, HEAD, JUDGE, _assert_page, _batch_dir, _cells,
-    _contract, _find, _raises, _reasons, _right_of, _run, make_db, make_inputs, make_statement)
+    CONTRACTS, DOC_A, DOC_B1, DOC_B2, DOC_B3, DOC_Z, DOC_ZS, HEAD, JUDGE, _assert_page, _bar, _batch_dir, _cells,
+    _contract, _find, _raises, _reasons, _right_of, _run, _sheets, _v, make_db, make_inputs, make_statement)
 
 import inspect
 import json
@@ -132,8 +132,15 @@ def test_groups() -> None:
     print("test_groups OK")
 
 
+def _one(path: Path, c, pf, basis: str = "2026-11-03"):
+    """계약 1건 파일(전체 요약 + 시트 1장 · D-492) → 계약 시트."""
+    from coupang_analytics import settlement_seldoc_book as BK
+    from coupang_analytics import settlement_seldoc_source as SS
+    BK.write(path, pf.label, [BK.Part(c, pf, SS.state(c, basis))], basis, "2026-11-12")
+    return openpyxl.load_workbook(path)
+
+
 def test_sheet() -> None:
-    from coupang_analytics import settlement_seldoc_sheet as SH
     from coupang_analytics import settlement_seldoc_source as SS
     with tempfile.TemporaryDirectory() as d:
         db = SS.load_contracts(make_db(Path(d) / "db.xlsx"))
@@ -141,14 +148,13 @@ def test_sheet() -> None:
                                               extras=[("쿠팡 화재 보상금", 2_000_000)],
                                               months=[("2026-06", 4_000_000, "끝남"), ("2026-10", 1_000_000, "정산 중(일부 비율 배분)")],
                                               prods=[("보냉백 YG1", 300, 2_000_000), ("보냉백 BG1", 100, 1_000_000)]))
-        out = SH.write(Path(d) / "o.xlsx", db[DOC_A], pf, "2026-11-03", "2026-11-12")
-        ws = _assert_page(openpyxl.load_workbook(out))
+        ws = _assert_page(_one(Path(d) / "o.xlsx", db[DOC_A], pf))
         c = _cells(ws)
         result = 3_000_000 + 1_000_000 + 500_000 + 2_000_000
-        assert (ws["A5"].value, ws["F5"].value, ws["P5"].value) == (10_000_000, result, 10_000_000 - result)
-        assert abs(ws["K5"].value - result / 10_000_000) < 1e-12                          # 분모 = 계약금액(수익금 빈 칸)
+        assert (_v(ws, "A5"), _v(ws, "F5"), _v(ws, "P5")) == (10_000_000, result, 10_000_000 - result)
+        assert abs(_v(ws, "K5") - result / 10_000_000) < 1e-12                            # 분모 = 계약금액(수익금 빈 칸)
         assert "없음" in str(_right_of(ws, _find(c, "목표수익률 · 목표수익금"), "F"))
-        assert _right_of(ws, _find(c, "목표 정산 총액", 12), "F") == 10_000_000
+        assert _v(ws, "F" + str(ws[_find(c, "목표 정산 총액", 12)].row)) == 10_000_000
         # 판매 요약(왼쪽)과 정산 요약(오른쪽) 따로 — 판매금액은 실적에 더하지 않음
         assert ws["A" + str(ws[_find(c, "쿠팡 판매 요약")].row)].value == "쿠팡 판매 요약"
         assert _find(c, "쿠팡 정산 요약").startswith("L")
@@ -159,23 +165,22 @@ def test_sheet() -> None:
         settle = {k: _right_of(ws, _find(c, k, 12), "Q") for k in ("입금 완료", "입금 예정", "보류", "정산 기준 실적")}
         assert settle == {"입금 완료": 3_000_000, "입금 예정": 1_000_000, "보류": 500_000, "정산 기준 실적": result}, settle
         assert _right_of(ws, _find(c, "보상 (쿠팡 화재 보상금)"), "Q") == 2_000_000
-        bar = [ws.cell(9, k).fill.fgColor.rgb for k in range(1, 21)]
-        assert bar.count(bar[0]) == round(result / 10_000_000 * 20) and bar[0] != bar[-1]   # 도달율 막대 = 20칸 중 비율만큼
+        assert _bar(ws) == round(result / 10_000_000 * 20) == 13                           # 도달율 막대 = 20칸 중 비율만큼(0.65 × 20)
+        assert _v(ws, "A8") == "목표 도달율  65.0%" and _v(ws, "F10") == f"{result:,}원 / 10,000,000원"
     print("test_sheet OK")
 
 
 def test_sheet_goal() -> None:
     """목표수익금이 있는 계약 = 분모 계약금액 + 수익금 · 실적 0 · 막대 0칸."""
-    from coupang_analytics import settlement_seldoc_sheet as SH
     from coupang_analytics import settlement_seldoc_source as SS
     with tempfile.TemporaryDirectory() as d:
         db = SS.load_contracts(make_db(Path(d) / "db.xlsx"))
         empty = SS.Perf(label="x", aid="da1", period="", done=0, due=0, hold=0, total=0, extras=[], months=[], products=[])
-        ws2 = openpyxl.load_workbook(SH.write(Path(d) / "o2.xlsx", db[DOC_B2], empty, "2026-11-03", "2026-11-12")).active
-        assert (ws2["A5"].value, ws2["F5"].value, ws2["K5"].value, ws2["P5"].value) == (18_000_000, 0, 0, 18_000_000)
+        ws2 = _one(Path(d) / "o2.xlsx", db[DOC_B2], empty).worksheets[1]
+        assert (_v(ws2, "A5"), _v(ws2, "F5"), _v(ws2, "K5"), _v(ws2, "P5")) == (18_000_000, 0, 0, 18_000_000)
         c2 = _cells(ws2)
         assert _right_of(ws2, _find(c2, "목표수익률 · 목표수익금"), "F") == "12.5%  ·  2,000,000원"
-        assert len({ws2.cell(9, k).fill.fgColor.rgb for k in range(1, 21)}) == 1
+        assert _bar(ws2) == 0
     print("test_sheet_goal OK")
 
 
@@ -206,11 +211,8 @@ def test_cli() -> None:
         code, log = _run(argv + ["--seldoc-inputs", str(inp)])
         assert code == 0, log
         files = sorted(out.glob("셀독정산서_*_20261103기준_*.xlsx"))
-        assert len(files) == 5, files                                                    # 계약 1건 = 1파일(제로셀 포함 D-397)
-        got = {}
-        for f in files:
-            ws = openpyxl.load_workbook(f).active
-            got[ws["F13"].value] = ws["F5"].value
+        assert len(files) == 2, files                                                    # 계약자 1명 = 1파일(D-492) · 계약 5건(제로셀 포함 D-397)
+        got = _dates(files)
         assert got == {"2026-05-14": 4_000_000, "2026-01-09": 700_000, "2026-03-27": 1_000_000, "2026-06-09": 2_000_000,
                        "2026-05-21": 0}, got
         bad = json.loads(json.dumps(JUDGE))
@@ -232,7 +234,8 @@ def test_labels_match_book() -> None:
 
 
 def _dates(files) -> dict:
-    return {openpyxl.load_workbook(f).active["F13"].value: openpyxl.load_workbook(f).active["F5"].value for f in files}
+    """계약 시트마다 {계약 체결일(F13): 실적(F5)}."""
+    return {ws["F13"].value: ws["F5"].value for ws in _sheets(files)}
 
 
 def test_batch_shape() -> None:
@@ -245,12 +248,13 @@ def test_batch_shape() -> None:
         assert {"ok", "skipped", "files", "abort"} <= set(res) and res["abort"] is None, res
         assert all(isinstance(x, str) for x in res["ok"] + res["files"]) and res["skipped"] == [], res
         assert sorted(res["ok"]) == sorted(f"{a}:{x}" for a, x in (("ga1", DOC_A), ("da1", DOC_ZS), ("da1", DOC_B1), ("da1", DOC_B2), ("da1", DOC_B3)))
-        assert len(res["files"]) == 5 and all(Path(f).is_file() and Path(f).parent == opts["out"] for f in res["files"])
+        assert len(res["files"]) == 2 and all(Path(f).is_file() and Path(f).parent == opts["out"] for f in res["files"])   # 계정마다 1개(D-492)
+        assert [s["id"] for s in res["sheets"]] == res["ok"] and {s["file"] for s in res["sheets"]} == set(res["files"]), res["sheets"]
         assert _dates(res["files"]) == {"2026-05-14": 4_000_000, "2026-01-09": 700_000, "2026-03-27": 1_000_000, "2026-06-09": 2_000_000,
                                         "2026-05-21": 0}
-        assert any("셀독 정산서 5개" in x for x in logs), logs
+        assert any("셀독 정산서 파일 2개(계약 5장)" in x for x in logs), logs
         auto = JOB.run_job({**opts, "accounts": None, "out": Path(d) / "out2"}, logs.append)    # 계정 안 줌 = 판정표·이름 후보 계정 전부
-        assert auto["abort"] is None and len(auto["files"]) == 5, auto
+        assert auto["abort"] is None and len(auto["files"]) == 2 and len(auto["ok"]) == 5, auto
     print("test_batch_shape OK")
 
 
@@ -278,7 +282,7 @@ def test_batch_isolate() -> None:
         why = _reasons(res)
         assert "소유자 결정 대기(규칙 밖 유형 확정)" in why["ga1:eeeeeeee-0000-0000-0000-000000000001"], why
         assert "위탁정산서 계약 1장 없음" in why[f"ga1:{DOC_A}"], why                     # 위탁정산서(계정 전체)로 만들지 않음
-        assert len(res["files"]) == 4 and all("가나" not in Path(f).name for f in res["files"]), res
+        assert len(res["files"]) == 1 and len(res["ok"]) == 4 and all("가나" not in Path(f).name for f in res["files"]), res
     # 판정표 '확인 필요' + 결정대기 = '확인 필요 — 소유자 결정 대기(항목)' 로 건너뜀 · 결정대기 없는 '확인 필요' = 알림만(예전처럼 뺌)
     judge = json.loads(json.dumps(JUDGE))
     judge["계약"][DOC_ZS] = {"계정ID": "da1", "판정": "확인 필요", "판정_원래": "대상", "결정대기": "투자형 양식", "근거": "x"}
@@ -356,8 +360,8 @@ def test_batch_abort() -> None:
 
 
 def test_batch_names() -> None:
-    """같은 이름 = 덮어쓰기 금지·이름 규칙 유지 → 이번 실행에서 같은 이름이 되는 계약 = 모두 skipped · 이미 있는 파일 = skipped(내용 그대로)."""
-    from coupang_analytics import settlement_seldoc_source as SS
+    """계약자마다 파일 1개(D-492) — 같은 날·같은 첫 품목 계약 = 같은 파일 안 시트 이름 뒤 -2(둘 다 만듦) · 이미 있는 파일 = 그 계정 계약 모두
+    skipped(덮어쓰기 금지 · 내용 그대로)."""
     from coupang_analytics import statement_jobs_seldoc as JOB
     twin = "bbbbbbbb-0000-0000-0000-00000000000a"
     rows = CONTRACTS + [_contract(twin, "셀독 상품공급 OEM", "2026-03-27", None, "이다라", None, 5_000_000)]   # B1 과 같은 날·같은 첫 품목
@@ -371,11 +375,10 @@ def test_batch_names() -> None:
         from coupang_analytics import settlement_seldoc_groups as G
         make_statement(G.group_path(opts["group_statements"], "da1", twin), "다라커머스 (대표 이다라)", "da1", 5, 0, 0)
         res = JOB.run_job(opts, lambda _m: None)
-        why = _reasons(res)
-        assert sorted(why) == sorted([f"da1:{DOC_B1}", f"da1:{twin}"]) and all("이름이 계약 2건" in v for v in why.values()), why
-        assert len(res["files"]) == 4, res
-        assert JOB.file_name(SS.Job("da1", SS.load_contracts(JOB.find_db(JOB.default_inputs(Path(d))))[DOC_B1], True, ("다라커머스", "이다라")),
-                             "2026-11-03", "261112_000000") == "셀독정산서_이다라_260327_수영장_HW1_20261103기준_261112_000000.xlsx"
+        assert res["skipped"] == [] and len(res["files"]) == 2 and len(res["ok"]) == 6, res
+        names = {s["id"]: s["sheet"] for s in res["sheets"]}
+        assert {names[f"da1:{DOC_B1}"], names[f"da1:{twin}"]} == {"260327_수영장_HW1", "260327_수영장_HW1-2"}, names
+        assert JOB.book_name("이다라", "2026-11-03", "261112_000000") == "셀독정산서_이다라_20261103기준_261112_000000.xlsx"
     with tempfile.TemporaryDirectory() as d:                                  # 이미 있는 파일(같은 초에 다시 실행 등)
         opts = _batch_dir(Path(d))
         stamp = "261112_101010"
@@ -394,7 +397,7 @@ def test_batch_names() -> None:
             again = JOB.run_job(opts, lambda _m: None)
         finally:
             M.datetime = real
-        assert all(stamp in Path(f).name for f in first["files"]) and len(first["files"]) == 5, first
+        assert all(stamp in Path(f).name for f in first["files"]) and len(first["files"]) == 2, first
         assert again["files"] == [] and len(again["skipped"]) == 5, again
         assert all("같은 이름 파일 있음(덮지 않음)" in s["reason"] for s in again["skipped"]), again
         assert target.read_bytes() == before                                  # 덮어쓰지 않음
